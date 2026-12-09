@@ -12,13 +12,44 @@ static const size_t kEntryEstimate = 26;           // bytes, for planning; the r
 void TransformSystem::on_start(Session &s)
 {
     clock_ = s.system<ClockSystem>();
+    phase_ = s.authority().phase;
     if (s.is_host() && s.world() && s.world()->in_battle()) build_manifest(s);
 }
 
 void TransformSystem::on_phase(Session &s, Phase p)
 {
+    Phase was = phase_;
+    phase_ = p;
     // the unit list is taken when the battle scene exists; a new battle gets a new list
-    if (s.is_host() && p == Phase::Deployment) build_manifest(s);
+    if (s.is_host() && p == Phase::Deployment) {
+        deployed_.clear();
+        keep_until_ = -1;
+        build_manifest(s);
+    }
+    if (s.is_host() && was == Phase::Deployment && p != Phase::Deployment && !deployed_.empty() && keep_deploy_seconds > 0) {
+        keep_until_ = s.now() + keep_deploy_seconds;
+        FL_INFO("transforms: deployment over - %zu of the joining players' units are kept where they placed them for %.0f s",
+                deployed_.size(), keep_deploy_seconds);
+    }
+}
+
+void TransformSystem::keep_deployment(Session &s, IWorld &w)
+{
+    if (s.now() > keep_until_) {
+        FL_INFO("transforms: deployment kept - %llu times a unit was put back", (unsigned long long)deploy_put_back_);
+        keep_until_ = -1;
+        deployed_.clear();
+        return;
+    }
+    for (auto &kv : deployed_) {
+        if (kv.first >= keys_.size()) continue;
+        Transform cur, want = kv.second;
+        if (!w.read_transform(keys_[kv.first], cur)) continue;
+        if ((cur.pos - want.pos).length() <= keep_deploy_distance && quat_angle(cur.rot, want.rot) <= 0.1f) continue;
+        want.lin = Transform().lin;              // placed, standing
+        want.ang = Transform().ang;
+        if (w.write_transform(keys_[kv.first], want)) deploy_put_back_++;
+    }
 }
 
 void TransformSystem::build_manifest(Session &s)
@@ -94,6 +125,7 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
             // accept a unit only from the game that decides it (a client may send only the units it owns)
             if (auth.owner_of(key) != from || auth.is_local(key)) continue;
             buffers_[e.index].push(msg.host_time, e.t);
+            if (s.is_host() && phase_ == Phase::Deployment) deployed_[e.index] = e.t;
         }
         return true;
     }
@@ -132,6 +164,7 @@ void TransformSystem::net_tick(Session &s, double)
     IWorld *w = s.world();
     if (!w || !w->in_battle()) return;
     if (epoch_ == 0 && s.is_host()) build_manifest(s);
+    if (keep_until_ >= 0) keep_deployment(s, *w);
     if (keys_.empty()) return;
     double t_now = s.is_client() && clock_ ? clock_->host_time(s.now()) : w->sim_time();
     double dt = last_tick_time_ < 0 ? 1.0 / s.config().net_hz : clamp(t_now - last_tick_time_, 0.0, 0.5);

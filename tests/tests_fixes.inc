@@ -115,3 +115,40 @@ static void test_review_fixes()
         }
     }
 }
+
+// From MiusPlayer's unreleased fix after 2.8.7: as versus deployment ends the host's game places the joining player's
+// units as the computer would. The host puts them back where his game had them, for the first seconds only.
+static void test_keep_deployment()
+{
+    printf("transforms: versus deployment - the joining player's units stay where he placed them when deployment ends\n");
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.04;
+    Game host = make_game(net, 1, Role::Host, lc, 90, 0, true);
+    Game c1 = make_game(net, 2, Role::Client, lc, 90, 971, true);
+    EntityKey tank = make_key(ENTITY_VEHICLE, 43), german = make_key(ENTITY_VEHICLE, 1);
+    host.world->held = { tank, german };
+    host.session->set_phase(Phase::Deployment);
+    std::vector<Game *> all = { &host, &c1 };
+    run(all, 2);
+    Transform placed;
+    placed.pos = { 300, 2, 120 };
+    c1.world->units[tank] = placed;                 // the joining player places his tank
+    run(all, 3);
+    CHECK((host.world->units[tank].pos - placed.pos).length() < 0.01f);
+    Transform ai;
+    ai.pos = { 310, 2, 140 };
+    host.world->units[tank] = ai;                   // the host's game places it as the computer would
+    Transform mine = host.world->units[german];
+    host.session->set_phase(Phase::InitialOrders);
+    run(all, 1);
+    auto *ts = host.session->system<TransformSystem>();
+    CHECK((host.world->units[tank].pos - placed.pos).length() < 0.01f && ts->deploy_put_back() >= 1);
+    CHECK((host.world->units[german].pos - mine.pos).length() < 0.01f);       // the host's own: untouched
+    run(all, 8);
+    host.world->units[tank] = ai;                   // after the first seconds the host's game decides again
+    run(all, 1);
+    CHECK((host.world->units[tank].pos - ai.pos).length() < 0.01f);
+    CHECK((c1.world->units[tank].pos - ai.pos).length() < 0.5f);             // and the joining game follows it
+}

@@ -40,6 +40,13 @@ public:
     float angle_tolerance = 0.009f;       // radians
     double moving_max_interval = 0.2;
     double resting_max_interval = 2.0;
+    // Host, versus deployment over: as the initial orders start the game places the units of the side it does not lead as
+    // the computer would - the joining player's included. For this long each of his units its own game moved is put
+    // back where his game last had it (0: not kept). (MiusPlayer, unreleased after 2.8.7: "the joining player's deployment
+    // is kept".)
+    double keep_deploy_seconds = 8.0;
+    float keep_deploy_distance = 0.5f;    // metres; or turned more than ~6 degrees
+    u64 deploy_put_back() const { return deploy_put_back_; }
 
 private:
     struct PeerState {
@@ -51,6 +58,7 @@ private:
     void build_manifest(Session &s);
     void send_manifest(Session &s, int slot);
     bool sends_to(Session &s, int slot, EntityKey key) const;
+    void keep_deployment(Session &s, IWorld &w);
 
     ClockSystem *clock_ = nullptr;
     u32 epoch_ = 0;
@@ -61,7 +69,10 @@ private:
     std::vector<bool> have_current_;
     std::map<int, PeerState> peers_;
     double last_tick_time_ = -1, playout_delay_ = 0.1;
-    u64 units_sent_ = 0;
+    u64 units_sent_ = 0, deploy_put_back_ = 0;
+    Phase phase_ = Phase::Menu;
+    std::unordered_map<u32, Transform> deployed_;     // host: index -> where the joining game last had its unit
+    double keep_until_ = -1;
 };
 
 }  // namespace fl

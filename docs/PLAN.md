@@ -40,6 +40,16 @@ way round.
 - A clear "this build is not supported yet" line in the menu, instead of FrontLink silently staying out.
 - Sign `FrontLinkSetup.exe`, so Windows SmartScreen warns less on first run.
 
+## From MiusPlayer's latest fixes (unreleased after 2.8.7)
+
+- The joining player's off-map artillery and aircraft: FrontLink already sends the support call to the host.
+- A gun or tank turning on the spot: FrontLink's receiving game applies every unit every step, so it has no
+  "standing" shortcut to get wrong; turning counts as moving when sending.
+- Kept deployment: added. When versus deployment ends, the host puts each of the joining player's units back where his
+  game had it for 8 s (`keep_deploy_seconds`), as it already did for seats.
+- Not taken: the host treating the joining player's squads as computer squads (crews acting on their own). MiusPlayer
+  hasn't confirmed or fixed it either; it applies to FrontLink in the same way. To look at in the real game.
+
 ## Done in this round (from the code review)
 
 - A guest goes back to the host after the host's program ends on purpose (its battle starts, its operation reloads).

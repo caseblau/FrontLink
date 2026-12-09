@@ -91,8 +91,9 @@ public:
     }
     void animate()
     {
-        for (auto &u : units) u.second = at(u.first, t);
+        for (auto &u : units) if (!held.count(u.first)) u.second = at(u.first, t);
     }
+    std::set<EntityKey> held;                   // units this game's own simulation leaves where they are
     bool in_battle() const override { return battle; }
     void list_units(std::vector<UnitInfo> &out) override
     {
@@ -3755,6 +3756,7 @@ int main()
     test_opsave();
     test_operation_turn();
     test_review_fixes();
+    test_keep_deployment();
     test_session();
     test_reconnect();
     printf("\n%d checks, %d failed\n", g_checks, g_failures);
