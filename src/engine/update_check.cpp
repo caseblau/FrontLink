@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 namespace fl {
@@ -63,6 +62,14 @@ bool cached_tag(const std::string &text, time_t now, std::string &tag, double ma
     return true;
 }
 
+std::string unsupported_title(const std::string &title, const std::string &notice, bool restore)
+{
+    static const char kMark[] = " - FrontLink is off: ";
+    std::string base = title.substr(0, title.find(kMark));
+    if (restore) return base;
+    return base + kMark + "this game build is not supported yet" + (notice.empty() ? "" : " (" + notice + ")");
+}
+
 struct UpdateCheck::Shared {
     std::mutex m;
     std::string tag;
@@ -109,18 +116,29 @@ void UpdateCheck::start(const std::string &root, const std::string &repo, const 
             return;
         }
     }
-    std::wstring path = L"/repos/" + std::wstring(repo.begin(), repo.end()) + L"/releases/latest";
-    std::shared_ptr<Shared> sh = shared_;
-    std::thread([sh, path, cache]() {
-        std::string tag = release_tag(fetch(path));
-        if (tag.empty()) return;              // offline, no release yet, GitHub's limit: asked again next time
-        {
-            std::lock_guard<std::mutex> lock(sh->m);
-            sh->tag = tag;
+    // The thread holds a reference to this module, so the game unloading FrontLink while GitHub is slow to answer
+    // cannot pull the code from under it; it lets go of it with FreeLibraryAndExitThread.
+    struct Job { std::shared_ptr<Shared> sh; std::wstring path; std::string cache; HMODULE self; };
+    Job *job = new Job{ shared_, L"/repos/" + std::wstring(repo.begin(), repo.end()) + L"/releases/latest", cache, nullptr };
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)&compare_versions, &job->self)) { delete job; return; }
+    auto run = [](void *arg) -> DWORD {
+        Job *j = (Job *)arg;
+        std::string tag = release_tag(fetch(j->path));
+        if (!tag.empty()) {                   // (empty: offline, no release yet, GitHub's limit - asked again next time)
+            {
+                std::lock_guard<std::mutex> lock(j->sh->m);
+                j->sh->tag = tag;
+            }
+            FILE *f = fopen(j->cache.c_str(), "wb");
+            if (f) { fprintf(f, "%lld %s\n", (long long)time(nullptr), tag.c_str()); fclose(f); }
         }
-        FILE *f = fopen(cache.c_str(), "wb");
-        if (f) { fprintf(f, "%lld %s\n", (long long)time(nullptr), tag.c_str()); fclose(f); }
-    }).detach();
+        HMODULE self = j->self;
+        delete j;
+        FreeLibraryAndExitThread(self, 0);
+    };
+    HANDLE h = CreateThread(nullptr, 0, run, job, 0, nullptr);
+    if (h) CloseHandle(h);
+    else { FreeLibrary(job->self); delete job; }
 }
 
 std::string UpdateCheck::notice() const

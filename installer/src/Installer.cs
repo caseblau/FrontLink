@@ -234,7 +234,9 @@ namespace FrontLinkSetup
             public bool Generated;
         }
 
-        public static void Install(GameInfo g, ReleasePackage pkg, Log log)
+        // switchFromMiusPlayer: MiusPlayer, when installed, is removed first (by its own install record, as its launcher
+        // would), once the release is known to suit this game - otherwise its presence stops the install.
+        public static void Install(GameInfo g, ReleasePackage pkg, Log log, bool switchFromMiusPlayer = false)
         {
             CheckGameFolder(g);
             CheckNotRunning(g);
@@ -242,9 +244,11 @@ namespace FrontLinkSetup
                 throw new InstallException(ExitCodes.PackageEnabled,
                     "The multiplayer package in the folder \"" + g.PackageEnabled + "\" is enabled in this game. It uses the same file names: run "
                     + g.PackageEnabled + "\\Disable_Multiplayer.bat first, then install again.");
-            if (File.Exists(Path.Combine(g.Dir, MiusPlayerRecord)))
+            bool miusPlayer = File.Exists(Path.Combine(g.Dir, MiusPlayerRecord));
+            if (miusPlayer && !switchFromMiusPlayer)
                 throw new InstallException(ExitCodes.OtherMod,
-                    "MiusPlayer is installed in this game, and FrontLink uses the same files. Remove it first (MiusPlayerLauncher.exe, Uninstall), then install FrontLink.");
+                    "MiusPlayer is installed in this game, and FrontLink uses the same files. Let this installer remove it (the window asks;"
+                    + " --switch on the command line), or remove it yourself (MiusPlayerLauncher.exe, Uninstall), then install FrontLink.");
             ReleaseManifest m = pkg.Manifest;
             if (!m.Supports(g.BuildLabel))
                 throw new InstallException(ExitCodes.BuildNotSupported, NotSupportedText(g, m));
@@ -262,6 +266,8 @@ namespace FrontLinkSetup
             }
             foreach (string n in notes)
                 log(n);
+            if (miusPlayer)
+                RemoveMiusPlayer(g, log);
 
             InstallRecord old = g.Record;
             bool legacy = old == null && (g.LegacyMod || g.RecordError != null);
@@ -483,12 +489,54 @@ namespace FrontLinkSetup
                         + " in the game. Install (it replaces the old one), then uninstall.");
                 throw new InstallException(ExitCodes.NotInstalled, "The mod is not installed in this game.");
             }
-            InstallRecord rec = g.Record;
             try
+            {
+                RemoveRecorded(g.Dir, g.Record, BackupDir, log);
+                Util.DeleteFile(recPath);
+            }
+            catch (Exception e)
+            {
+                if (e is InstallException) throw;
+                throw new InstallException(ExitCodes.Failed, "Not everything could be removed: " + e.Message + " Uninstall again once the cause is gone.");
+            }
+        }
+
+        // MiusPlayer's own uninstall, from its record (mp_installed.json, the same form as ours): its files go, the game
+        // files it had kept in mp_backup come back, then the record goes. To go back to MiusPlayer later: uninstall
+        // FrontLink, then install MiusPlayer with its launcher.
+        public const string MiusPlayerBackupDir = "mp_backup";
+        public static void RemoveMiusPlayer(GameInfo g, Log log)
+        {
+            CheckNotRunning(g);
+            string recPath = Path.Combine(g.Dir, MiusPlayerRecord);
+            InstallRecord rec;
+            try { rec = InstallRecord.Load(recPath); }
+            catch (Exception e)
+            {
+                throw new InstallException(ExitCodes.OtherMod, "MiusPlayer's install record (mp_installed.json) could not be read (" + e.Message
+                    + "), so it is not known which files are MiusPlayer's. Remove it with MiusPlayerLauncher.exe, then install FrontLink.");
+            }
+            log("removing MiusPlayer " + (rec.Version ?? "") + " (it uses the same files)");
+            try
+            {
+                RemoveRecorded(g.Dir, rec, MiusPlayerBackupDir, log);
+                Util.DeleteFile(recPath);
+            }
+            catch (Exception e)
+            {
+                if (e is InstallException) throw;
+                throw new InstallException(ExitCodes.Failed, "MiusPlayer could not be removed completely: " + e.Message
+                    + " Remove it with MiusPlayerLauncher.exe, then install FrontLink.");
+            }
+            log("MiusPlayer removed");
+        }
+
+        static void RemoveRecorded(string dir, InstallRecord rec, string backupDir, Log log)
+        {
             {
                 foreach (RecordFile f in rec.Files)
                 {
-                    string p = Abs(g.Dir, f.Path);
+                    string p = Abs(dir, f.Path);
                     if (!File.Exists(p))
                     {
                         log("already gone: " + f.Path);
@@ -499,26 +547,20 @@ namespace FrontLinkSetup
                     log("removed " + f.Path + (changed ? " (it had been changed since the install)" : ""));
                 }
                 foreach (RecordBackup b in new List<RecordBackup>(rec.Backups))
-                    RestoreBackup(g.Dir, rec, b.Path, log);
-                // folders the install made, when nothing else is in them now (frontlink_backup's own sub-folders too)
+                    RestoreBackup(dir, rec, b.Path, log);
+                // folders the install made, when nothing else is in them now (the backup folder's own sub-folders too)
                 foreach (string d in rec.CreatedDirs)
                 {
-                    string p = Abs(g.Dir, d);
+                    string p = Abs(dir, d);
                     if (!Directory.Exists(p))
                         continue;
-                    if (string.Equals(d, BackupDir, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(d, backupDir, StringComparison.OrdinalIgnoreCase))
                         RemoveEmptyTree(p);
                     else if (Directory.GetFileSystemEntries(p).Length == 0)
                         Directory.Delete(p);
                     if (!Directory.Exists(p))
                         log("removed the folder " + d + " (empty)");
                 }
-                Util.DeleteFile(recPath);
-            }
-            catch (Exception e)
-            {
-                if (e is InstallException) throw;
-                throw new InstallException(ExitCodes.Failed, "Not everything could be removed: " + e.Message + " Uninstall again once the cause is gone.");
             }
         }
 

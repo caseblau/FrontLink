@@ -16,6 +16,10 @@ std::string release_tag(const std::string &json);
 // users\frontlink_update.txt ("<time> <tag>"): the tag, if it is less than max_age seconds old.
 bool cached_tag(const std::string &text, time_t now, std::string &tag, double max_age = 86400);
 
+// The game window's title while FrontLink stays out of an unsupported build: "<title> - FrontLink is off: ..." (and the
+// notice of a newer FrontLink); the same again does not add twice. restore: the title without it (title: the current).
+std::string unsupported_title(const std::string &title, const std::string &notice, bool restore = false);
+
 class UpdateCheck {
 public:
     // repo "owner/name"; nothing is asked when it is not set, or when the answer of the last day is kept.

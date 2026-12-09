@@ -2,7 +2,7 @@
 // GitHub Releases (checked against GitHub's SHA-256 and the release's own manifest), backs up any game file it replaces,
 // makes the two program files from the player's own game, and records what it did so it can be removed cleanly.
 //   FrontLinkSetup.exe                        the window: Install / Update, Uninstall
-//   FrontLinkSetup.exe --game <dir> [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--quiet]
+//   FrontLinkSetup.exe --game <dir> [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--switch] [--quiet]
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -15,7 +15,7 @@ namespace FrontLinkSetup
         [DllImport("kernel32.dll")] static extern bool AttachConsole(int pid);
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
-        static bool quiet;
+        static bool quiet, switchMp;
         static void Out(string line) { if (!quiet) Console.Out.WriteLine(line); }
         static void Err(string line) { Console.Error.WriteLine(line); }
 
@@ -36,6 +36,7 @@ namespace FrontLinkSetup
                     action = a;
                 }
                 else if (a == "--quiet") quiet = true;
+                else if (a == "--switch") switchMp = true;
                 else if (a == "--help" || a == "-h" || a == "/?") return Usage(null);
                 else return Usage("unknown argument: " + args[i]);
             }
@@ -59,7 +60,8 @@ namespace FrontLinkSetup
             if (error != null) Err("error: " + error);
             Console.Out.WriteLine("FrontLink installer " + BuildInfo.Version + " (releases of " + BuildInfo.Repo + ")");
             Console.Out.WriteLine("  FrontLinkSetup.exe                      opens the window");
-            Console.Out.WriteLine("  FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--quiet]");
+            Console.Out.WriteLine("  FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--switch] [--quiet]");
+            Console.Out.WriteLine("  --switch: MiusPlayer, if installed, is removed first (by its own install record)");
             Console.Out.WriteLine("  exit codes: 0 ok, 1 failed, 2 usage, 3 no game, 4 game running, 5 build not supported, 6 bad release,");
             Console.Out.WriteLine("              7 programs not made, 8 not installed, 10 no release, 11 MiusPlayer installed");
             return error != null ? ExitCodes.Usage : ExitCodes.Ok;
@@ -83,7 +85,7 @@ namespace FrontLinkSetup
         }
 
         // install, or update when installed; returns a line for the user
-        public static string InstallOrUpdate(GameInfo g, string zip, Installer.Log log, GitHub.Progress progress)
+        public static string InstallOrUpdate(GameInfo g, string zip, Installer.Log log, GitHub.Progress progress, bool switchFromMiusPlayer = false)
         {
             Installer.CheckGameFolder(g);
             Installer.CheckNotRunning(g);
@@ -95,7 +97,7 @@ namespace FrontLinkSetup
                 return "FrontLink updated to " + pkg.Manifest.Version + ".";
             if (installed)
                 return "FrontLink is up to date (" + g.Record.Version + ").";
-            Installer.Install(g, pkg, log);
+            Installer.Install(g, pkg, log, switchFromMiusPlayer);
             return "FrontLink " + pkg.Manifest.Version + " installed. Start the game from Steam; MULTIPLAYER is on the main menu.";
         }
 
@@ -127,11 +129,11 @@ namespace FrontLinkSetup
                     Installer.CheckGameFolder(g);
                     Installer.CheckNotRunning(g);
                     ReleasePackage pkg = GetPackage(zip, g, false, log, null);
-                    Installer.Install(g, pkg, log);
+                    Installer.Install(g, pkg, log, switchMp);
                     Out("FrontLink " + pkg.Manifest.Version + " installed in " + g.Dir);
                     return ExitCodes.Ok;
                 }
-                Out(InstallOrUpdate(g, zip, log, null));
+                Out(InstallOrUpdate(g, zip, log, null, switchMp));
                 return ExitCodes.Ok;
             }
             catch (InstallException e) { Err("error: " + e.Message); return e.Code; }

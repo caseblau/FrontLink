@@ -152,6 +152,10 @@ private:
     u64 pending_steam_join_ = 0;
     u32 op_epoch_saved_ = 0;
     double next_crash_check_ = 0;
+    bool unsupported_ = false;
+    double next_title_ = 0;
+    std::string title_set_;
+    void title_unsupported();
     UpdateCheck update_;
     bool started_ = false, enabled_ = false, battle_hooked_ = false, closed_menu_ = false;
 };
@@ -194,6 +198,12 @@ void Runtime::start(ObjMan *om)
     db_.load((base + cfg_.get_str("database", "file", "offsets\\gtmf.ini")).c_str());
     if (!db_.detect(cfg_.get_bool("database", "allow_unknown_build"), cfg_.get_bool("database", "auto_unknown_build", true))) {
         FL_WARN("unknown game build: FrontLink stays out of the game");
+        // The overlay needs the build's layout, so the menu cannot say it: the window's title does (menu program only),
+        // with a newer FrontLink if one is out - it may support this build.
+        if (!battle()) {
+            unsupported_ = true;
+            if (cfg_.get_bool("update", "check", true)) update_.start(root_, FL_REPO, FL_VERSION);
+        }
         return;
     }
     if (cfg_.get_bool("log", "crash_dumps", true)) crash_dump_install(std::string(root_) + "\\out", program_);
@@ -541,6 +551,24 @@ void Runtime::panel_docked(bool docked)
     write_file(std::string(root_) + "\\users\\frontlink_panel.txt", std::vector<u8>(s.begin(), s.end()));
 }
 
+// ---------------------------------------------------------------- an unsupported build
+
+void Runtime::title_unsupported()
+{
+    double now = now_seconds();
+    if (now < next_title_) return;
+    next_title_ = now + 2;
+    HWND w = (HWND)find_game_window();
+    if (!w) return;
+    char cur[512] = {};
+    GetWindowTextA(w, cur, sizeof cur);
+    std::string want = unsupported_title(cur, update_.notice());
+    if (want == cur) return;
+    SetWindowTextA(w, want.c_str());
+    if (title_set_.empty()) FL_INFO("window title: %s", want.c_str());
+    title_set_ = want;
+}
+
 // ---------------------------------------------------------------- every frame
 void Runtime::build_view(double now)
 {
@@ -620,6 +648,7 @@ void Runtime::build_view(double now)
 
 void Runtime::frame()
 {
+    if (unsupported_) { title_unsupported(); return; }
     if (!enabled_) return;                   // an unknown build: FrontLink stays out of the game, input included
     double now = now_seconds();
     if (now >= next_crash_check_) { next_crash_check_ = now + 5; crash_dump_keep(); }
@@ -738,6 +767,12 @@ void Runtime::phase(u32 gamemode)
 void Runtime::stop()
 {
     hooks_.remove_all();                     // first: no hook may run into what is torn down next
+    if (!title_set_.empty())
+        if (HWND w = (HWND)find_game_window()) {
+            char cur[512] = {};
+            GetWindowTextA(w, cur, sizeof cur);
+            SetWindowTextA(w, unsupported_title(cur, "", true).c_str());
+        }
     crash_dump_remove();
     input_.uninstall();
     unhook_program_start();

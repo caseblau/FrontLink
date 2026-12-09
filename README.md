@@ -41,8 +41,11 @@ Download `FrontLinkSetup.exe` from the repository's latest release and run it. T
 * keeps any game file it replaces in `frontlink_backup\` and records everything in `frontlink_installed.json`.
 
 Run it again to update (a changed `frontlink.ini` is kept) or to uninstall (everything is removed and the backed-up
-files are put back). It refuses while the game runs, and while MiusPlayer is installed (they use the same files).
-Command line: `FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status)`.
+files are put back). It refuses while the game runs. If MiusPlayer is installed (it uses the same files), Install
+offers to remove it first, as MiusPlayer's own launcher would; to go back, uninstall FrontLink and install MiusPlayer
+again with its launcher.
+Command line: `FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--switch]`
+(`--switch`: remove MiusPlayer first). `installer\build_installer.bat` builds it and runs its tests.
 
 ## Releases
 

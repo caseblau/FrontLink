@@ -218,6 +218,10 @@ static void test_update_notice()
     CHECK(cached_tag("1765290000 v0.3.0\n", now, tag) && tag == "v0.3.0");
     CHECK(!cached_tag("1765200000 v0.3.0\n", now, tag));              // more than a day old: asked again
     CHECK(!cached_tag("garbage", now, tag) && !cached_tag("", now, tag) && !cached_tag("1765400000 v9", now, tag));
+    std::string t1 = unsupported_title("Graviteam Tactics", "");
+    std::string t2 = unsupported_title(t1, "FrontLink 0.2.0 is out");
+    CHECK(t1 == "Graviteam Tactics - FrontLink is off: this game build is not supported yet");
+    CHECK(t2 == t1 + " (FrontLink 0.2.0 is out)" && unsupported_title(t2, "", true) == "Graviteam Tactics");
     UpdateCheck none;
     none.start("C:\\nowhere", "OWNER/FrontLink", "0.1.0");             // no repository set: nothing asked, nothing said
     CHECK(none.notice().empty());

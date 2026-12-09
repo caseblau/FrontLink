@@ -14,6 +14,9 @@ namespace fl {
 
 class HookManager;
 
+// the game's main window: this process's visible top-level window without an owner (null: none yet)
+void *find_game_window();
+
 class OverlayInput {
 public:
     struct Policy {

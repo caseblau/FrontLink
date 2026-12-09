@@ -50,7 +50,16 @@ namespace FrontLinkSetup
             state.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             install.Location = new Point(12, 92);
             install.Size = new Size(150, 32);
-            install.Click += delegate { Work(false); };
+            install.Click += delegate
+            {
+                bool mp = Directory_(folder.Text) && System.IO.File.Exists(System.IO.Path.Combine(folder.Text, Installer.MiusPlayerRecord));
+                if (!mp) { Work(false, false); return; }
+                if (MessageBox.Show(this, "MiusPlayer is installed in this game, and FrontLink uses the same files.\n\nRemove MiusPlayer and install"
+                                    + " FrontLink? MiusPlayer is removed as its own launcher would (the game files it replaced are put back)."
+                                    + " To go back later: uninstall FrontLink here, then install MiusPlayer with its launcher.", "FrontLink",
+                                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+                    Work(false, true);
+            };
             uninstall.Text = "Uninstall";
             uninstall.Location = new Point(172, 92);
             uninstall.Size = new Size(110, 32);
@@ -58,7 +67,7 @@ namespace FrontLinkSetup
             {
                 if (MessageBox.Show(this, "Remove FrontLink from this game? The game's own files it replaced are put back.", "FrontLink",
                                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
-                    Work(true);
+                    Work(true, false);
             };
             progress.Location = new Point(292, 98);
             progress.Size = new Size(336, 20);
@@ -92,10 +101,11 @@ namespace FrontLinkSetup
             else if (g.Record != null)
                 state.Text = "FrontLink " + g.Record.Version + " is installed. Game: " + g.BuildText()
                            + (g.InstallStale() ? ". The game was updated since: press Update." : ".");
-            else state.Text = "FrontLink is not installed. Game: " + g.BuildText() + ".";
+            else state.Text = "FrontLink is not installed. Game: " + g.BuildText() + "."
+                            + (System.IO.File.Exists(System.IO.Path.Combine(g.Dir, Installer.MiusPlayerRecord)) ? " MiusPlayer is installed: Install offers to replace it." : "");
         }
 
-        void Work(bool remove)
+        void Work(bool remove, bool switchFromMiusPlayer)
         {
             busy = true;
             Refresh_();
@@ -120,7 +130,7 @@ namespace FrontLinkSetup
                         {
                             int pct = total > 0 ? (int)Math.Min(100, n * 100 / total) : 0;
                             BeginInvoke(new Action(delegate { progress.Value = pct; }));
-                        });
+                        }, switchFromMiusPlayer);
                     }
                     ok = true;
                 }

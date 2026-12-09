@@ -112,8 +112,16 @@ bool imports(HMODULE module, const char *dll, const char *fn)
 }
 
 bool g_was[256];
+int g_recheck = 0;
 
 }  // namespace
+
+void *find_game_window()
+{
+    HWND found = nullptr;
+    EnumWindows(find_window, (LPARAM)&found);
+    return found;
+}
 
 bool OverlayInput::install(HookManager &hooks)
 {
@@ -167,12 +175,29 @@ void OverlayInput::set_policy(const Policy &p)
 void OverlayInput::poll(UiInput &out, float w, float h)
 {
     out = UiInput();
+    // The game may make a new window (a change of display mode): about once a second, a window that is gone or hidden
+    // while another is shown gives way to the new one. The old one, if it is still there, gets its procedure back.
+    if (g_window && ++g_recheck >= 60) {
+        g_recheck = 0;
+        if (!IsWindow(g_window) || !IsWindowVisible(g_window)) {
+            HWND found = (HWND)find_game_window();
+            // (an old window someone else has subclassed over us keeps us: its messages still need g_old_proc)
+            bool ours = IsWindow(g_window) && (WNDPROC)GetWindowLongPtrA(g_window, GWLP_WNDPROC) == window_proc;
+            if (!IsWindow(g_window) || (found && found != g_window && ours)) {
+                if (ours) SetWindowLongPtrA(g_window, GWLP_WNDPROC, (LONG_PTR)g_old_proc);
+                FL_INFO("overlay: the game's window changed");
+                g_window = nullptr;
+                g_old_proc = nullptr;
+                memset(g_was, 0, sizeof g_was);
+            }
+        }
+    }
     if (!g_window) {
-        HWND found = nullptr;
-        EnumWindows(find_window, (LPARAM)&found);
+        HWND found = (HWND)find_game_window();
         if (found) {
+            g_old_proc = (WNDPROC)GetWindowLongPtrA(found, GWLP_WNDPROC);     // (before the swap: messages may come at once)
             g_window = found;
-            g_old_proc = (WNDPROC)SetWindowLongPtrA(found, GWLP_WNDPROC, (LONG_PTR)window_proc);
+            SetWindowLongPtrA(found, GWLP_WNDPROC, (LONG_PTR)window_proc);
             FL_INFO("overlay: the game's window found");
         }
     }

@@ -1,7 +1,7 @@
 # What comes next
 
 The state on 10 Dec 2026: the network core, battle sync, lobby, overlay, Steam transport, launcher, Withdraw and
-operations are ported and tested (9175 checks). Nothing has run in the real game yet. The installer is one small file
+operations are ported and tested (9177 checks, and the installer's own tests). Nothing has run in the real game yet. The installer is one small file
 (`FrontLinkSetup.exe`, about 60 KB) that downloads the rest from this repository's latest release.
 
 ## 1. Run on the current game build (blocks everything)
@@ -31,14 +31,19 @@ These are things the tests cannot show, in order:
 
 ## 4. Living beside MiusPlayer
 
-Today the installer refuses to install while MiusPlayer is installed (both replace `basic_network.codelib`). Give the
-installer a "switch" mode: uninstall MiusPlayer through its own install record, then install FrontLink, and the other
-way round.
+Done one way: when MiusPlayer is installed, the installer's Install asks, then removes it by its own install record
+(`mp_installed.json`: its files go, the game files it kept in `mp_backup` come back) once the release is known to suit
+the game, and installs FrontLink (`--switch` on the command line). A damaged record or one pointing outside the game
+folder is refused. Back the other way: uninstall FrontLink, then install MiusPlayer with its launcher (FrontLink's
+installer cannot drive MiusPlayer's). Tested on fake game folders only (`installer\tests`).
 
 ## 5. Smaller things
 
-- Make the input subclassing find the game's window again if the game makes a new one.
-- A clear "this build is not supported yet" line in the menu, instead of FrontLink silently staying out.
+- Done: the input subclassing finds the game's window again when the game makes a new one (checked once a second; an
+  old window someone else subclassed over FrontLink is left as it is).
+- Done: on an unsupported build the menu program adds "FrontLink is off: this game build is not supported yet" to the
+  game window's title (the overlay needs the build's layout, so it can't draw), with a newer FrontLink if one is out.
+  Visible in windowed mode and Alt+Tab; the title is put back when the game unloads FrontLink.
 - Signing: apply to SignPath Foundation (needs the public repository and one release), then set the secret
   `SIGNPATH_API_TOKEN` and the variable `SIGNPATH_ORGANIZATION_ID`; release.yml signs from then on (not tried yet).
 
