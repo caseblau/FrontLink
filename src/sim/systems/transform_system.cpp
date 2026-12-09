@@ -1,0 +1,207 @@
+#include "transform_system.h"
+#include "clock_system.h"
+#include "../session.h"
+#include "../../core/log.h"
+#include <algorithm>
+
+namespace fl {
+
+static const size_t kMaxMessageBytes = 1000;       // one transforms message fits one packet with room for headers
+static const size_t kEntryEstimate = 26;           // bytes, for planning; the real size is measured when encoding
+
+void TransformSystem::on_start(Session &s)
+{
+    clock_ = s.system<ClockSystem>();
+    if (s.is_host() && s.world() && s.world()->in_battle()) build_manifest(s);
+}
+
+void TransformSystem::on_phase(Session &s, Phase p)
+{
+    // the unit list is taken when the battle scene exists; a new battle gets a new list
+    if (s.is_host() && p == Phase::Deployment) build_manifest(s);
+}
+
+void TransformSystem::build_manifest(Session &s)
+{
+    std::vector<UnitInfo> units;
+    s.world()->list_units(units);
+    keys_.clear();
+    for (const UnitInfo &u : units) keys_.push_back(u.key);
+    std::sort(keys_.begin(), keys_.end());
+    epoch_++;
+    index_of_.clear();
+    for (u32 i = 0; i < keys_.size(); i++) index_of_[keys_[i]] = i;
+    buffers_.assign(keys_.size(), InterpBuffer());
+    current_.assign(keys_.size(), Transform());
+    have_current_.assign(keys_.size(), false);
+    for (auto &p : peers_) p.second = PeerState();
+    FL_INFO("transforms: manifest %u with %zu units", epoch_, keys_.size());
+    for (int slot : s.remote_slots()) send_manifest(s, slot);
+}
+
+void TransformSystem::send_manifest(Session &s, int slot)
+{
+    if (keys_.empty()) return;
+    EntityManifestMsg m;
+    m.epoch = epoch_;
+    m.keys = keys_;
+    PeerState &p = peers_[slot];
+    p.manifest_sent = s.send_msg(slot, CH_BULK, MSG_ENTITY_MANIFEST, m);
+    p.priority.assign(keys_.size(), 1.0f);
+    p.last_sent.assign(keys_.size(), Transform());
+    p.last_sent_at.assign(keys_.size(), -1.0);
+}
+
+void TransformSystem::on_player_joined(Session &s, int slot, bool)
+{
+    if (s.is_host()) {
+        peers_[slot] = PeerState();
+        send_manifest(s, slot);        // a resumed player starts again from the manifest too
+    } else {
+        peers_.clear();                // the client's only peer is the host; it starts over when the manifest comes
+    }
+}
+
+bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
+{
+    if (m.type == MSG_ENTITY_MANIFEST) {
+        if (s.is_host()) return true;              // only the host makes manifests
+        EntityManifestMsg man;
+        if (!decode(m.data, man)) return true;
+        keys_ = man.keys;
+        epoch_ = man.epoch;
+        index_of_.clear();
+        for (u32 i = 0; i < keys_.size(); i++) index_of_[keys_[i]] = i;
+        buffers_.assign(keys_.size(), InterpBuffer());
+        current_.assign(keys_.size(), Transform());
+        have_current_.assign(keys_.size(), false);
+        PeerState &p = peers_[kHostSlot];
+        p = PeerState();
+        p.manifest_sent = true;
+        p.priority.assign(keys_.size(), 1.0f);
+        p.last_sent.assign(keys_.size(), Transform());
+        p.last_sent_at.assign(keys_.size(), -1.0);
+        FL_INFO("transforms: manifest %u with %zu units from the host", epoch_, keys_.size());
+        return true;
+    }
+    if (m.type == MSG_TRANSFORMS) {
+        TransformsMsg msg;
+        if (!decode(m.data, msg) || msg.epoch != epoch_) return true;
+        const Authority &auth = s.authority();
+        for (const TransformEntry &e : msg.entries) {
+            if (e.index >= keys_.size()) continue;
+            EntityKey key = keys_[e.index];
+            // accept a unit only from the game that decides it (a client may send only the units it owns)
+            if (auth.owner_of(key) != from || auth.is_local(key)) continue;
+            buffers_[e.index].push(msg.host_time, e.t);
+        }
+        return true;
+    }
+    return false;
+}
+
+void TransformSystem::pre_step(Session &s, double)
+{
+    if (keys_.empty() || !s.world()) return;
+    // playout delay: one send interval + 2x jitter + 20 ms, between 60 and 500 ms, moving slowly toward its target
+    Connection *c = s.connection(s.is_host() ? (s.remote_slots().empty() ? kNoSlot : s.remote_slots()[0]) : kHostSlot);
+    double target = 1.0 / s.config().net_hz + (c ? 2 * c->stats().jitter : 0) + 0.02;
+    target = clamp(target, 0.06, 0.5);
+    playout_delay_ += (target - playout_delay_) * 0.02;
+    double now_host = clock_ && s.is_client() ? clock_->host_time(s.now()) : s.world()->sim_time();
+    double show = now_host - playout_delay_;
+    const Authority &auth = s.authority();
+    for (u32 i = 0; i < keys_.size(); i++) {
+        if (buffers_[i].empty() || auth.is_local(keys_[i])) continue;
+        Transform t;
+        if (buffers_[i].sample(show, t)) s.world()->write_transform(keys_[i], t);
+    }
+}
+
+bool TransformSystem::sends_to(Session &s, int slot, EntityKey key) const
+{
+    const Authority &auth = s.authority();
+    int owner = auth.owner_of(key);
+    if (owner == slot) return false;                      // never send a player his own units
+    if (s.is_host()) return true;                         // the host sends (or relays) everything else
+    return owner == auth.local_slot;                      // a client sends only what it owns
+}
+
+void TransformSystem::net_tick(Session &s, double)
+{
+    IWorld *w = s.world();
+    if (!w || !w->in_battle()) return;
+    if (epoch_ == 0 && s.is_host()) build_manifest(s);
+    if (keys_.empty()) return;
+    double t_now = s.is_client() && clock_ ? clock_->host_time(s.now()) : w->sim_time();
+    double dt = last_tick_time_ < 0 ? 1.0 / s.config().net_hz : clamp(t_now - last_tick_time_, 0.0, 0.5);
+    last_tick_time_ = t_now;
+
+    // read every unit once per tick, whoever it goes to
+    for (u32 i = 0; i < keys_.size(); i++) have_current_[i] = w->read_transform(keys_[i], current_[i]);
+
+    for (int slot : s.remote_slots()) {
+        auto pit = peers_.find(slot);
+        if (pit == peers_.end() || !pit->second.manifest_sent) continue;
+        PeerState &p = pit->second;
+        if (p.priority.size() != keys_.size()) continue;
+
+        // 1. accumulate priority by how wrong the receiver's picture of each unit is becoming
+        std::vector<u32> candidates;
+        for (u32 i = 0; i < keys_.size(); i++) {
+            if (!have_current_[i] || !sends_to(s, slot, keys_[i])) continue;
+            const Transform &cur = current_[i];
+            double since = p.last_sent_at[i] < 0 ? 1e9 : t_now - p.last_sent_at[i];
+            bool moving = cur.lin.length() > 0.05f || cur.ang.length() > 0.02f;
+            float err_pos = 1e3f, err_ang = 1e3f;
+            if (p.last_sent_at[i] >= 0) {
+                const Transform &ls = p.last_sent[i];
+                float e = (float)(std::min)(since, 0.25);       // the receiver extrapolates at most 250 ms
+                err_pos = (cur.pos - (ls.pos + ls.lin * e)).length();
+                err_ang = quat_angle(cur.rot, integrate(ls.rot, ls.ang, e));
+            }
+            bool predicted = err_pos < position_tolerance && err_ang < angle_tolerance;
+            bool overdue = since >= (moving ? moving_max_interval : resting_max_interval);
+            if (predicted && !overdue) continue;
+            float kind_weight = key_kind(keys_[i]) == ENTITY_VEHICLE ? 1.5f : 1.0f;
+            float error_weight = 1.0f + (std::min)(err_pos * 10.0f + err_ang * 20.0f, 50.0f);
+            p.priority[i] += kind_weight * error_weight * (float)dt * (moving ? 2.0f : 1.0f);
+            candidates.push_back(i);
+        }
+        if (candidates.empty()) continue;
+
+        // 2. spend this tick's byte budget on the highest priorities
+        size_t budget = s.send_budget(slot);
+        size_t max_units = budget / kEntryEstimate;
+        if (max_units == 0) continue;
+        if (candidates.size() > max_units) {
+            std::nth_element(candidates.begin(), candidates.begin() + max_units, candidates.end(),
+                             [&](u32 a, u32 b) { return p.priority[a] > p.priority[b]; });
+            candidates.resize(max_units);
+        }
+        std::sort(candidates.begin(), candidates.end());      // ascending index: the gap coding needs it
+
+        // 3. pack into packet-sized messages
+        TransformsMsg msg;
+        msg.epoch = epoch_;
+        msg.host_time = t_now;
+        auto flush = [&]() {
+            if (msg.entries.empty()) return;
+            if (s.send_msg(slot, CH_STATE, MSG_TRANSFORMS, msg))
+                for (const TransformEntry &e : msg.entries) {
+                    p.priority[e.index] = 0;
+                    p.last_sent[e.index] = e.t;
+                    p.last_sent_at[e.index] = t_now;
+                    units_sent_++;
+                }
+            msg.entries.clear();
+        };
+        for (u32 i : candidates) {
+            msg.entries.push_back({ i, current_[i] });
+            if (msg.entries.size() * kEntryEstimate + 16 >= kMaxMessageBytes) flush();
+        }
+        flush();
+    }
+}
+
+}  // namespace fl

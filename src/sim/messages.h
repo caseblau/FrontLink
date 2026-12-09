@@ -1,0 +1,195 @@
+// Every message type, with its own compact encoding. MiusPlayer sent all 22 kinds of event as one 220-byte ShotRec
+// (a chat line, a crater and a hit all cost the same); here each message is as big as its content.
+//
+// Adding a message: a number in MsgType (never reuse one), a struct with serialize(), a system that handles it.
+// Ranges: 1-31 session, 32-63 clock/players, 64-127 units, 128-191 world events, 192-255 transfers, 256+ reserved.
+#pragma once
+#include "../net/quant.h"
+#include "../game/world.h"
+#include <string>
+#include <vector>
+
+namespace fl {
+
+enum MsgType : u16 {
+    MSG_ROSTER = 1,             // host -> all, CH_LATEST: who plays
+    MSG_CHAT = 2,               // CH_EVENTS; a client's goes to the host, the host relays it
+    MSG_SESSION_INFO = 3,       // host -> client, CH_EVENTS: mode, versus, the battle's identity
+    MSG_DESC_TABLE = 4,         // host -> client, CH_BULK: the host's description numbers (numbers.h)
+    MSG_OBJECT_TABLE = 5,       // host -> client, CH_BULK: the host's object places, the same way (state.h)
+    MSG_UNIT_STATE = 6,         // owner -> others, CH_BULK: a unit's saved state, as a difference (state.h)
+    MSG_STATE_RESYNC = 7,       // CH_BULK: a difference came for a base not held - the next one whole
+    MSG_LOBBY = 8,              // host -> all, CH_EVENTS: mode, versus, who is ready, a battle running (lobby.h)
+    MSG_LOBBY_WISH = 9,         // client -> host, CH_EVENTS: ready, and whether its game is a battle program
+    MSG_LAUNCH = 10,            // host -> a client in the menu, CH_EVENTS: start the battle whose files come on CH_BULK
+    MSG_LAUNCH_ACK = 11,        // client -> host, CH_EVENTS: the files are here, it starts the battle
+    MSG_OP_OFFER = 12,          // host -> the other player, CH_EVENTS: a copy of the operation, its file on CH_BULK (operation_system.h)
+    MSG_OP_STATUS = 13,         // both ways, CH_EVENTS: the copy this game is on, and whether its player is done
+    MSG_OP_COLLECT = 14,        // host -> the other player, CH_EVENTS: both are done - send your moves
+    MSG_OP_MOVES = 15,          // the other player -> host, CH_EVENTS: his save follows on CH_BULK
+
+    MSG_CLOCK = 32,             // host -> all, CH_LATEST: the battle clock
+    MSG_PLAYER_WISH = 33,       // client -> host, CH_LATEST: ready / pause / speed the player asks for
+    MSG_SIDE_NUMBERS = 34,      // CH_LATEST: versus sides' forces as the games that command them count them (endgame.h)
+
+    MSG_ENTITY_MANIFEST = 64,   // host -> client, CH_BULK: the units, in the order the index numbers below refer to
+    MSG_TRANSFORMS = 65,        // CH_STATE: unit transforms, by manifest index
+    MSG_POSES = 68,             // deciding game -> others, CH_STATE: soldiers' animation, vehicles' gun angles (pose.h)
+    MSG_ORDER = 66,             // client -> host, CH_EVENTS: an order for units the player commands (orders.h)
+    MSG_ORDER_RESULT = 67,      // host -> client, CH_EVENTS: carried out or refused
+
+    MSG_WORLD_EVENT = 128,      // host -> all, CH_EVENTS: shots, hits, craters, ... (payload by event kind)
+    MSG_DESYNC_PROBE = 129,     // host -> all, CH_EVENTS: hashes of unit positions at a battle time
+    MSG_SHOTS = 130,            // host -> all, CH_EVENTS: a tick's launches, explosions and flares (shots.h)
+    MSG_HITS = 131,             // host -> all, CH_EVENTS: a tick's hits on units (hits.h)
+    MSG_CONDITIONS = 132,       // host -> all, CH_EVENTS: soldiers' conditions that changed (hits.h)
+    MSG_DAMAGE = 133,           // host -> all, CH_EVENTS: vehicles' damage, whole or what changed (damage.h)
+    MSG_TRACK_BREAKS = 134,     // host -> all, CH_EVENTS: tracks broken (damage.h)
+    MSG_SIGHT = 136,            // host -> each joining game, CH_EVENTS: what changed in his side's spotted enemies (sight.h)
+    MSG_END_EVENT = 137,        // CH_EVENTS: a side withdraws, a ceasefire word, the battle is over (endgame.h)
+    MSG_STATS = 144,            // host -> every joining game, CH_EVENTS: battle statistics events, numbered (stats.h)
+    MSG_DIGS = 141,             // CH_EVENTS: squads dug in by their owner's game (trench.h); host <-> joining games
+    MSG_STAMPS = 142,           // host -> every joining game, CH_EVENTS: trenches stamped outside a dig
+    MSG_CRATERS = 143,          // host -> every joining game, CH_EVENTS: craters
+    MSG_FIRES = 140,            // host -> every joining game, CH_EVENTS: fires on open ground its game started (fires.h)
+    MSG_OBJECTS = 139,          // host -> every joining game, CH_EVENTS: the map's damaged objects that changed (mapobj.h)
+    MSG_GROUND = 138,           // host -> each joining game, CH_EVENTS: what changed in who holds the map's cells (ground.h)
+    MSG_SEATS = 135,         // deciding game -> others, CH_EVENTS: soldiers' seats that changed (seats.h)
+
+    MSG_FILE_BEGIN = 192,       // CH_BULK: a file transfer starts
+    MSG_FILE_CHUNK = 193,       // CH_BULK
+};
+
+// ---------------------------------------------------------------- session
+struct RosterEntry {
+    u8 slot = 0;
+    std::string name;
+    u32 side = 0;
+    u8 flags = 0;               // bit 0 connected, bit 1 ready
+    u16 ping_ms = 0;
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.uint(slot, 0, 63));
+        FL_SER(s.string(name, 31));
+        FL_SER(s.u32_(side));
+        FL_SER(s.uint(flags, 0, 255));
+        FL_SER(s.uint(ping_ms, 0, 9999));
+        return true;
+    }
+};
+
+struct RosterMsg {
+    std::vector<RosterEntry> players;
+    template <class S> bool serialize(S &s)
+    {
+        u32 n = (u32)players.size();
+        FL_SER(s.uint(n, 0, 64));
+        if (S::reading) players.resize(n);
+        for (auto &p : players) FL_SER(p.serialize(s));
+        return true;
+    }
+};
+
+struct ChatMsg {
+    u8 from = 0;                // set by the host when it relays; ignored from clients
+    std::string text;
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.uint(from, 0, 63));
+        FL_SER(s.string(text, 200));
+        return true;
+    }
+};
+
+// ---------------------------------------------------------------- clock
+struct ClockMsg {
+    double host_time = 0;       // battle seconds on the host when sent
+    float speed = 1;            // the rate battle time runs at
+    bool paused = false;
+    Phase phase = Phase::Menu;
+    template <class S> bool serialize(S &s)
+    {
+        u32 ms = (u32)(host_time * 1000.0 + 0.5);
+        FL_SER(s.u32_(ms));
+        if (S::reading) host_time = ms / 1000.0;
+        FL_SER(s.qfloat(speed, 0, 8, 0.01f));
+        FL_SER(s.boolean(paused));
+        u32 ph = (u32)phase;
+        FL_SER(s.bits(ph, 8));
+        if (S::reading) phase = (Phase)ph;
+        return true;
+    }
+};
+
+struct PlayerWishMsg {
+    u8 ready_phase = 0;         // the phase this player has pressed Start in (deployment / initial orders done)
+    bool want_pause = false;
+    float want_speed = 1;
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.uint(ready_phase, 0, 3));
+        FL_SER(s.boolean(want_pause));
+        FL_SER(s.qfloat(want_speed, 0, 8, 0.01f));
+        return true;
+    }
+};
+
+// ---------------------------------------------------------------- units
+struct EntityManifestMsg {
+    u32 epoch = 0;              // changes when the unit list is rebuilt: transforms of an older epoch are ignored
+    std::vector<EntityKey> keys;
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.u32_(epoch));
+        u32 n = (u32)keys.size();
+        FL_SER(s.uint(n, 0, 65535));
+        if (S::reading) keys.resize(n);
+        for (auto &k : keys) {
+            u32 kind = key_kind(k), id = key_id(k);
+            FL_SER(s.uint(kind, 0, 3));
+            FL_SER(s.u32_(id));
+            if (S::reading) k = make_key(kind, id);
+        }
+        return true;
+    }
+};
+
+struct TransformEntry {
+    u32 index = 0;
+    Transform t;
+};
+
+// Entries sorted by index; each index is coded as the gap from the previous one (1 bit for "next one", else 4 or 16 bits).
+struct TransformsMsg {
+    u32 epoch = 0;
+    double host_time = 0;       // battle time these transforms are of
+    std::vector<TransformEntry> entries;
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.u32_(epoch));
+        u32 ms = (u32)(host_time * 1000.0 + 0.5);
+        FL_SER(s.u32_(ms));
+        if (S::reading) host_time = ms / 1000.0;
+        u32 n = (u32)entries.size();
+        FL_SER(s.uint(n, 0, 1024));
+        if (S::reading) entries.resize(n);
+        u32 prev = 0;
+        for (u32 i = 0; i < n; i++) {
+            TransformEntry &e = entries[i];
+            u32 gap = i == 0 ? e.index : e.index - prev;
+            bool one = i > 0 && gap == 1;
+            FL_SER(s.boolean(one));
+            if (!one) {
+                bool small = S::writing && gap < 16;
+                FL_SER(s.boolean(small));
+                FL_SER(s.bits(gap, small ? 4 : 16));
+            } else gap = 1;
+            if (S::reading) e.index = i == 0 ? gap : prev + gap;
+            prev = e.index;
+            FL_SER(serialize_transform(s, e.t));
+        }
+        return true;
+    }
+};
+
+}  // namespace fl

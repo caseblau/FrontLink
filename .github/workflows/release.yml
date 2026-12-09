@@ -1,0 +1,52 @@
+# Builds FrontLink and its installer on every push to main, runs the headless tests, and publishes a GitHub Release
+# when release.json names a version that has no release yet. FrontLinkSetup.exe installs and updates the mod from the
+# latest release (it is built with this repository's name, so it always downloads from here).
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the module and run the tests
+        shell: cmd
+        run: call build.bat
+
+      - name: Build the installer
+        shell: cmd
+        run: call installer\build_installer.bat
+
+      - name: Package
+        shell: powershell
+        run: .\tools\pack_release.ps1 -Out dist
+
+      - name: Keep the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrontLink
+          path: dist/
+
+      - name: Publish the release (a new version only)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Continue"
+          $v = (Get-Content release.json -Raw | ConvertFrom-Json).version
+          gh release view "v$v" 2>&1 | Out-Null
+          if ($LASTEXITCODE -eq 0) { "v$v is published already"; exit 0 }
+          $builds = ((Get-Content release.json -Raw | ConvertFrom-Json).builds) -join ", "
+          $shaExe = (Get-FileHash "dist\FrontLinkSetup.exe" -Algorithm SHA256).Hash
+          $shaZip = (Get-FileHash "dist\FrontLink-$v.zip" -Algorithm SHA256).Hash
+          $notes = "Game builds: $builds.`n`nDownload FrontLinkSetup.exe and run it: it finds the game, downloads this release, installs it and keeps it up to date (run it again to update or uninstall).`n`nSHA-256 (built by GitHub Actions from this commit):`n- FrontLinkSetup.exe: $shaExe`n- FrontLink-$v.zip: $shaZip"
+          gh release create "v$v" "dist\FrontLink-$v.zip" "dist\FrontLinkSetup.exe" --title "FrontLink $v" --notes $notes
+          exit $LASTEXITCODE

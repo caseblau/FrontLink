@@ -1,0 +1,7 @@
+{
+  "version": "0.1.0",
+  "network": 1,
+  "repo": "caseblau/FrontLink",
+  "builds": ["public_beta-16070931", "public-15814271", "public_beta-26834468", "public_beta-26858192"]
+}
+

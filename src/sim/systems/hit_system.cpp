@@ -1,0 +1,169 @@
+#include "hit_system.h"
+#include "number_system.h"
+#include "../session.h"
+#include "../../core/log.h"
+#include <cmath>
+
+namespace fl {
+
+const char *hit_result_text(IHitExecutor::Result r)
+{
+    switch (r) {
+    case IHitExecutor::Result::Done: return "carried out";
+    case IHitExecutor::Result::NoSuchUnit: return "the unit struck is not in this game";
+    case IHitExecutor::Result::NoSuchDescription: return "its ammunition is not the same here";
+    case IHitExecutor::Result::NoSuchPart: return "the part struck is not the same here";
+    case IHitExecutor::Result::NotPossibleHere: return "this game cannot carry it out";
+    default: return "?";
+    }
+}
+
+void HitSystem::refresh(Session &s)
+{
+    verdict_.store((int)s.authority().host_outcome(s.connected()), std::memory_order_relaxed);
+}
+
+void HitSystem::record(const HitEvent &h)
+{
+    std::lock_guard<std::mutex> g(lock_);
+    stats_.made++;
+    if (verdict() == Verdict::RunAndReplicate) outbox_.push_back(h);
+}
+
+// ---------------------------------------------------------------- host
+void HitSystem::send_conditions(Session &s, int slot, bool all)
+{
+    IWorld *w = s.world();
+    if (!w) return;
+    std::vector<UnitInfo> units;
+    w->list_units(units);
+    ConditionsMsg msg;
+    for (const UnitInfo &u : units) {
+        float c;
+        if (key_kind(u.key) != ENTITY_SOLDIER || !w->read_condition(u.key, c) || !std::isfinite(c)) continue;
+        auto it = sent_.find(u.key);
+        bool changed = it == sent_.end() || condition_band(it->second) != condition_band(c) || std::fabs(it->second - c) >= 0.02f;
+        if (!all && !changed) continue;
+        if (!all) sent_[u.key] = c;          // (everything for one new player: the others still get a change next look)
+        msg.entries.push_back({ u.key, c });
+    }
+    for (size_t at = 0; at < msg.entries.size(); at += 4096) {
+        ConditionsMsg part;
+        part.entries.assign(msg.entries.begin() + at, msg.entries.begin() + (std::min)(msg.entries.size(), at + 4096));
+        if (slot == kNoSlot) s.broadcast_msg(CH_EVENTS, MSG_CONDITIONS, part);
+        else s.send_msg(slot, CH_EVENTS, MSG_CONDITIONS, part);
+        stats_.conditions_sent += part.entries.size();
+    }
+}
+
+void HitSystem::on_player_joined(Session &s, int slot, bool)
+{
+    refresh(s);
+    if (s.is_host()) send_conditions(s, slot, true);
+}
+
+void HitSystem::net_tick(Session &s, double now)
+{
+    refresh(s);
+    if (s.is_host()) {
+        std::vector<HitEvent> out;
+        {
+            std::lock_guard<std::mutex> g(lock_);
+            out.swap(outbox_);
+        }
+        for (size_t at = 0; at < out.size(); at += 256) {
+            HitsMsg msg;
+            msg.hits.assign(out.begin() + at, out.begin() + (std::min)(out.size(), at + 256));
+            std::vector<u8> bytes = encode(msg);
+            if (bytes.empty()) continue;
+            for (int slot : s.remote_slots()) s.send(slot, CH_EVENTS, MSG_HITS, bytes);
+            stats_.sent_hits += msg.hits.size();
+            stats_.sent_bytes += bytes.size();
+        }
+        // conditions after the hits that changed them: the same channel keeps that order
+        if (now >= next_conditions_ && !s.remote_slots().empty()) {
+            next_conditions_ = now + condition_every;
+            send_conditions(s, kNoSlot, false);
+        }
+    }
+    if (now < next_report_) return;
+    next_report_ = now + report_every;
+    u64 dropped = dropped_.load();
+    const Stats &a = stats_, &b = reported_;
+    if (a.made == b.made && a.received == b.received && dropped == reported_dropped_ && a.conditions_set == b.conditions_set) return;
+    u64 refused = 0;
+    for (int i = 1; i < (int)IHitExecutor::Result::Count; i++) refused += a.refused[i] - b.refused[i];
+    if (s.is_host())
+        FL_INFO("hits: %.0f s: %llu worked out here and sent (%.1f KB/s), %llu soldiers' conditions sent", report_every,
+                a.made - b.made, (a.sent_bytes - b.sent_bytes) / 1024.0 / report_every, a.conditions_sent - b.conditions_sent);
+    else
+        FL_INFO("hits: %.0f s: %llu of the host's carried out here, %llu refused, %llu of this game's own dropped; %llu conditions set to the host's",
+                report_every, a.applied - b.applied, refused, dropped - reported_dropped_, a.conditions_set - b.conditions_set);
+    reported_ = stats_;
+    reported_dropped_ = dropped;
+}
+
+// ---------------------------------------------------------------- joining game
+bool HitSystem::on_message(Session &s, int from, const ReceivedMessage &m)
+{
+    if (m.type != MSG_HITS && m.type != MSG_CONDITIONS) return false;
+    if (!s.is_client() || from != kHostSlot) {       // only the host's game decides hits
+        stats_.not_from_host++;
+        return true;
+    }
+    if (m.type == MSG_HITS) {
+        HitsMsg msg;
+        if (!decode(m.data, msg)) {
+            FL_WARN("hits: a message from the host could not be read (%zu bytes)", m.data.size());
+            return true;
+        }
+        for (HitEvent &h : msg.hits) {
+            if (inbox_.size() >= max_waiting) {
+                inbox_.pop_front();
+                stats_.overflow++;
+            }
+            inbox_.push_back(h);
+            stats_.received++;
+        }
+    } else {
+        ConditionsMsg msg;
+        if (!decode(m.data, msg)) return true;
+        for (auto &e : msg.entries) want_[e.key] = e.condition;
+    }
+    return true;
+}
+
+void HitSystem::pre_step(Session &s, double)
+{
+    refresh(s);
+    if (!s.is_client()) return;
+    if (!inbox_.empty()) {
+        NumberSystem *numbers = s.system<NumberSystem>();
+        Authority::Injecting replaying;
+        while (!inbox_.empty()) {
+            HitEvent h = inbox_.front();
+            inbox_.pop_front();
+            if (numbers) {
+                h.ammo = numbers->to_local(h.ammo);
+                h.desc2 = numbers->to_local(h.desc2);
+            }
+            IHitExecutor::Result r = executor_ ? executor_->apply(h) : IHitExecutor::Result::NotPossibleHere;
+            if (r == IHitExecutor::Result::Done) {
+                stats_.applied++;
+                // the hit has just changed this soldier: the host's value from before it would undo the wound
+                if (!h.vehicle) want_.erase(h.unit);
+            } else if ((u32)r < (u32)IHitExecutor::Result::Count) {
+                stats_.refused[(int)r]++;
+            }
+        }
+    }
+    // the host's word on each soldier's condition, before every step
+    if (want_.empty() || verdict() != Verdict::Drop) return;
+    IWorld *w = s.world();
+    for (auto &kv : want_) {
+        float c;
+        if (w->read_condition(kv.first, c) && c != kv.second && w->write_condition(kv.first, kv.second)) stats_.conditions_set++;
+    }
+}
+
+}  // namespace fl

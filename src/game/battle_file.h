@@ -1,0 +1,50 @@
+// The battle description (tacgame_image.cfgpack): the engine's binary config format AZCF. Ported from MiusPlayer's
+// image.h (0BSD, VampyrCat) with every read bounds-checked - the file may come from another PC.
+//
+//   header:  'AZCF', node count, node table offset
+//   node:    name[0x20], u32 type (1 struct, 2 table), columns, rows, type string offset, data offset   (0x80 bytes)
+//   struct:  rows of cell[0x20] + field name[0x20];   table: rows of `columns` cells
+//   cell:    u32 value (or length), u32 string offset, u32, u32, u32 kind (2 string, 4 number, 6 number list)
+//
+// What multiplayer needs:
+//   i_gamespec:gamespec  user_side / enemy_side   four-character side codes ('USSR', 'GER')
+//   squads               a row per squad: id in column 1, its side code and its command tag ('USER': the player's)
+//   units                a row per soldier or vehicle, "i_techn:tec_<id>" / "i_human:hum_<id>", in squad (id & ~0x1f)
+#pragma once
+#include "../core/types.h"
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace fl {
+
+static const u32 kTagUser = 0x52455355, kTagEnemy = 0x4d454e45;        // 'USER', 'ENEM'
+static const u32 kSideGermans = 0x00524547, kSideSoviets = 0x52535355;  // 'GER', 'USSR'
+
+struct BattleUnit {
+    u32 side = 0;      // side code of its squad
+    u32 tag = 0;       // command tag of its squad ('USER' = this file's player)
+};
+
+class BattleFile {
+public:
+    bool parse(const std::vector<u8> &bytes);
+    bool load(const char *path);
+
+    u32 user_side = 0, enemy_side = 0;
+    std::unordered_map<EntityKey, BattleUnit> units;
+
+    u32 side_of(EntityKey k) const
+    {
+        auto it = units.find(k);
+        return it == units.end() ? 0 : it->second.side;
+    }
+
+    // The description for a player commanding the host's opponent: the opponent's squads get 'USER', the host's 'ENEM',
+    // the two side fields change places. Unit and squad ids stay, so both games name every object alike.
+    static bool mirror(std::vector<u8> &bytes);
+};
+
+const char *side_name(u32 code);
+
+}  // namespace fl

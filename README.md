@@ -1,0 +1,57 @@
+# FrontLink
+
+A multiplayer mod for Graviteam Tactics: Mius Front. It is a new base built on the game-side model of
+[MiusPlayer](https://github.com/VampyrCat/MiusPlayer), with a new network core, a data-driven game database and
+headless tests. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for what changed and why.
+
+## Status
+
+This is the base. It has:
+
+* the transport, handshake and reliability layers
+* sessions for N players, with reconnection
+* clock sync and unit transform replication
+* chat, the player roster and file transfer
+* the engine plugin entry point, the build-specific address database and the hook framework
+
+MiusPlayer's game systems, the lobby and overlay, Steam and operations are ported (see the architecture doc). Nothing
+has been run in the real game yet.
+
+## Build
+
+Needs the Visual Studio 2019+ C++ build tools.
+
+```
+build.bat          builds build\basic_network.codelib and build\frontlink_tests.exe, then runs the tests
+build.bat notest   build only
+```
+
+## Install
+
+Download `FrontLinkSetup.exe` from the repository's latest release and run it. That one file does everything:
+
+* finds the game in your Steam libraries (or lets you choose its folder) and checks its build is supported;
+* downloads the latest release from this repository's GitHub Releases, checked against GitHub's SHA-256 and the
+  release's own manifest;
+* installs `bin\rel\x64\basic_network.codelib`, `frontlink\frontlink.ini` and `frontlink\offsets\gtmf.ini`, and makes
+  the two program files (`root\programs\tacgame.progpack`, `opgame.progpack`) from your own game's `programs.flatdata`;
+* keeps any game file it replaces in `frontlink_backup\` and records everything in `frontlink_installed.json`.
+
+Run it again to update (a changed `frontlink.ini` is kept) or to uninstall (everything is removed and the backed-up
+files are put back). It refuses while the game runs, and while MiusPlayer is installed (they use the same files).
+Command line: `FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status)`.
+
+## Releases
+
+`release.json` holds the version, the network version, the repository (`owner/name`) and the supported game builds
+(they must match `offsets\gtmf.ini`). On every push to `main` GitHub Actions (`.github/workflows/release.yml`) builds
+the module, runs the tests, builds the installer and, when `release.json` names a new version, publishes
+`FrontLink-<version>.zip` and `FrontLinkSetup.exe` as a release. Locally: `build.bat`, `installer\build_installer.bat`,
+then `tools\pack_release.ps1`.
+
+## Use
+
+Start the game from Steam. MULTIPLAYER on the main menu hosts or joins (an address, or a Steam friend). Settings are in
+`<game>\frontlink\frontlink.ini`; logs go to `<game>\out\frontlink_*.log`.
+What comes next, and what is still untested in the real game: [docs/PLAN.md](docs/PLAN.md).
+

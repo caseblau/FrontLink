@@ -1,0 +1,136 @@
+#include "file_transfer.h"
+#include "../session.h"
+#include "../../core/hash.h"
+#include "../../core/log.h"
+#include <algorithm>
+#include <cstring>
+
+namespace fl {
+
+void FileTransferSystem::send_file(Session &, int slot, u32 id, const std::string &name, std::vector<u8> data)
+{
+    Outgoing o;
+    o.id = id;
+    o.name = name;
+    o.data = std::move(data);
+    out_[slot].push_back(std::move(o));
+}
+
+bool FileTransferSystem::sending(int slot, u32 id, Progress *p) const
+{
+    auto it = out_.find(slot);
+    if (it == out_.end()) return false;
+    for (const Outgoing &o : it->second)
+        if (o.id == id) {
+            if (p) { p->done = o.offset; p->size = (u32)o.data.size(); }
+            return true;
+        }
+    return false;
+}
+
+bool FileTransferSystem::receiving(int from, u32 id, Progress *p) const
+{
+    auto it = in_.find({ from, id });
+    if (it == in_.end()) return false;
+    if (p) { p->done = it->second.received; p->size = it->second.size; }
+    return true;
+}
+
+void FileTransferSystem::on_player_left(Session &, int slot)
+{
+    out_.erase(slot);
+    for (auto it = in_.begin(); it != in_.end();) it = it->first.first == slot ? in_.erase(it) : ++it;
+}
+
+void FileTransferSystem::net_tick(Session &s, double)
+{
+    for (auto &entry : out_) {
+        int slot = entry.first;
+        Connection *c = s.connection(slot);
+        if (!c) continue;
+        auto &list = entry.second;
+        while (!list.empty()) {
+            Outgoing &o = list.front();
+            if (!o.begun) {
+                FileBeginMsg b;
+                b.id = o.id;
+                b.name = o.name;
+                b.size = (u32)o.data.size();
+                b.hash = fnv64(o.data.data(), o.data.size());
+                if (!s.send_msg(slot, CH_BULK, MSG_FILE_BEGIN, b)) break;
+                o.begun = true;
+                FL_INFO("files: sending '%s' (%u bytes) to player %d", o.name.c_str(), b.size, slot);
+            }
+            // keep the bulk channel fed but never flooded: other bulk messages (states, manifests) still get through
+            while (o.offset < o.data.size() && c->queued(CH_BULK) < 128) {
+                FileChunkMsg ch;
+                ch.id = o.id;
+                ch.offset = o.offset;
+                size_t n = (std::min)(kChunk, o.data.size() - o.offset);
+                ch.data.assign(o.data.begin() + o.offset, o.data.begin() + o.offset + n);
+                if (!s.send_msg(slot, CH_BULK, MSG_FILE_CHUNK, ch)) break;
+                o.offset += (u32)n;
+            }
+            if (o.offset < o.data.size()) break;
+            list.erase(list.begin());
+        }
+    }
+}
+
+bool FileTransferSystem::on_message(Session &, int from, const ReceivedMessage &m)
+{
+    if (m.type == MSG_FILE_BEGIN) {
+        FileBeginMsg b;
+        if (!decode(m.data, b)) return true;
+        size_t count = 0;
+        u64 bytes = b.size;
+        for (auto &kv : in_)
+            if (kv.first.first == from && kv.first.second != b.id) { count++; bytes += kv.second.size; }
+        if (count >= kMaxIncoming || bytes > kMaxIncomingBytes) {
+            FL_WARN("files: player %d sends more than this game takes at once - '%s' refused", from, b.name.c_str());
+            return true;
+        }
+        Incoming &in = in_[{ from, b.id }];
+        in = Incoming();
+        in.name = b.name;
+        in.size = b.size;               // the memory is taken as the chunks come, not on the sender's word
+        in.hash = b.hash;
+        if (b.size == 0) {             // an empty file has no chunks: it is complete now
+            notify(from, b.id, in.name, in.data);
+            in_.erase({ from, b.id });
+        }
+        return true;
+    }
+    if (m.type == MSG_FILE_CHUNK) {
+        FileChunkMsg c;
+        if (!decode(m.data, c)) return true;
+        auto it = in_.find({ from, c.id });
+        if (it == in_.end()) return true;
+        Incoming &in = it->second;
+        if ((u64)c.offset + c.data.size() > in.size) {
+            FL_WARN("files: chunk outside '%s' from player %d - transfer dropped", in.name.c_str(), from);
+            in_.erase(it);
+            return true;
+        }
+        if (in.data.size() < c.offset + c.data.size()) in.data.resize(c.offset + c.data.size());
+        memcpy(in.data.data() + c.offset, c.data.data(), c.data.size());
+        in.received += (u32)c.data.size();
+        if (in.received >= in.size) {
+            in.data.resize(in.size);
+            bool ok = fnv64(in.data.data(), in.data.size()) == in.hash;
+            FL_INFO("files: '%s' (%zu bytes) from player %d %s", in.name.c_str(), in.data.size(), from, ok ? "complete" : "FAILED its hash");
+            if (ok) notify(from, c.id, in.name, in.data);
+            in_.erase(it);
+        }
+        return true;
+    }
+    return false;
+}
+
+void FileTransferSystem::notify(int from, u32 id, const std::string &name, std::vector<u8> &data)
+{
+    if (on_completed) on_completed(from, id, name, data);
+    for (auto &l : listeners_) l(from, id, name, data);
+}
+
+}  // namespace fl

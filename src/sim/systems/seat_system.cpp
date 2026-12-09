@@ -1,0 +1,149 @@
+#include "seat_system.h"
+#include "../session.h"
+#include "../../core/log.h"
+#include <algorithm>
+
+namespace fl {
+
+void SeatSystem::on_player_joined(Session &s, int slot, bool)
+{
+    sent_.erase(slot);                             // every seat to him again at the next scan
+    attempts_.clear();
+    next_scan_ = 0;
+    if (s.is_client()) look_now_ = true;
+}
+
+// Host, versus deployment over: the joining player's soldiers are the host's from now on - put where his game had them.
+void SeatSystem::on_phase(Session &s, Phase p)
+{
+    Phase was = phase_;
+    phase_ = p;
+    if (!s.is_host() || !access_ || was != Phase::Deployment || p == Phase::Deployment) return;
+    Authority::Injecting replaying;
+    for (auto it = want_.begin(); it != want_.end();) {
+        if (it->second.from != kHostSlot && s.authority().is_local(it->first)) {
+            SeatResult r = access_->seat_to(it->first, it->second.seat);
+            if (r == SeatResult::Moved) stats_.put_back++;
+            else if (r == SeatResult::Failed) stats_.failed++;
+            it = want_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void SeatSystem::net_tick(Session &s, double now)
+{
+    IWorld *w = s.world();
+    if (access_ && w && w->in_battle() && now >= next_scan_ && !s.remote_slots().empty()) {
+        next_scan_ = now + scan_every;
+        const Authority &auth = s.authority();
+        std::vector<UnitInfo> units;
+        w->list_units(units);
+        std::map<int, SeatsMsg> out;
+        for (const UnitInfo &u : units) {
+            if (key_kind(u.key) != ENTITY_SOLDIER) continue;
+            int owner = auth.owner_of(u.key);
+            if (s.is_client() && owner != auth.local_slot) continue;      // a joining game sends only its own
+            Seat seat;
+            if (!access_->read(u.key, seat)) continue;
+            for (int slot : s.remote_slots()) {
+                if (slot == owner) continue;                               // never a player's own soldiers back to him
+                auto &sent = sent_[slot];
+                auto it = sent.find(u.key);
+                if (it != sent.end() && it->second == seat) continue;
+                sent[u.key] = seat;
+                out[slot].entries.push_back({ u.key, seat });
+            }
+        }
+        for (auto &kv : out)
+            for (size_t at = 0; at < kv.second.entries.size(); at += 1024) {
+                SeatsMsg m;
+                m.entries.assign(kv.second.entries.begin() + at, kv.second.entries.begin() + (std::min)(kv.second.entries.size(), at + 1024));
+                if (s.send_msg(kv.first, CH_EVENTS, MSG_SEATS, m)) stats_.sent += m.entries.size();
+            }
+    }
+    if (now < next_report_) return;
+    next_report_ = now + report_every;
+    const Stats &a = stats_, &b = reported_;
+    if (a.sent != b.sent || a.seated != b.seated || a.taken_out != b.taken_out || a.failed != b.failed || a.held != b.held)
+        FL_INFO("seats: %.0f s: %llu seats sent; here %llu soldiers seated and %llu taken out as their deciding game has them, "
+                "%llu could not be (%llu given up), %llu kept from leaving a vehicle they ride there", report_every, a.sent - b.sent,
+                a.seated - b.seated, a.taken_out - b.taken_out, a.failed - b.failed, a.gave_up - b.gave_up, a.held - b.held);
+    reported_ = stats_;
+}
+
+bool SeatSystem::on_message(Session &s, int from, const ReceivedMessage &m)
+{
+    if (m.type != MSG_SEATS) return false;
+    SeatsMsg msg;
+    if (!decode(m.data, msg)) return true;
+    const Authority &auth = s.authority();
+    for (const auto &e : msg.entries) {
+        if (auth.owner_of(e.soldier) != from || auth.is_local(e.soldier)) {
+            stats_.not_owner++;
+            continue;
+        }
+        Want &w = want_[e.soldier];
+        w.seat = e.seat;
+        w.from = from;
+        stats_.received++;
+    }
+    look_now_ = true;
+    return true;
+}
+
+// true: look at him again next step
+bool SeatSystem::visit(Session &s, EntityKey key, const Want &w, bool all_now, double now)
+{
+    const Authority &auth = s.authority();
+    if (auth.is_local(key) || auth.owner_of(key) != w.from) return false;
+    Seat here;
+    bool known = access_->read(key, here);
+    if (known && here == w.seat) {
+        if (hold_riders && w.seat.vehicle && access_->cancel_leave(key)) stats_.held++;
+        if (all_now) attempts_.erase(key);
+        return w.seat.vehicle != 0;
+    }
+    Attempt &a = attempts_[key];
+    if (a.n && a.seat != w.seat) a.n = 0;
+    if (a.n >= max_tries) return false;
+    if (a.n && now - a.at < retry_after) return true;
+    a.seat = w.seat;
+    a.at = now;
+    a.n++;
+    SeatResult r = access_->seat_to(key, w.seat);
+    if (r == SeatResult::Failed) stats_.failed++;
+    else if (r == SeatResult::Moved) (w.seat.vehicle ? stats_.seated : stats_.taken_out)++;
+    // (the engine can take a boarding into the vehicle's stations before the soldier's own fields show it: tried again
+    // a second later, three times at most)
+    Seat after;
+    if (access_->read(key, after) && after == w.seat) a.n = 0;
+    else if (a.n >= max_tries) stats_.gave_up++;
+    return true;
+}
+
+void SeatSystem::pre_step(Session &s, double)
+{
+    IWorld *w = s.world();
+    if (!access_ || !w || !w->in_battle() || want_.empty()) return;
+    double now = s.now();
+    bool all_now = look_now_ || now >= next_all_;
+    if (now >= next_all_) next_all_ = now + check_all_every;
+    look_now_ = false;
+    Authority::Injecting replaying;
+    if (all_now) {
+        watch_.clear();
+        for (auto &kv : want_)
+            if (visit(s, kv.first, kv.second, all_now, now)) watch_.push_back(kv.first);
+    } else {
+        size_t k = 0;
+        for (EntityKey key : watch_) {
+            auto it = want_.find(key);
+            if (it != want_.end() && visit(s, key, it->second, false, now)) watch_[k++] = key;
+        }
+        watch_.resize(k);
+    }
+}
+
+}  // namespace fl

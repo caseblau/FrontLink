@@ -1,0 +1,477 @@
+#include "endpoint.h"
+#include "bitstream.h"
+#include "../core/log.h"
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <bcrypt.h>
+#include <cstring>
+
+#pragma comment(lib, "bcrypt.lib")
+
+namespace fl {
+
+enum PacketType : u8 { PK_CONNECT_REQUEST = 1, PK_CHALLENGE, PK_CHALLENGE_RESPONSE, PK_ACCEPT, PK_REJECT, PK_DATA, PK_DISCONNECT };
+
+static const size_t kHeader = 4 + 1;                 // crc + type
+static const size_t kDataHeader = kHeader + 8;       // + session id
+static const size_t kRequestSize = 256;
+static const double kRetry = 0.25;
+static const double kCookieLife = 10;
+
+u64 random_u64()
+{
+    u64 v = 0;
+    BCryptGenRandom(nullptr, (PUCHAR)&v, sizeof v, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    return v;
+}
+
+const char *reject_text(RejectReason r)
+{
+    switch (r) {
+    case RejectReason::Version: return "a different FrontLink version";
+    case RejectReason::Build: return "a different game build";
+    case RejectReason::Full: return "the game is full";
+    case RejectReason::Password: return "wrong password";
+    case RejectReason::Banned: return "not allowed";
+    default: return "no reason";
+    }
+}
+
+const char *client_state_text(ClientState s)
+{
+    switch (s) {
+    case ClientState::Disconnected: return "disconnected";
+    case ClientState::Requesting: return "connecting";
+    case ClientState::Responding: return "answering the host";
+    case ClientState::Connected: return "connected";
+    case ClientState::Rejected: return "turned away";
+    case ClientState::TimedOut: return "no answer";
+    }
+    return "?";
+}
+
+// ---------------------------------------------------------------- framing
+static void seal(u8 *buf, size_t size)
+{
+    u32 id = kProtocolId;
+    u32 crc = crc32(&id, 4);
+    crc = crc32(buf + 4, size - 4, crc);
+    memcpy(buf, &crc, 4);
+}
+
+static bool unseal(const u8 *buf, size_t size)
+{
+    if (size < kHeader) return false;
+    u32 id = kProtocolId, got;
+    memcpy(&got, buf, 4);
+    return crc32(buf + 4, size - 4, crc32(&id, 4)) == got;
+}
+
+static void write_name(BitWriter &w, const std::string &s)
+{
+    char name[32] = {};
+    strncpy_s(name, s.c_str(), _TRUNCATE);
+    w.write_bytes(name, sizeof name);
+}
+
+static std::string read_name(BitReader &r)
+{
+    char name[33] = {};
+    r.read_bytes(name, 32);
+    for (char &c : name) if (c && (unsigned char)c < 32) c = '?';
+    return name;
+}
+
+static SipKey password_key(const std::string &pw)
+{
+    return { fnv64(pw.data(), pw.size()), fnv64(pw.data(), pw.size(), 0x9E3779B97F4A7C15ull) };
+}
+
+static u64 password_proof(const std::string &pw, u64 cookie) { return siphash24(password_key(pw), &cookie, 8); }
+
+// ================================================================ server
+NetServer::NetServer(ITransport *transport, const ServerConfig &cfg) : transport_(transport), cfg_(cfg)
+{
+    int n = cfg.max_players > 1 ? cfg.max_players - 1 : 1;
+    peers_.resize(n);
+    for (auto &p : peers_) p.conn = Connection(cfg.conn);
+    secret_ = { random_u64(), random_u64() };
+}
+
+u64 NetServer::cookie(const Address &a, u64 salt, u32 t) const
+{
+    u8 buf[28];
+    a.hash_bytes(buf);
+    memcpy(buf + 16, &salt, 8);
+    memcpy(buf + 24, &t, 4);
+    return siphash24(secret_, buf, sizeof buf);
+}
+
+void NetServer::send_raw(const Address &to, const u8 *data, size_t size) { transport_->send(to, data, size); }
+
+const Peer *NetServer::peer(int slot) const { return slot >= 1 && slot <= (int)peers_.size() && peers_[slot - 1].used ? &peers_[slot - 1] : nullptr; }
+
+Connection *NetServer::connection(int slot)
+{
+    return slot >= 1 && slot <= (int)peers_.size() && peers_[slot - 1].connected ? &peers_[slot - 1].conn : nullptr;
+}
+
+std::vector<int> NetServer::connected_slots() const
+{
+    std::vector<int> out;
+    for (size_t i = 0; i < peers_.size(); i++) if (peers_[i].connected) out.push_back((int)i + 1);
+    return out;
+}
+
+void NetServer::update(double now)
+{
+    now_ = now;
+    u8 buf[2048];
+    Address from;
+    int n;
+    while ((n = transport_->receive(from, buf, sizeof buf)) >= 0) handle(from, buf, (size_t)n, now);
+    for (size_t i = 0; i < peers_.size(); i++) {
+        Peer &p = peers_[i];
+        if (p.connected && p.conn.timed_out(now)) {
+            p.connected = false;
+            p.lost_at = now;
+            FL_WARN("server: player %d (%s) timed out - slot kept %.0f s", (int)i + 1, p.name.c_str(), cfg_.resume_grace);
+            if (on_disconnect) on_disconnect((int)i + 1, "timed out");
+        }
+        if (p.used && !p.connected && now - p.lost_at > cfg_.resume_grace) {
+            p = Peer();
+            p.conn = Connection(cfg_.conn);
+            if (on_slot_freed) on_slot_freed((int)i + 1);
+        }
+    }
+}
+
+void NetServer::handle(const Address &from, const u8 *data, size_t size, double now)
+{
+    if (!unseal(data, size)) return;
+    BitReader r(data + 4, size - 4);
+    u8 type = r.read_u8();
+    switch (type) {
+    case PK_CONNECT_REQUEST: {
+        if (size < kRequestSize) return;
+        u16 version = r.read_u16();
+        r.read_u32();       // build: checked on the response, where an answer can be given
+        u64 salt = r.read_u64();
+        (void)version;
+        u32 t = (u32)now;
+        u8 out[64];
+        BitWriter w(out + 4, sizeof out - 4);
+        w.write_u8(PK_CHALLENGE);
+        w.write_u64(salt);
+        w.write_u32(t);
+        w.write_u64(cookie(from, salt, t));
+        size_t len = 4 + w.finish();
+        seal(out, len);
+        send_raw(from, out, len);
+        return;
+    }
+    case PK_CHALLENGE_RESPONSE: {
+        if (size < kRequestSize) return;
+        u64 salt = r.read_u64();
+        u32 t = r.read_u32();
+        u64 ck = r.read_u64();
+        u16 version = r.read_u16();
+        u32 build = r.read_u32();
+        u64 player_id = r.read_u64();
+        u8 side = r.read_u8();
+        u64 proof = r.read_u64();
+        std::string name = read_name(r);
+        if (r.overflowed() || ck != cookie(from, salt, t) || now - t > kCookieLife + 1 || t > now + 1) return;   // forged or stale
+
+        auto reply_reject = [&](RejectReason why) {
+            u8 out[32];
+            BitWriter w(out + 4, sizeof out - 4);
+            w.write_u8(PK_REJECT);
+            w.write_u64(salt);
+            w.write_u8((u8)why);
+            size_t len = 4 + w.finish();
+            seal(out, len);
+            send_raw(from, out, len);
+            FL_INFO("server: %s (%s) turned away: %s", name.c_str(), from.str().c_str(), reject_text(why));
+        };
+        if (version != kProtocolVersion) return reply_reject(RejectReason::Version);
+        if (cfg_.build_hash && build != cfg_.build_hash) return reply_reject(RejectReason::Build);
+        if (!cfg_.password.empty() && proof != password_proof(cfg_.password, ck)) return reply_reject(RejectReason::Password);
+
+        // the same response again (the client resends until it hears Accept): answer again, change nothing
+        int slot = -1;
+        bool resumed = false, repeat = false;
+        for (size_t i = 0; i < peers_.size(); i++) {
+            Peer &p = peers_[i];
+            if (p.used && p.connected && p.client_salt == salt && p.addr == from) { slot = (int)i + 1; repeat = true; break; }
+        }
+        if (slot < 0)
+            for (size_t i = 0; i < peers_.size(); i++)
+                if (peers_[i].used && peers_[i].player_id == player_id) { slot = (int)i + 1; resumed = true; break; }
+        if (slot < 0)
+            for (size_t i = 0; i < peers_.size(); i++)
+                if (!peers_[i].used) { slot = (int)i + 1; break; }
+        if (slot < 0) return reply_reject(RejectReason::Full);
+
+        Peer &p = peers_[slot - 1];
+        if (!repeat) {
+            if (resumed && p.connected && on_disconnect) on_disconnect(slot, "replaced by a new connection");
+            p.used = p.connected = true;
+            p.addr = from;
+            p.client_salt = salt;
+            p.player_id = player_id;
+            p.session = random_u64() | 1;
+            p.name = name;
+            p.wanted_side = side;
+            p.conn.reset(now);
+            FL_INFO("server: %s (%s) %s slot %d", name.c_str(), from.str().c_str(), resumed ? "is back in" : "joined as", slot);
+        }
+        u8 out[96];
+        BitWriter w(out + 4, sizeof out - 4);
+        w.write_u8(PK_ACCEPT);
+        w.write_u64(salt);
+        w.write_u64(p.session);
+        w.write_u8((u8)slot);
+        write_name(w, cfg_.name);
+        size_t len = 4 + w.finish();
+        seal(out, len);
+        send_raw(from, out, len);
+        if (!repeat && on_connect) on_connect(slot, resumed);
+        return;
+    }
+    case PK_DATA:
+    case PK_DISCONNECT: {
+        u64 session = r.read_u64();
+        if (r.overflowed()) return;
+        for (size_t i = 0; i < peers_.size(); i++) {
+            Peer &p = peers_[i];
+            if (!p.connected || p.session != session) continue;
+            if (p.addr != from) {         // NAT rebinding: the session id is the proof, follow the new address
+                FL_INFO("server: player %d moved %s -> %s", (int)i + 1, p.addr.str().c_str(), from.str().c_str());
+                p.addr = from;
+            }
+            if (type == PK_DISCONNECT) drop((int)i + 1, "left", false);
+            else p.conn.receive_packet(data + kDataHeader, size - kDataHeader, now);
+            return;
+        }
+        return;
+    }
+    }
+}
+
+void NetServer::flush(double now)
+{
+    std::vector<u8> pkt;
+    for (Peer &p : peers_) {
+        if (!p.connected) continue;
+        p.conn.write_packets(now, kDataHeader, [&](const u8 *payload, size_t n) {
+            pkt.resize(kDataHeader + n);
+            pkt[4] = PK_DATA;
+            memcpy(&pkt[5], &p.session, 8);
+            memcpy(&pkt[kDataHeader], payload, n);
+            seal(pkt.data(), pkt.size());
+            send_raw(p.addr, pkt.data(), pkt.size());
+        });
+    }
+}
+
+bool NetServer::send(int slot, u8 channel, u16 type, const std::vector<u8> &data)
+{
+    Connection *c = connection(slot);
+    return c && c->send(channel, type, data);
+}
+
+bool NetServer::receive(int &slot, ReceivedMessage &msg)
+{
+    int n = (int)peers_.size();
+    for (int k = 0; k < n; k++) {
+        int i = (next_slot_scan_ + k) % n;          // round robin: one chatty player cannot starve the others
+        if (peers_[i].connected && peers_[i].conn.receive(msg)) {
+            slot = i + 1;
+            next_slot_scan_ = (i + 1) % n;
+            return true;
+        }
+    }
+    return false;
+}
+
+void NetServer::drop(int slot, const char *why, bool notify_peer)
+{
+    Peer &p = peers_[slot - 1];
+    if (notify_peer && p.connected) {
+        u8 out[16];
+        out[4] = PK_DISCONNECT;
+        memcpy(out + 5, &p.session, 8);
+        seal(out, 13);
+        for (int i = 0; i < 3; i++) send_raw(p.addr, out, 13);
+    }
+    bool was = p.connected;
+    p = Peer();
+    p.conn = Connection(cfg_.conn);
+    if (was && on_disconnect) on_disconnect(slot, why);
+    if (on_slot_freed) on_slot_freed(slot);
+}
+
+void NetServer::kick(int slot)
+{
+    if (slot >= 1 && slot <= (int)peers_.size() && peers_[slot - 1].used) drop(slot, "kicked", true);
+}
+
+void NetServer::shutdown()
+{
+    for (size_t i = 0; i < peers_.size(); i++) if (peers_[i].used) drop((int)i + 1, "host closed", true);
+}
+
+// ================================================================ client
+NetClient::NetClient(ITransport *transport, const ClientConfig &cfg) : transport_(transport), cfg_(cfg), conn_(cfg.conn) {}
+
+void NetClient::send_raw(const u8 *data, size_t size) { transport_->send(host_, data, size); }
+
+void NetClient::connect(const Address &host, double now)
+{
+    host_ = host;
+    salt_ = random_u64();
+    session_ = 0;
+    slot_ = -1;
+    reject_ = RejectReason::None;
+    state_ = ClientState::Requesting;
+    started_ = now;
+    last_try_ = -1;
+    FL_INFO("client: connecting to %s", host.str().c_str());
+}
+
+void NetClient::disconnect()
+{
+    if (state_ == ClientState::Connected) {
+        u8 out[16];
+        out[4] = PK_DISCONNECT;
+        memcpy(out + 5, &session_, 8);
+        seal(out, 13);
+        for (int i = 0; i < 3; i++) send_raw(out, 13);
+    }
+    state_ = ClientState::Disconnected;
+}
+
+void NetClient::update(double now)
+{
+    u8 buf[2048];
+    Address from;
+    int n;
+    while ((n = transport_->receive(from, buf, sizeof buf)) >= 0)
+        if (from == host_) handle(buf, (size_t)n, now);
+
+    if (state_ == ClientState::Requesting || state_ == ClientState::Responding) {
+        if (now - started_ > cfg_.connect_timeout) {
+            state_ = ClientState::TimedOut;
+            FL_WARN("client: no answer from %s", host_.str().c_str());
+            if (on_disconnected) on_disconnected("no answer from the host");
+            return;
+        }
+        if (last_try_ >= 0 && now - last_try_ < kRetry) return;
+        last_try_ = now;
+        u8 out[kRequestSize] = {};
+        BitWriter w(out + 4, sizeof out - 4);
+        if (state_ == ClientState::Requesting) {
+            w.write_u8(PK_CONNECT_REQUEST);
+            w.write_u16(kProtocolVersion);
+            w.write_u32(cfg_.build_hash);
+            w.write_u64(salt_);
+        } else {
+            w.write_u8(PK_CHALLENGE_RESPONSE);
+            w.write_u64(salt_);
+            w.write_u32(cookie_time_);
+            w.write_u64(cookie_);
+            w.write_u16(kProtocolVersion);
+            w.write_u32(cfg_.build_hash);
+            w.write_u64(cfg_.player_id);
+            w.write_u8(cfg_.wanted_side);
+            w.write_u64(cfg_.password.empty() ? 0 : password_proof(cfg_.password, cookie_));
+            write_name(w, cfg_.name);
+        }
+        seal(out, sizeof out);               // padded to full size on purpose
+        send_raw(out, sizeof out);
+    } else if (state_ == ClientState::Connected && conn_.timed_out(now)) {
+        state_ = ClientState::TimedOut;
+        FL_WARN("client: connection to %s lost", host_.str().c_str());
+        if (on_disconnected) on_disconnected("connection lost");
+    }
+}
+
+void NetClient::handle(const u8 *data, size_t size, double now)
+{
+    if (!unseal(data, size)) return;
+    BitReader r(data + 4, size - 4);
+    u8 type = r.read_u8();
+    switch (type) {
+    case PK_CHALLENGE: {
+        u64 salt = r.read_u64();
+        u32 t = r.read_u32();
+        u64 ck = r.read_u64();
+        if (r.overflowed() || salt != salt_ || state_ != ClientState::Requesting) return;
+        cookie_ = ck;
+        cookie_time_ = t;
+        state_ = ClientState::Responding;
+        last_try_ = -1;
+        return;
+    }
+    case PK_ACCEPT: {
+        u64 salt = r.read_u64(), session = r.read_u64();
+        u8 slot = r.read_u8();
+        std::string name = read_name(r);
+        if (r.overflowed() || salt != salt_ || state_ != ClientState::Responding) return;
+        session_ = session;
+        slot_ = slot;
+        host_name_ = name;
+        state_ = ClientState::Connected;
+        conn_.reset(now);
+        FL_INFO("client: connected to '%s' as slot %d", name.c_str(), slot);
+        if (on_connected) on_connected();
+        return;
+    }
+    case PK_REJECT: {
+        u64 salt = r.read_u64();
+        u8 why = r.read_u8();
+        if (r.overflowed() || salt != salt_ || state_ == ClientState::Connected) return;
+        reject_ = (RejectReason)why;
+        state_ = ClientState::Rejected;
+        FL_WARN("client: turned away: %s", reject_text(reject_));
+        if (on_disconnected) on_disconnected(reject_text(reject_));
+        return;
+    }
+    case PK_DATA:
+    case PK_DISCONNECT: {
+        u64 session = r.read_u64();
+        if (r.overflowed() || state_ != ClientState::Connected || session != session_) return;
+        if (type == PK_DATA) conn_.receive_packet(data + kDataHeader, size - kDataHeader, now);
+        else {
+            state_ = ClientState::Disconnected;
+            FL_INFO("client: the host closed the connection");
+            if (on_disconnected) on_disconnected("the host closed the connection");
+        }
+        return;
+    }
+    }
+}
+
+void NetClient::flush(double now)
+{
+    if (state_ != ClientState::Connected) return;
+    std::vector<u8> pkt;
+    conn_.write_packets(now, kDataHeader, [&](const u8 *payload, size_t n) {
+        pkt.resize(kDataHeader + n);
+        pkt[4] = PK_DATA;
+        memcpy(&pkt[5], &session_, 8);
+        memcpy(&pkt[kDataHeader], payload, n);
+        seal(pkt.data(), pkt.size());
+        send_raw(pkt.data(), pkt.size());
+    });
+}
+
+bool NetClient::send(u8 channel, u16 type, const std::vector<u8> &data)
+{
+    return state_ == ClientState::Connected && conn_.send(channel, type, data);
+}
+
+bool NetClient::receive(ReceivedMessage &msg) { return state_ == ClientState::Connected && conn_.receive(msg); }
+
+}  // namespace fl

@@ -1,0 +1,65 @@
+// The game database: which build is running, where things are in it. Read from offsets\gtmf.ini, not compiled in.
+//
+// MiusPlayer compiled every address, field offset and vtable slot into BV(a, b, c, d) macros, one value per known build;
+// on any other build the whole mod switched itself off, and every Steam update meant a new release. Here:
+//   * Builds are recognised by the link stamps listed in the database ([build.<label>] sections).
+//   * Field offsets and slot numbers live in [layout.<name>] sections that list the builds they hold for, so a new build
+//     with an unchanged layout is one line in a text file.
+//   * A layout may inherit from another (`base = 2026`), so a build that moved three fields lists three fields.
+//   * Code sites ([code.<name>]) give a per-build RVA *and/or* a byte pattern with wildcards. On a build without an RVA
+//     the pattern is searched for in the module (it must match exactly once), so hooks whose code did not change keep
+//     working after an update with no edit at all. An RVA is only trusted when the bytes there match `expect`.
+//   * allow_unknown_build = 1 in frontlink.ini lets an unknown build run everything that pattern-scans successfully, with
+//     the layout named by `fallback_layout` - for porting, not for players.
+#pragma once
+#include "../core/config.h"
+#include <string>
+#include <vector>
+
+namespace fl {
+
+struct CodeSite {
+    u8 *address = nullptr;
+    size_t length = 0;          // bytes a detour may overwrite there (whole instructions)
+    std::string problem;        // why address is null
+    bool from_pattern = false;
+};
+
+// "48 8B ?? 24 ??" -> bytes, -1 for a wildcard
+std::vector<int> parse_pattern(const std::string &text);
+// every place in the module's executable sections where the pattern matches (stops after max_hits)
+std::vector<u8 *> scan_module(void *module_base, const std::vector<int> &pattern, size_t max_hits = 2);
+bool bytes_match(const u8 *at, const std::vector<int> &pattern);
+
+class GameDb {
+public:
+    bool load(const char *path);
+    void load_text(const char *text) { cfg_.load_string(text); }
+    // Recognise the running build from the loaded modules' link stamps. allow_unknown: see above.
+    bool detect(bool allow_unknown);
+    const std::string &build() const { return build_; }
+    bool known() const { return known_; }
+    const std::string &layout_name() const { return layout_; }
+
+    // A field offset / slot number of this build's layout ("unit.pos"); def when missing (logged once).
+    size_t field(const char *name, size_t def = 0) const;
+    bool has_field(const char *name) const;
+    // A code site (section [code.<name>]).
+    CodeSite code(const char *name) const;
+    // the base of a loaded module when it belongs to this build (its stamp matches), else null
+    u8 *module(const char *file) const;
+
+    const Config &config() const { return cfg_; }
+
+private:
+    const std::string *layout_value(const char *name) const;
+    std::string per_build(const std::string &section, const char *key) const;
+
+    Config cfg_;
+    std::string build_, layout_;
+    bool known_ = false, unknown_allowed_ = false;
+};
+
+u32 module_stamp(const void *base);
+
+}  // namespace fl

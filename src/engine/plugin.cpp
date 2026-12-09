@@ -1,0 +1,880 @@
+// The engine plugin: basic_network.codelib exports GetFactory3; the engine creates our i_network object and calls its
+// commands from its pipelines (the launcher's progpack puts it first in p_ctrl and in r_main just under the cursor):
+//   tick       every rendered frame          -> Runtime::frame   (network, systems, overlay input)
+//   ctrl_tick  before every simulation step  -> Runtime::sim_step (remote state into the world)
+//   render     render pipeline               -> Runtime::render  (the overlay, D3D11 or D3D9)
+//   generate   battle loading steps
+//   sync       object linking
+// and the engine's "gamemode" broadcast (0 deployment, 1 initial orders, 2 battle, 3 over) reaches dispatch.
+//
+// A session starts from frontlink.ini / FL_* environment variables (a program started by another inherits them: the
+// lobby sets them when the player hosts or joins), or from the overlay's menu. One process runs one program:
+//   opgame   the menus and the operational map: the overlay's lobby; the host's start of a battle is caught and the
+//            battle sent to every player, whose games start it too (lobby_system.h)
+//   tacgame  a battle: the engine hooks, the systems, chat and the ceasefire button
+#include "abi.h"
+#include "engine_orders.h"
+#include "engine_damage.h"
+#include "engine_hits.h"
+#include "engine_seats.h"
+#include "engine_poses.h"
+#include "engine_sight.h"
+#include "engine_endgame.h"
+#include "engine_ground.h"
+#include "engine_mapobj.h"
+#include "engine_fires.h"
+#include "engine_trench.h"
+#include "engine_stats.h"
+#include "engine_shots.h"
+#include "engine_state.h"
+#include "engine_menu.h"
+#include "engine_operation.h"
+#include "game_shell.h"
+#include "steam_api.h"
+#include "gamedb.h"
+#include "../core/config.h"
+#include "../core/clock.h"
+#include "../core/hash.h"
+#include "../core/log.h"
+#include "../game/battle_file.h"
+#include "../game/engine_world.h"
+#include "../hook/hooks.h"
+#include "../sim/session.h"
+#include "../sim/systems/chat_system.h"
+#include "../sim/systems/clock_system.h"
+#include "../sim/systems/damage_system.h"
+#include "../sim/systems/file_transfer.h"
+#include "../sim/systems/hit_system.h"
+#include "../sim/systems/lobby_system.h"
+#include "../sim/systems/number_system.h"
+#include "../sim/systems/operation_system.h"
+#include "../sim/systems/order_system.h"
+#include "../sim/systems/seat_system.h"
+#include "../sim/systems/pose_system.h"
+#include "../sim/systems/sight_system.h"
+#include "../sim/systems/endgame_system.h"
+#include "../sim/systems/ground_system.h"
+#include "../sim/systems/mapobj_system.h"
+#include "../sim/systems/fire_system.h"
+#include "../sim/systems/trench_system.h"
+#include "../sim/systems/stats_system.h"
+#include "../sim/systems/shot_system.h"
+#include "../sim/systems/state_system.h"
+#include "../sim/systems/transform_system.h"
+#include "../ui/input.h"
+#include "../ui/overlay_d3d.h"
+#include "../ui/ui.h"
+#include <cstdio>
+#include <memory>
+
+namespace fl {
+
+using namespace engine;
+
+// ---------------------------------------------------------------- the runtime: one per process
+class Runtime : public IUiActions {
+public:
+    void attach(HMODULE self);
+    void start(ObjMan *om);
+    void frame();
+    void render();
+    void sim_step(u32 ms);
+    void phase(u32 gamemode);
+    void stop();
+    bool enabled() const { return enabled_; }
+
+    // the overlay's actions
+    void host(LobbyMode mode, u16 port, const std::string &password) override;
+    void join(const std::string &address, const std::string &password) override;
+    void leave() override;
+    void set_ready(bool ready) override;
+    void set_versus(bool versus) override;
+    void set_mode(LobbyMode mode) override;
+    void say(const std::string &text) override;
+    void toggle_truce() override;
+    void panel_docked(bool docked) override;
+
+private:
+    bool battle() const { return !strcmp(program_, "tacgame"); }
+    bool open_session();
+    void close_session();
+    void install_battle_hooks();
+    void on_program_start(const char *command_line);
+    void build_view(double now);
+    void handoff_clear();
+    void bind_operation();
+
+    char program_[32] = "unknown";       // "opgame" (menus, operational map) or "tacgame" (a battle)
+    char root_[MAX_PATH] = ".";
+    Config cfg_;
+    GameDb db_;
+    HookManager hooks_;
+    std::unique_ptr<EngineWorld> world_;
+    std::unique_ptr<UdpTransport> udp_;
+    std::unique_ptr<SimTransport> sim_;
+    std::unique_ptr<SteamApi> steam_;
+    std::unique_ptr<SteamTransport> steam_transport_;
+    std::unique_ptr<MultiTransport> both_;
+    std::unique_ptr<Session> session_;
+    LobbySystem *lobby_ = nullptr;
+    std::unique_ptr<GameLauncher> launcher_;
+    std::unique_ptr<EngineMenu> menu_;
+    std::unique_ptr<EngineOperation> operation_;
+    std::unique_ptr<EngineOrders> orders_;
+    std::unique_ptr<EngineShots> shots_;
+    std::unique_ptr<EngineHits> hits_;
+    std::unique_ptr<EngineDamage> damage_;
+    std::unique_ptr<EngineState> state_;
+    std::unique_ptr<EngineSeats> seats_;
+    std::unique_ptr<EnginePoses> poses_;
+    std::unique_ptr<EngineSight> sight_;
+    std::unique_ptr<EngineEndgame> endgame_;
+    std::unique_ptr<EngineGround> ground_;
+    std::unique_ptr<EngineMapObjects> objects_;
+    std::unique_ptr<EngineFires> fires_;
+    std::unique_ptr<EngineTrenches> trenches_;
+    std::unique_ptr<EngineStats> statistics_;
+    // the overlay
+    Overlay overlay_;
+    OverlayInput input_;
+    Ui ui_;
+    UiView view_;
+    bool input_ok_ = false;
+    float w_ = 1920, h_ = 1080;
+    int hidden_frames_ = 0, frames_ = 0, fps_ = 0, fps_frames_ = 0;
+    double fps_at_ = 0, exit_at_ = -1;
+    std::string error_, last_address_;
+    std::vector<double> chat_times_;
+    u64 pending_steam_join_ = 0;
+    u32 op_epoch_saved_ = 0;
+    bool started_ = false, enabled_ = false, battle_hooked_ = false, closed_menu_ = false;
+};
+
+static Runtime g_runtime;
+
+static std::string env(const char *name)
+{
+    char buf[512];
+    DWORD n = GetEnvironmentVariableA(name, buf, sizeof buf);
+    return n && n < sizeof buf ? std::string(buf, n) : std::string();
+}
+
+void Runtime::attach(HMODULE)
+{
+    // the program comes from the command line: ...root\programs\<name>.progpack
+    const char *cl = GetCommandLineA(), *p = strstr(cl, "programs\\");
+    if (p) {
+        p += 9;
+        size_t n = 0;
+        while (p[n] && p[n] != '.' && p[n] != '"' && p[n] != ' ' && n < sizeof program_ - 1) n++;
+        memcpy(program_, p, n);
+        program_[n] = 0;
+    }
+    GetCurrentDirectoryA(sizeof root_, root_);
+    char path[MAX_PATH];
+    CreateDirectoryA((std::string(root_) + "\\out").c_str(), nullptr);
+    sprintf_s(path, "%s\\out\\frontlink_%s_%lu.log", root_, program_, GetCurrentProcessId());
+    log_open_file(path);
+    FL_INFO("FrontLink loaded in '%s' (pid %lu)", program_, GetCurrentProcessId());
+}
+
+void Runtime::start(ObjMan *om)
+{
+    if (started_) return;
+    started_ = true;
+    std::string base = std::string(root_) + "\\frontlink\\";
+    if (!cfg_.load_file((base + "frontlink.ini").c_str())) FL_WARN("no frontlink\\frontlink.ini - defaults");
+    if (cfg_.get_bool("log", "debug")) log_set_level(LogLevel::Debug);
+    db_.load((base + cfg_.get_str("database", "file", "offsets\\gtmf.ini")).c_str());
+    if (!db_.detect(cfg_.get_bool("database", "allow_unknown_build"))) {
+        FL_WARN("unknown game build: FrontLink stays out of the game");
+        return;
+    }
+    world_.reset(new EngineWorld(db_));
+    world_->attach(om);
+    // a battle program's description: who commands which unit (sides for the order checks and versus deployment)
+    if (battle()) world_->load_battle((std::string(root_) + "\\" + kImagePath).c_str());
+
+    // one player id for every program this game starts (the host gives a returning player his slot back by it)
+    if (env("FL_PLAYER_ID").empty() && !cfg_.get_int("player", "id", 0)) {
+        char id[32];
+        sprintf_s(id, "%llu", (unsigned long long)(random_u64() >> 1));
+        SetEnvironmentVariableA("FL_PLAYER_ID", id);
+    }
+    if (cfg_.get_bool("steam", "enabled", true)) {
+        steam_.reset(new SteamApi());
+        if (!steam_->load(cfg_.get_str("steam", "connect_program", "root\\programs\\opgame.progpack"))) steam_.reset();
+    }
+    // the player's name: frontlink.ini's, else his Steam name
+    if (env("FL_PLAYER_NAME").empty() && cfg_.get_str("player", "name", "player") == "player" && steam_ && !steam_->my_name().empty())
+        SetEnvironmentVariableA("FL_PLAYER_NAME", steam_->my_name().substr(0, 31).c_str());
+    launcher_.reset(new GameLauncher(root_));
+    {
+        std::vector<u8> text;
+        if (read_file(std::string(root_) + "\\users\\frontlink_last_host.txt", text, 256)) last_address_.assign(text.begin(), text.end());
+        if (read_file(std::string(root_) + "\\users\\frontlink_panel.txt", text, 64)) ui_.set_docked(std::string(text.begin(), text.end()) == "docked");
+    }
+    u64 steam_host = 0;
+    if (!battle() && parse_join(GetCommandLineA(), steam_host)) pending_steam_join_ = steam_host;   // Steam started us to join
+
+    open_session();
+    menu_.reset(new EngineMenu(db_, *world_, hooks_, battle() && session_));
+    if (!battle()) {
+        hook_program_start(hooks_, [this](const char *cl) { on_program_start(cl); });
+        operation_.reset(new EngineOperation(db_, *world_, hooks_, root_));
+        bind_operation();
+        if (session_) session_->system<OperationSystem>()->resume(EngineOperation::carried());
+    }
+    if (!battle() || session_) input_ok_ = input_.install(hooks_);
+    hooks_.log_report();
+    enabled_ = true;
+}
+
+// ---------------------------------------------------------------- sessions
+bool Runtime::open_session()
+{
+    std::string role = lower(cfg_.get_str("session", "role", "off"));
+    if (role != "host" && role != "client") {
+        FL_INFO("session role '%s': single player", role.c_str());
+        return false;
+    }
+    SessionConfig sc;
+    sc.role = role == "host" ? Role::Host : Role::Client;
+    sc.net_hz = cfg_.get_float("session", "net_hz", 30);
+    sc.server.name = cfg_.get_str("player", "name", "host");
+    sc.server.password = cfg_.get_str("session", "password");
+    sc.server.max_players = (int)cfg_.get_int("session", "max_players", 8);
+    sc.server.resume_grace = cfg_.get_float("session", "resume_grace", 90);
+    sc.server.build_hash = fnv32(db_.build().data(), db_.build().size());
+    sc.client.name = cfg_.get_str("player", "name", "player");
+    sc.client.password = sc.server.password;
+    sc.client.build_hash = sc.server.build_hash;
+    sc.client.player_id = (u64)cfg_.get_int("player", "id", 0);
+    if (!sc.client.player_id) sc.client.player_id = random_u64();
+    sc.first_connect_patience = cfg_.get_float("session", "first_connect_patience", 0);
+    u16 port = (u16)cfg_.get_int("session", "port", kDefaultPort);
+    std::string host = cfg_.get_str("session", "host");
+    if (sc.role == Role::Client && !Address::parse(host.c_str(), kDefaultPort, sc.host_address)) {
+        FL_ERROR("session: cannot resolve host '%s'", host.c_str());
+        error_ = "The address '" + host + "' could not be found.";
+        return false;
+    }
+    // Steam: a joining game whose host is "steam:<id>" talks only Steam; a host listens on UDP and Steam at once
+    ITransport *t = nullptr;
+    if (sc.role == Role::Client && sc.host_address.kind == Address::Steam) {
+        if (!steam_) { error_ = "The host is a Steam player, but Steam is not running here."; return false; }
+        steam_transport_.reset(new SteamTransport(steam_.get()));
+        steam_transport_->accept_only(sc.host_address.id);
+        t = steam_transport_.get();
+    } else {
+        udp_.reset(new UdpTransport());
+        // the program before this one (a menu that started this battle) may still hold the port for a moment
+        bool opened = false;
+        for (int i = 0; i < (sc.role == Role::Host ? 30 : 1) && !(opened = udp_->open(sc.role == Role::Host ? port : 0)); i++) Sleep(100);
+        if (!opened) {
+            error_ = sc.role == Role::Host ? "UDP port " + std::to_string(port) + " is in use - another game hosts on it?" : "No network.";
+            udp_.reset();
+            return false;
+        }
+        t = udp_.get();
+        if (sc.role == Role::Host && steam_) {
+            steam_transport_.reset(new SteamTransport(steam_.get()));
+            steam_transport_->accept_anyone();
+            both_.reset(new MultiTransport());
+            both_->add(udp_.get(), Address::IPv4);
+            both_->add(steam_transport_.get(), Address::Steam);
+            t = both_.get();
+        }
+    }
+    if (cfg_.get_float("netsim", "latency", 0) > 0 || cfg_.get_float("netsim", "loss", 0) > 0) {
+        sim_.reset(new SimTransport(t, now_seconds));
+        LinkConditions lc;
+        lc.latency = cfg_.get_float("netsim", "latency", 0);
+        lc.jitter = cfg_.get_float("netsim", "jitter", 0);
+        lc.loss = cfg_.get_float("netsim", "loss", 0);
+        lc.kbps = cfg_.get_float("netsim", "kbps", 0);
+        sim_->set_conditions(lc);
+        t = sim_.get();
+        FL_WARN("netsim on: %.0f ms, +-%.0f ms, %.0f%% loss", lc.latency * 1000, lc.jitter * 1000, lc.loss * 100);
+    }
+    error_.clear();
+    session_.reset(new Session(t, world_.get(), sc));
+    session_->add_system<ClockSystem>();
+    session_->add_system<TransformSystem>();
+    session_->add_system<ChatSystem>();
+    session_->add_system<FileTransferSystem>();
+    lobby_ = session_->add_system<LobbySystem>();
+    session_->add_system<OperationSystem>();
+    session_->add_system<OrderSystem>();
+    session_->add_system<NumberSystem>();
+    session_->add_system<ShotSystem>();
+    session_->add_system<HitSystem>();
+    session_->add_system<DamageSystem>();
+    session_->add_system<StateSystem>();
+    session_->add_system<SeatSystem>();
+    session_->add_system<SightSystem>();
+    session_->add_system<PoseSystem>();
+    session_->add_system<GroundSystem>();
+    session_->add_system<MapObjectSystem>();
+    session_->add_system<FireSystem>();
+    session_->add_system<TrenchSystem>();
+    session_->add_system<StatsSystem>();
+    session_->add_system<EndgameSystem>();
+    session_->set_versus(cfg_.get_bool("session", "versus"));
+    lobby_->set_launcher(launcher_.get());
+    lobby_->set_in_battle_program(battle());
+    session_->start(now_seconds());
+    chat_times_.clear();
+    bind_operation();
+    if (sc.role == Role::Host) {
+        LobbyMode mode = LobbyMode::Skirmish;
+        parse_mode(lower(cfg_.get_str("session", "mode", "skirmish")), mode);
+        lobby_->set_mode(*session_, mode);
+        lobby_->set_versus(*session_, cfg_.get_bool("session", "versus"));
+        if (steam_) steam_->announce(mode_word(mode));
+        // the host's battle program serves the running battle to players who join late
+        if (battle()) {
+            std::vector<u8> desc;
+            std::string cl = GetCommandLineA(), of = battle_of_command_line(cl);
+            if (read_file(std::string(root_) + "\\" + kImagePath, desc)) {
+                std::string profile = profile_id(root_);
+                size_t a = cl.find(", users\\profiles, ");
+                if (a != std::string::npos) profile = cl.substr(a + 18, cl.find(',', a + 18) - (a + 18));
+                lobby_->start_battle(*session_, desc, collect_extras(root_, profile, of), of);
+            }
+        }
+    }
+    if (battle()) install_battle_hooks();
+    FL_INFO("session: %s%s", role.c_str(), sc.role == Role::Client ? (" of " + sc.host_address.str()).c_str() : "");
+    return true;
+}
+
+void Runtime::close_session()
+{
+    if (session_) {
+        session_->stop();
+        session_.reset();
+    }
+    lobby_ = nullptr;
+    if (operation_) operation_->bind(nullptr);
+    sim_.reset();
+    both_.reset();
+    steam_transport_.reset();
+    udp_.reset();
+    if (steam_) steam_->announce("");
+}
+
+void Runtime::bind_operation()
+{
+    OperationSystem *ops = session_ ? session_->system<OperationSystem>() : nullptr;
+    if (ops) ops->set_access(operation_.get());
+    if (operation_) operation_->bind(ops);
+}
+
+void Runtime::handoff_clear()
+{
+    for (const char *v : { "FL_SESSION_ROLE", "FL_SESSION_HOST", "FL_SESSION_PORT", "FL_SESSION_PASSWORD", "FL_SESSION_MODE",
+                           "FL_SESSION_VERSUS", "FL_SESSION_FIRST_CONNECT_PATIENCE" })
+        SetEnvironmentVariableA(v, nullptr);
+}
+
+// engine hooks only in a multiplayer battle: single player and the menus keep the stock game untouched
+void Runtime::install_battle_hooks()
+{
+    if (battle_hooked_ || !session_) return;
+    battle_hooked_ = true;
+    orders_.reset(new EngineOrders(db_, *world_, hooks_));
+    orders_->bind(session_.get(), session_->system<OrderSystem>());
+    orders_->update();
+    shots_.reset(new EngineShots(db_, *world_, hooks_));
+    shots_->bind(session_.get(), session_->system<ShotSystem>());
+    shots_->install();
+    hits_.reset(new EngineHits(db_, *world_, hooks_));
+    hits_->bind(session_->system<HitSystem>());
+    hits_->install();
+    damage_.reset(new EngineDamage(db_, *world_, hooks_));
+    damage_->bind(session_->system<DamageSystem>());
+    damage_->install();
+    state_.reset(new EngineState(db_, *world_, hooks_));
+    state_->install();
+    session_->system<StateSystem>()->set_access(state_->mapped() ? state_.get() : nullptr);
+    seats_.reset(new EngineSeats(db_, *world_));
+    session_->system<SeatSystem>()->set_access(seats_->ok() ? seats_.get() : nullptr);
+    poses_.reset(new EnginePoses(db_, *world_, hooks_));
+    poses_->install();
+    session_->system<PoseSystem>()->set_access(poses_.get());
+    sight_.reset(new EngineSight(db_, *world_, hooks_));
+    sight_->update();
+    session_->system<SightSystem>()->set_access(sight_.get());
+    endgame_.reset(new EngineEndgame(db_, *world_, hooks_));
+    endgame_->bind(session_->system<EndgameSystem>());
+    endgame_->update();
+    session_->system<EndgameSystem>()->set_access(endgame_.get());
+    ground_.reset(new EngineGround(db_, *world_, hooks_));
+    ground_->update();
+    session_->system<GroundSystem>()->set_access(ground_.get());
+    objects_.reset(new EngineMapObjects(db_, *world_, hooks_));
+    objects_->update();
+    session_->system<MapObjectSystem>()->set_access(objects_.get());
+    fires_.reset(new EngineFires(db_, *world_, hooks_));
+    fires_->update();
+    session_->system<FireSystem>()->set_access(fires_.get());
+    trenches_.reset(new EngineTrenches(db_, *world_, hooks_));
+    session_->system<TrenchSystem>()->set_access(trenches_.get());
+    statistics_.reset(new EngineStats(db_, *world_, hooks_));
+    session_->system<StatsSystem>()->set_access(statistics_.get());
+}
+
+// The game starts a program. The host's menu starting a battle: the battle goes to every player in the menu first, and
+// the host's battle program starts once they all have it (or after [session] launch_wait seconds).
+void Runtime::on_program_start(const char *cl)
+{
+    if (!session_ || !session_->is_host() || !lobby_ || !strstr(cl, "tacgame.progpack")) return;
+    std::string line = cl;
+    size_t a = line.find("tacgame.progpack,");
+    std::string rest = a == std::string::npos ? "" : line.substr(a + 17);
+    std::vector<std::string> items;
+    for (size_t s = 0;;) {
+        size_t c = rest.find(',', s);
+        std::string item = rest.substr(s, c == std::string::npos ? std::string::npos : c - s);
+        while (!item.empty() && (item.front() == ' ' || item.front() == '"')) item.erase(0, 1);
+        while (!item.empty() && (item.back() == ' ' || item.back() == '"')) item.pop_back();
+        items.push_back(item);
+        if (c == std::string::npos) break;
+        s = c + 1;
+    }
+    std::vector<u8> desc;
+    if (items.empty() || items[0].find("..") != std::string::npos || !read_file(std::string(root_) + "\\" + items[0], desc)) {
+        FL_WARN("lobby: the battle's description could not be read - the other players are not sent it");
+        return;
+    }
+    std::string of = battle_of_command_line(line), profile = items.size() > 2 ? items[2] : profile_id(root_);
+    ExtrasPack extras = collect_extras(root_, profile, of);
+    lobby_->start_battle(*session_, desc, extras, of);
+    // (inside the game's start of a program: only the network and the lobby work now - no operation saves or reloads)
+    auto *ops = session_->system<OperationSystem>();
+    ops->set_paused(true);
+    double until = now_seconds() + cfg_.get_float("session", "launch_wait", 30);
+    while (!lobby_->waiting_for().empty() && now_seconds() < until) {
+        session_->update(now_seconds());
+        Sleep(5);
+    }
+    ops->set_paused(false);
+    for (int slot : lobby_->waiting_for()) FL_WARN("lobby: %s did not get the battle in time", session_->player_name(slot).c_str());
+    session_->update(now_seconds());
+    SetEnvironmentVariableA("FL_SESSION_ROLE", "host");          // the battle program hosts too
+}
+
+// ---------------------------------------------------------------- the overlay's actions
+void Runtime::host(LobbyMode mode, u16 port, const std::string &password)
+{
+    close_session();
+    SetEnvironmentVariableA("FL_SESSION_ROLE", "host");
+    SetEnvironmentVariableA("FL_SESSION_PORT", std::to_string(port).c_str());
+    SetEnvironmentVariableA("FL_SESSION_PASSWORD", password.empty() ? nullptr : password.c_str());
+    SetEnvironmentVariableA("FL_SESSION_MODE", mode_word(mode));
+    SetEnvironmentVariableA("FL_SESSION_VERSUS", mode == LobbyMode::Operation ? "1" : "0");
+    if (!open_session()) handoff_clear();
+}
+
+void Runtime::join(const std::string &address, const std::string &password)
+{
+    close_session();
+    SetEnvironmentVariableA("FL_SESSION_ROLE", "client");
+    SetEnvironmentVariableA("FL_SESSION_HOST", address.c_str());
+    SetEnvironmentVariableA("FL_SESSION_PASSWORD", password.empty() ? nullptr : password.c_str());
+    if (!open_session()) { handoff_clear(); return; }
+    // (after this program's own session: a wrong address must not look like "connecting" for minutes here, but a battle
+    // program started later waits for the host's to come up)
+    SetEnvironmentVariableA("FL_SESSION_FIRST_CONNECT_PATIENCE", "240");
+    if (address.compare(0, 6, "steam:")) {
+        last_address_ = address;
+        write_file(std::string(root_) + "\\users\\frontlink_last_host.txt", std::vector<u8>(address.begin(), address.end()));
+    }
+}
+
+void Runtime::leave()
+{
+    close_session();
+    handoff_clear();
+    error_.clear();
+    FL_INFO("session: left");
+}
+
+void Runtime::set_ready(bool ready) { if (session_ && lobby_) lobby_->set_ready(*session_, ready); }
+
+void Runtime::set_versus(bool versus)
+{
+    if (!session_ || !lobby_) return;
+    lobby_->set_versus(*session_, versus);
+    SetEnvironmentVariableA("FL_SESSION_VERSUS", versus ? "1" : "0");
+}
+
+void Runtime::set_mode(LobbyMode mode)
+{
+    if (!session_ || !lobby_) return;
+    lobby_->set_mode(*session_, mode);
+    SetEnvironmentVariableA("FL_SESSION_MODE", mode_word(mode));
+    if (steam_ && session_->is_host()) steam_->announce(mode_word(mode));
+}
+
+void Runtime::say(const std::string &text) { if (session_) session_->system<ChatSystem>()->say(*session_, text); }
+
+void Runtime::toggle_truce()
+{
+    if (auto *eg = session_ ? session_->system<EndgameSystem>() : nullptr) eg->word(!eg->my_word());
+}
+
+void Runtime::panel_docked(bool docked)
+{
+    std::string s = docked ? "docked" : "shown";
+    write_file(std::string(root_) + "\\users\\frontlink_panel.txt", std::vector<u8>(s.begin(), s.end()));
+}
+
+// ---------------------------------------------------------------- every frame
+void Runtime::build_view(double now)
+{
+    UiView v;
+    v.battle_program = battle();
+    v.on_main_menu = !battle() && menu_ && menu_->on_main_menu();
+    v.steam = steam_ != nullptr;
+    if (steam_ && ui_.screen() == Ui::Join) v.steam_hosts = steam_->hosts();
+    v.last_address = last_address_;
+    v.error = error_;
+    v.fps = fps_;
+    if (!session_) { view_ = v; return; }
+    Session &s = *session_;
+    v.role = s.is_host() ? UiView::Host : UiView::Client;
+    v.connected = s.connected();
+    if (s.client()) {
+        ClientState cs = s.client()->state();
+        v.connecting = cs == ClientState::Requesting || cs == ClientState::Responding;
+        if (Connection *c = s.connection(kHostSlot)) v.latency_ms = (int)(c->stats().rtt * 1000);
+    }
+    if (lobby_) {
+        const LobbyMsg &ls = lobby_->state();
+        v.mode = ls.mode;
+        v.versus = ls.versus;
+        v.host_in_battle = ls.in_battle;
+        v.place = ls.place;
+        v.me_ready = lobby_->ready(s.local_slot());
+        v.receiving = lobby_->receiving(s);
+        if (!lobby_->error().empty()) v.error = lobby_->error();
+    }
+    auto *chat = s.system<ChatSystem>();
+    for (auto &e : chat->roster().players) {
+        UiPlayer p;
+        p.name = e.name;
+        p.you = e.slot == s.local_slot();
+        p.connected = (e.flags & 1) != 0;
+        p.ready = lobby_ && lobby_->ready(e.slot);
+        p.ping_ms = e.slot == kHostSlot ? -1 : e.ping_ms;
+        p.tag = e.slot == kHostSlot ? "host" : "";
+        if (e.side) p.tag += std::string(p.tag.empty() ? "" : ", ") + side_name(e.side);
+        if (p.you) p.tag += std::string(p.tag.empty() ? "" : ", ") + "you";
+        v.players.push_back(p);
+    }
+    if (v.players.empty()) v.players.push_back({ cfg_.get_str("player", "name", "player"), "you", true, v.connected, false, -1 });
+    // the chat's lines, stamped when they came
+    const auto &lines = chat->lines();
+    while (chat_times_.size() < lines.size()) chat_times_.push_back(now);
+    if (chat_times_.size() > lines.size()) chat_times_.erase(chat_times_.begin(), chat_times_.begin() + (chat_times_.size() - lines.size()));
+    for (size_t i = 0; i < lines.size(); i++) v.chat.push_back({ lines[i].name, lines[i].text, chat_times_[i] });
+    // status
+    if (auto *ops = s.system<OperationSystem>()) v.status = ops->status();
+    if (s.is_client() && !v.connected) v.status = v.connecting ? "Connecting to the host..." : "No answer from the host - trying again";
+    else if (s.is_host() && lobby_ && !lobby_->waiting_for().empty()) v.status = "Sending the battle to the other players...";
+    if (s.is_host()) {
+        std::string ip = local_ip();
+        v.where = "Players join at " + (ip.empty() ? std::string("this PC's address") : ip) + ":" +
+                  std::to_string(cfg_.get_int("session", "port", kDefaultPort)) + (steam_ ? ", or as your Steam friends" : "");
+    }
+    if (menu_) {
+        v.esc_menu_open = menu_->esc_menu_open() == 1;
+        v.interface_hidden = menu_->interface_hidden() == 1;
+    }
+    if (battle() && s.authority().phase == Phase::Battle) {
+        auto *eg = s.system<EndgameSystem>();
+        if (eg && !eg->over() && endgame_ && endgame_->ok()) {
+            u32 others = eg->words() & ~(1u << s.local_slot());
+            v.truce = eg->my_word() ? (others ? 4 : 2) : others ? 3 : 1;
+        }
+    }
+    int off = 0;
+    for (auto &r : hooks_.report()) off += !r.ok;
+    if (off) v.problem = std::to_string(off) + " game hooks are off in this build - see the log (click to hide)";
+    view_ = v;
+}
+
+void Runtime::frame()
+{
+    if (!enabled_) return;                   // an unknown build: FrontLink stays out of the game, input included
+    double now = now_seconds();
+    if (exit_at_ >= 0 && now >= exit_at_) {
+        FL_INFO("lobby: this game's battle program has started - the menu program ends");
+        stop();
+        // (no ExitProcess: its teardown would run D3D and Steam calls under the loader lock after their threads died)
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+    if (menu_) menu_->update();
+    if (operation_) operation_->update();
+    if (orders_) orders_->update();          // the aim and support hooks go in once their managers exist
+    if (poses_) poses_->update();            // (and the animation manager's)
+    if (sight_) sight_->update();            // (and the visibility manager's)
+    if (endgame_) endgame_->update();        // (and the trigger manager's)
+    if (ground_) ground_->update();
+    if (objects_) objects_->update();
+    if (fires_) fires_->update();
+    if (session_) session_->update(now);
+    // the operation's state number outlives this program (a battle, a reload): the next one carries on from it
+    if (session_ && session_->is_host() && !battle()) {
+        u32 e = session_->system<OperationSystem>()->epoch();
+        if (e != op_epoch_saved_) {
+            op_epoch_saved_ = e;
+            SetEnvironmentVariableA("FL_OP_EPOCH", std::to_string(e).c_str());
+        }
+    }
+
+    // a joining game the host refused, or that never reached it. Only in the menus: a battle program's engine hooks hold
+    // the session and its systems, so there it is never torn down - the player is told instead.
+    if (session_ && session_->client() && battle()) {
+        if (session_->client()->state() == ClientState::Rejected && error_.empty())
+            error_ = "The host refused this game's return to the battle - it goes on alone.";
+    } else if (session_ && session_->client()) {
+        ClientState cs = session_->client()->state();
+        if (cs == ClientState::Rejected || (cs == ClientState::TimedOut && !session_->connected() && !battle() &&
+                                            lobby_ && lobby_->state().epoch == 0 && ui_.screen() != Ui::None)) {
+            static const char *const kWhy[] = { "", "The host runs another FrontLink version.", "The host's game is another build.",
+                                                "The game is full.", "Wrong password.", "The host does not let you in." };
+            int r = (int)session_->client()->reject_reason();
+            error_ = cs == ClientState::Rejected ? kWhy[r >= 0 && r < 6 ? r : 0] : "No answer from the host - check the address, and that its UDP port is open.";
+            close_session();
+            handoff_clear();
+        }
+    }
+    if (launcher_ && launcher_->started() && exit_at_ < 0) exit_at_ = now + 2.5;
+    // Steam: a friend's game chosen in Steam ("Join game")
+    u64 steam_host = 0;
+    if (steam_ && steam_->take_join_request(steam_host) && !battle()) pending_steam_join_ = steam_host;
+    if (pending_steam_join_ && !battle() && ++frames_ > 45) {
+        char t[40];
+        sprintf_s(t, "steam:%llu", (unsigned long long)pending_steam_join_);
+        pending_steam_join_ = 0;
+        join(t, cfg_.get_str("session", "password"));
+        ui_.open(view_);
+    }
+    // the statistics come up over the battle, not over the ESC menu
+    if (session_ && menu_ && !closed_menu_) {
+        auto *eg = session_->system<EndgameSystem>();
+        if (eg && eg->over()) closed_menu_ = menu_->close_esc_menu() || menu_->esc_menu_open() != 1;
+    }
+    fps_frames_++;
+    if (now - fps_at_ >= 1) { fps_ = fps_frames_; fps_frames_ = 0; fps_at_ = now; }
+
+    UiInput in;
+    input_.poll(in, w_, h_);
+    build_view(now);
+    ui_.frame(in, now, view_, *this);
+    OverlayInput::Policy p;
+    p.block_all = ui_.blocks_input();
+    p.block_clicks = ui_.blocks_clicks() || (session_ && session_->system<OperationSystem>()->blocks_map());
+    p.enter_is_ours = battle() && session_ && session_->connected();
+    p.keep_running = session_ != nullptr;
+    input_.set_policy(p);
+}
+
+void Runtime::render()
+{
+    if (!enabled_ || !menu_) return;
+    bool visible = ui_.screen() != Ui::None || view_.role != UiView::None || view_.on_main_menu;
+    if (!visible) {
+        if (++hidden_frames_ == 600) overlay_.release();        // nothing shown for a while: no D3D objects held
+        return;
+    }
+    hidden_frames_ = 0;
+    float w = 0, h = 0;
+    if (!overlay_.begin(menu_->render_object(), db_, w, h)) return;
+    w_ = w;
+    h_ = h;
+    ui_.render(overlay_, w, h, view_, now_seconds());
+    overlay_.end();
+}
+
+void Runtime::sim_step(u32 ms)
+{
+    if (!world_) return;
+    world_->add_sim_ms(ms);
+    if (shots_) shots_->on_sim_step();
+    if (session_) session_->pre_step(world_->sim_time());
+}
+
+void Runtime::phase(u32 gamemode)
+{
+    if (gamemode > 3) return;
+    if (world_) world_->set_in_battle(true);
+    if (session_ && session_->is_host()) session_->set_phase((Phase)gamemode);   // clients take the host's phase
+}
+
+void Runtime::stop()
+{
+    hooks_.remove_all();                     // first: no hook may run into what is torn down next
+    input_.uninstall();
+    unhook_program_start();
+    overlay_.release();
+    orders_.reset();
+    shots_.reset();
+    hits_.reset();
+    if (session_) if (auto *d = session_->system<DamageSystem>()) d->set_access(nullptr);
+    damage_.reset();
+    if (session_) if (auto *st = session_->system<StateSystem>()) st->set_access(nullptr);
+    state_.reset();
+    if (session_) if (auto *se = session_->system<SeatSystem>()) se->set_access(nullptr);
+    seats_.reset();
+    if (session_) if (auto *po = session_->system<PoseSystem>()) po->set_access(nullptr);
+    poses_.reset();
+    if (session_) if (auto *si = session_->system<SightSystem>()) si->set_access(nullptr);
+    sight_.reset();
+    if (session_) if (auto *eg = session_->system<EndgameSystem>()) eg->set_access(nullptr);
+    endgame_.reset();
+    if (session_) if (auto *gr = session_->system<GroundSystem>()) gr->set_access(nullptr);
+    ground_.reset();
+    if (session_) if (auto *mo = session_->system<MapObjectSystem>()) mo->set_access(nullptr);
+    objects_.reset();
+    if (session_) if (auto *fs = session_->system<FireSystem>()) fs->set_access(nullptr);
+    fires_.reset();
+    if (session_) if (auto *ts = session_->system<TrenchSystem>()) ts->set_access(nullptr);
+    trenches_.reset();
+    if (session_) if (auto *ss = session_->system<StatsSystem>()) ss->set_access(nullptr);
+    statistics_.reset();
+    if (session_) if (auto *os = session_->system<OperationSystem>()) os->set_access(nullptr);
+    operation_.reset();
+    menu_.reset();
+    close_session();
+    if (steam_) steam_->unload();
+    steam_.reset();
+    enabled_ = false;
+    FL_INFO("FrontLink stopped");
+    log_close();
+}
+
+}  // namespace fl
+
+// ================================================================ the engine object and factory
+using namespace fl;
+using namespace fl::engine;
+
+namespace {
+
+struct Network : Object {
+    Handler val_store[16];
+    const char *key_store[16];
+    HashSlot slot_store[32];
+};
+
+void add_cmd(Network *n, const char *name, Handler fn)
+{
+    CmdTable &t = n->cmds;
+    u32 idx = t.count++;
+    t.key_count = t.count;
+    t.keys[idx] = name;
+    t.vals[idx] = fn;
+    u32 h = t.hash(&name, t.nslots);
+    for (u32 i = 0; i < t.nslots; i++) {
+        HashSlot &s = t.slots[(i + h) & (t.nslots - 1)];
+        if (!(s.hash & 0x80000000u)) { s.hash = h | 0x80000000u; s.index = idx; break; }
+    }
+}
+
+void on_sync(Object *o, void *) { o->flags |= 1; }
+void on_tick(Object *o, void *)
+{
+    g_runtime.start(o->objman);
+    g_runtime.frame();
+}
+void on_ctrl_tick(Object *, void *msg)
+{
+    // msg: +0x10 float scaled frame time, +0x14 float step seconds, +0x18 u32 step ms, +0x1c flags
+    g_runtime.sim_step(*(u32 *)((char *)msg + 0x18));
+}
+void on_render(Object *, void *) { g_runtime.render(); }
+void on_generate(Object *, void *) {}
+
+void *net_dtor(Network *n, u64 flags)
+{
+    g_runtime.stop();
+    if ((flags & 1) && !(flags & 4)) _aligned_free(n);
+    return n;
+}
+
+u64 net_query(Network *, u32 *out)
+{
+    if (out) *out = 0;
+    return 0;
+}
+
+void net_dispatch(Network *n, Msg *msg)
+{
+    if (!msg || !msg->name) return;
+    if (Handler h = lookup(n, msg->name)) { h(n, msg); return; }
+    if (!strcmp(msg->name, "gamemode")) g_runtime.phase(*(u32 *)((char *)msg + 0x10));
+}
+
+u64 net_unused(void *) { return 0; }
+
+void *g_net_vtbl[8] = { (void *)net_dtor, (void *)net_query, (void *)net_dispatch, (void *)net_unused,
+                        (void *)net_unused, (void *)net_unused, (void *)net_unused, (void *)net_unused };
+
+Object *network_create(CreateCtx *ctx)
+{
+    Network *n = (Network *)_aligned_malloc(sizeof(Network), 0x10);
+    if (!n) return nullptr;
+    memset(n, 0, sizeof *n);
+    n->vtbl = g_net_vtbl;
+    sprintf_s(n->full, "i_network:%.31s", ctx->inst ? ctx->inst : "network");
+    n->iface = "i_network";
+    n->inst = n->full + 10;
+    n->author = "FrontLink";
+    n->objman = ctx->objman;
+    n->refs = 1;
+    n->flags = 2;
+    n->cmds.vals = n->val_store;
+    n->cmds.keys = n->key_store;
+    n->cmds.slots = n->slot_store;
+    n->cmds.cap = n->cmds.key_cap = n->cmds.limit = 16;
+    n->cmds.nslots = n->cmds.slot_cap = 32;
+    n->cmds.hash = engine_hash;
+    n->cmds.factor = 2;
+    add_cmd(n, "sync", on_sync);
+    add_cmd(n, "tick", on_tick);
+    add_cmd(n, "ctrl_tick", on_ctrl_tick);
+    add_cmd(n, "render", on_render);
+    add_cmd(n, "generate", on_generate);
+    return n;
+}
+
+// GetFactory3() returns an object with: [0] create(factory, class, ctx) [1] register [2] enumerate(factory, index, name*)
+struct Factory { void **vtbl; };
+void *fac_create(Factory *, const char *name, CreateCtx *ctx) { return name && !strcmp(name, "i_network") ? network_create(ctx) : nullptr; }
+u64 fac_register(Factory *, const char *, void *) { return 1; }
+u32 fac_enum(Factory *, u32 index, const char **out)
+{
+    if (!out) return 1;
+    if (index) return 0;
+    *out = "i_network";
+    return 1;
+}
+void *g_fac_vtbl[4] = { (void *)fac_create, (void *)fac_register, (void *)fac_enum, (void *)net_unused };
+Factory g_factory = { g_fac_vtbl };
+
+}  // namespace
+
+extern "C" __declspec(dllexport) void *GetFactory3(void) { return &g_factory; }
+
+BOOL WINAPI DllMain(HINSTANCE self, DWORD reason, LPVOID)
+{
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(self);
+        g_runtime.attach(self);
+    }
+    return TRUE;
+}
