@@ -40,6 +40,59 @@ way round.
 - A clear "this build is not supported yet" line in the menu, instead of FrontLink silently staying out.
 - Sign `FrontLinkSetup.exe`, so Windows SmartScreen warns less on first run.
 
+## Ideas from other mods (researched 9 Dec 2026)
+
+What other multiplayer and co-op mods for single-player games do, against FrontLink. Most important first.
+
+1. **Find the game's code by byte patterns, not addresses.** UE4SS, Reloaded-II and FFXIVClientStructs search for
+   each hook site by a byte pattern with wildcards, so most game patches don't break them. FrontLink already has the
+   scanner (`gamedb.cpp`: `pattern`, `pattern_offset`), but none of the 78 code sites in gtmf.ini has a pattern, so
+   every game patch still breaks it, like MiusPlayer.
+   - Write `tools/make_patterns`: from a supported build's binaries, for each site, the shortest pattern around it
+     that matches exactly once, with the address bytes wildcarded. Add the patterns to gtmf.ini.
+   - Let an unknown build run when every code site matches exactly once and the newest layout's checks pass;
+     otherwise FrontLink stays out, as now. Struct field offsets can't be found by patterns, so they still come from
+     the newest layout and need sanity checks.
+   - Quick way to a supported build today: in Steam, game Properties → Betas → None gives the default branch, which
+     was public_beta-26834468 (supported) when MiusPlayer 2.8.7 came out. That build's binaries are also what
+     make_patterns needs.
+2. **Sign FrontLinkSetup.exe.** Unsigned downloaders get SmartScreen and antivirus warnings (Reloaded-II had over 300
+   false-positive reports in one release). SignPath Foundation signs open-source projects for free from GitHub
+   Actions. It needs an OSI-approved license, a public repository with automated builds and one earlier release.
+   FrontLink has no LICENSE file yet: add 0BSD, the license of the MiusPlayer code it builds on. FrontLink already
+   avoids the worst trigger: the game loads it, nothing injects a DLL.
+3. **Crash dumps.** Mods with many players collect minidumps (Source mods with Sentry, or Crashpad). FrontLink only
+   has a guard handler for its own hooks. Write a small dump (stacks only: Sentry found full-memory dumps too large)
+   to `users\frontlink_logs` when the game crashes in or under FrontLink code. Upload nothing; the player sends it.
+4. **Drift reports.** Factorio and OpenTTD say a checksum mismatch shows *that* games drifted, not *why*; Factorio
+   saves both sides' state for that reason. FrontLink sends position hashes (`MSG_DESYNC_PROBE`). On a mismatch, have
+   both games log the units of the group that differs (position, health, crew), so a bug report carries the cause.
+5. **Don't send enemies the other player can't see (versus).** Interest management: send only what the receiver
+   needs. MiusPlayer already leaves out units the other player hasn't spotted; FrontLink sends every unit. Left out
+   until spotted, they cost no bandwidth and a modified game can't show hidden enemies. The sight system already
+   knows who is spotted.
+6. **Tell players about updates in the game.** Reloaded-II and Velopack-based apps check for updates themselves.
+   Check GitHub's latest release at most once a day from the main menu, and show "FrontLink x.y is out - run
+   FrontLinkSetup". When two players' versions differ, name the version each has.
+
+Already in line with what others do:
+- Steam traffic uses ISteamNetworkingMessages over Valve's relays, the API Valve recommends. MiusPlayer used the
+  deprecated ISteamNetworking.
+- Late joiners get a full snapshot first, as in R.E.P.O.'s L.A.T.E. mod.
+- Units are sent by priority within each connection's budget, a form of interest management.
+
+Sources: [Reloaded-II signature scanning](https://reloaded-project.github.io/Reloaded-II/CheatSheet/SignatureScanning),
+[UE4SS: fixing missing AOBs](https://docs.ue4ss.com/dev/guides/fixing-compatibility-problems-advanced.html),
+[FFXIVClientStructs signatures](https://www.mintlify.com/aers/FFXIVClientStructs/dev/signatures),
+[SignPath for open source](https://about.signpath.io/product/open-source),
+[Microsoft: code signing options](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options),
+[Reloaded-II releases (Defender false positives)](https://github.com/Reloaded-Project/Reloaded-II/releases),
+[Sentry: minidumps](https://docs.sentry.io/platforms/native/guides/minidumps/),
+[Sentry: dumps too large on SteamOS](https://blog.sentry.io/not-so-mini-dumps-how-we-found-missing-crashes-on-steamos),
+[Factorio: desynchronization](https://wiki.factorio.com/Desynchronization),
+[OpenTTD: desync](https://andythenorth.github.io/OpenTTD/docs/desync.html),
+[Steamworks: networking](https://partner.steamgames.com/doc/features/multiplayer/networking),
+[L.A.T.E. late-join mod](https://thunderstore.io/c/repo/p/Nilaier/L_A_T_E/).
 ## From MiusPlayer's latest fixes (unreleased after 2.8.7)
 
 - The joining player's off-map artillery and aircraft: FrontLink already sends the support call to the host.
