@@ -1,0 +1,169 @@
+#include "drift_system.h"
+#include "transform_system.h"
+#include "../session.h"
+#include "../../core/log.h"
+
+namespace fl {
+
+void DriftSystem::sample(Session &s)
+{
+    auto *ts = s.system<TransformSystem>();
+    IWorld *w = s.world();
+    if (!ts || !w) return;
+    const std::vector<EntityKey> &keys = ts->keys();
+    if (ts->epoch() != epoch_ || last_.size() != keys.size()) {
+        epoch_ = ts->epoch();
+        last_.assign(keys.size(), Vec3());
+        still_.assign(keys.size(), 0);
+    }
+    for (size_t i = 0; i < keys.size(); i++) {
+        Transform t;
+        if (!w->read_transform(keys[i], t)) { still_[i] = 0; continue; }
+        still_[i] = (t.pos - last_[i]).length() < 0.05f ? still_[i] + 1 : 0;
+        last_[i] = t.pos;
+    }
+}
+
+void DriftSystem::send_probes(Session &s)
+{
+    auto *ts = s.system<TransformSystem>();
+    if (!ts || ts->keys().size() != still_.size()) return;
+    const std::vector<EntityKey> &keys = ts->keys();
+    const Authority &auth = s.authority();
+    for (int slot : s.remote_slots()) {
+        Probe p;
+        p.id = next_id_;
+        DriftProbeMsg msg;
+        msg.epoch = epoch_;
+        msg.probe = p.id;
+        std::map<u32, DriftGroup> groups;
+        for (u32 i = 0; i < keys.size(); i++) {
+            if (still_[i] < still_samples || auth.owner_of(keys[i]) != kHostSlot || !ts->shown_to(s, slot, keys[i])) continue;
+            auto gi = groups.find(i / 32);
+            if (gi == groups.end()) {
+                DriftGroup ng;
+                ng.group = i / 32;
+                ng.hash = 2166136261u;
+                gi = groups.emplace(i / 32, ng).first;
+            }
+            DriftGroup &g = gi->second;
+            g.mask |= 1u << (i % 32);
+            g.hash = drift_mix(g.hash, i, last_[i].x, last_[i].y, last_[i].z);
+            auto &kept = p.groups[i / 32];
+            kept.first |= 1u << (i % 32);
+            kept.second.insert(kept.second.end(), { last_[i].x, last_[i].y, last_[i].z });
+        }
+        if (groups.empty()) continue;
+        for (auto &kv : groups) msg.groups.push_back(kv.second);
+        if (!s.send_msg(slot, CH_EVENTS, MSG_DESYNC_PROBE, msg)) continue;
+        auto &list = probes_[slot];
+        list.push_back(std::move(p));
+        while (list.size() > 3) list.pop_front();
+    }
+    next_id_++;
+}
+
+void DriftSystem::net_tick(Session &s, double now)
+{
+    if (!s.is_host() || !s.world() || !s.world()->in_battle()) return;
+    if (now >= next_sample_) {
+        next_sample_ = now + sample_every;
+        sample(s);
+    }
+    if (now >= next_probe_) {
+        next_probe_ = now + probe_every;
+        Phase ph = s.authority().phase;
+        if (ph == Phase::InitialOrders || ph == Phase::Battle) send_probes(s);
+    }
+}
+
+void DriftSystem::compare(Session &s, const DriftDetailMsg &d)
+{
+    auto *ts = s.system<TransformSystem>();
+    if (!ts || d.epoch != ts->epoch() || !s.world()) return;
+    const std::vector<EntityKey> &keys = ts->keys();
+    size_t k = 0;
+    for (u32 b = 0; b < 32; b++) {
+        if (!(d.mask & (1u << b))) continue;
+        if (k + 3 > d.xyz.size()) break;
+        Vec3 host = { d.xyz[k], d.xyz[k + 1], d.xyz[k + 2] };
+        k += 3;
+        u32 i = d.group * 32 + b;
+        if (i >= keys.size()) continue;
+        Transform t;
+        if (!s.world()->read_transform(keys[i], t)) {
+            stats_.units_missing++;
+            FL_WARN("drift: unit %08llx is not in this game (the host has it at %.1f, %.1f, %.1f)", (unsigned long long)keys[i],
+                    host.x, host.y, host.z);
+            continue;
+        }
+        float off = (t.pos - host).length();
+        if (off <= tolerance) continue;
+        stats_.units_off++;
+        FL_WARN("drift: unit %08llx is %.1f m from the host's place (host %.1f, %.1f, %.1f; here %.1f, %.1f, %.1f)",
+                (unsigned long long)keys[i], off, host.x, host.y, host.z, t.pos.x, t.pos.y, t.pos.z);
+        reports_.push_back({ keys[i], host, t.pos, off });
+        while (reports_.size() > 32) reports_.pop_front();
+    }
+}
+
+bool DriftSystem::on_message(Session &s, int from, const ReceivedMessage &m)
+{
+    if (m.type == MSG_DESYNC_PROBE) {
+        DriftProbeMsg p;
+        auto *ts = s.system<TransformSystem>();
+        if (s.is_host() || from != kHostSlot || !decode(m.data, p) || !ts || p.epoch != ts->epoch() || !s.world()) return true;
+        stats_.probes++;
+        const std::vector<EntityKey> &keys = ts->keys();
+        DriftAskMsg ask;
+        ask.epoch = p.epoch;
+        ask.probe = p.probe;
+        for (const DriftGroup &g : p.groups) {
+            stats_.groups_checked++;
+            u32 h = 2166136261u;
+            for (u32 b = 0; b < 32; b++) {
+                if (!(g.mask & (1u << b))) continue;
+                u32 i = g.group * 32 + b;
+                Transform t;
+                if (i >= keys.size() || !s.world()->read_transform(keys[i], t)) { h = 0; break; }
+                h = drift_mix(h, i, t.pos.x, t.pos.y, t.pos.z);
+            }
+            if (h != g.hash && ask.groups.size() < 16) {
+                stats_.groups_differ++;
+                ask.groups.push_back(g.group);
+            }
+        }
+        if (!ask.groups.empty()) s.send_msg(kHostSlot, CH_EVENTS, MSG_DRIFT_ASK, ask);
+        return true;
+    }
+    if (m.type == MSG_DRIFT_ASK) {
+        DriftAskMsg a;
+        if (!s.is_host() || !decode(m.data, a) || a.epoch != epoch_) return true;
+        auto it = probes_.find(from);
+        if (it == probes_.end()) return true;
+        for (const Probe &p : it->second) {
+            if (p.id != a.probe) continue;
+            for (u32 g : a.groups) {
+                auto gi = p.groups.find(g);
+                if (gi == p.groups.end()) continue;
+                DriftDetailMsg d;
+                d.epoch = epoch_;
+                d.probe = p.id;
+                d.group = g;
+                d.mask = gi->second.first;
+                d.xyz = gi->second.second;
+                s.send_msg(from, CH_EVENTS, MSG_DRIFT_DETAIL, d);
+            }
+        }
+        return true;
+    }
+    if (m.type == MSG_DRIFT_DETAIL) {
+        DriftDetailMsg d;
+        if (s.is_host() || from != kHostSlot || !decode(m.data, d)) return true;
+        compare(s, d);
+        return true;
+    }
+    return false;
+}
+
+}  // namespace fl

@@ -6,6 +6,9 @@
 #include "../src/core/hash.h"
 #include "../src/core/log.h"
 #include "../src/engine/gamedb.h"
+#include "../src/engine/patterns.h"
+#include "../src/engine/crash_dump.h"
+#include "../src/engine/update_check.h"
 #include "../src/game/battle_file.h"
 #include "../src/sim/orders.h"
 #include "../src/sim/systems/order_system.h"
@@ -18,6 +21,7 @@
 #include "../src/sim/systems/pose_system.h"
 #include "../src/sim/systems/sight_system.h"
 #include "../src/sim/systems/endgame_system.h"
+#include "../src/sim/systems/drift_system.h"
 #include "../src/sim/systems/ground_system.h"
 #include "../src/sim/systems/mapobj_system.h"
 #include "../src/sim/systems/fire_system.h"
@@ -94,6 +98,7 @@ public:
         for (auto &u : units) if (!held.count(u.first)) u.second = at(u.first, t);
     }
     std::set<EntityKey> held;                   // units this game's own simulation leaves where they are
+    std::set<EntityKey> stuck;                  // units whose places from the network do not take here
     bool in_battle() const override { return battle; }
     void list_units(std::vector<UnitInfo> &out) override
     {
@@ -111,8 +116,9 @@ public:
     {
         auto it = units.find(key);
         if (it == units.end()) return false;
-        it->second = tr;
         writes++;
+        if (stuck.count(key)) return true;      // this game's own simulation keeps it where it is
+        it->second = tr;
         return true;
     }
     double sim_time() const override { return t; }
@@ -439,6 +445,7 @@ static Game make_game(Net &net, u64 id, Role role, const LinkConditions &lc, int
     g.session->add_system<TrenchSystem>();
     g.session->add_system<StatsSystem>();
     g.session->add_system<EndgameSystem>();
+    g.session->add_system<DriftSystem>();
     g.session->set_versus(versus);
     g.session->start(g_now);
     return g;
@@ -3703,6 +3710,7 @@ static void test_stats_session()
 #include "tests_lobby.inc"
 #include "tests_ops.inc"
 #include "tests_fixes.inc"
+#include "tests_patterns.inc"
 
 int main()
 {
@@ -3757,6 +3765,11 @@ int main()
     test_operation_turn();
     test_review_fixes();
     test_keep_deployment();
+    test_patterns();
+    test_crash_dumps();
+    test_drift();
+    test_hold_back_unseen();
+    test_update_notice();
     test_session();
     test_reconnect();
     printf("\n%d checks, %d failed\n", g_checks, g_failures);

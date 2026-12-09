@@ -13,6 +13,8 @@ This is the base. It has:
 * clock sync and unit transform replication
 * chat, the player roster and file transfer
 * the engine plugin entry point, the build-specific address database and the hook framework
+* byte patterns for the hook sites (an unknown game build can run when every site is found), crash dumps, drift
+  reports, hidden enemies kept back in versus, and a notice in the menu when a newer FrontLink is out
 
 MiusPlayer's game systems, the lobby and overlay, Steam and operations are ported (see the architecture doc). Nothing
 has been run in the real game yet.
@@ -22,7 +24,8 @@ has been run in the real game yet.
 Needs the Visual Studio 2019+ C++ build tools.
 
 ```
-build.bat          builds build\basic_network.codelib and build\frontlink_tests.exe, then runs the tests
+build.bat          builds build\basic_network.codelib, build\frontlink_tests.exe and build\make_patterns.exe,
+                   then runs the tests
 build.bat notest   build only
 ```
 

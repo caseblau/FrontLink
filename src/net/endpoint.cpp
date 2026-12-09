@@ -189,6 +189,7 @@ void NetServer::handle(const Address &from, const u8 *data, size_t size, double 
             w.write_u8(PK_REJECT);
             w.write_u64(salt);
             w.write_u8((u8)why);
+            w.write_u16(kProtocolVersion);          // (after the reason: a game that does not read it is not bothered)
             size_t len = 4 + w.finish();
             seal(out, len);
             send_raw(from, out, len);
@@ -432,6 +433,8 @@ void NetClient::handle(const u8 *data, size_t size, double now)
         u64 salt = r.read_u64();
         u8 why = r.read_u8();
         if (r.overflowed() || salt != salt_ || state_ == ClientState::Connected) return;
+        u16 hv = r.read_u16();
+        host_protocol_ = r.overflowed() ? 0 : hv;
         reject_ = (RejectReason)why;
         state_ = ClientState::Rejected;
         FL_WARN("client: turned away: %s", reject_text(reject_));

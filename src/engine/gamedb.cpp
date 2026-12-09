@@ -1,4 +1,5 @@
 #include "gamedb.h"
+#include "patterns.h"
 #include "../core/log.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -16,15 +17,6 @@ u32 module_stamp(const void *base)
     return nt->Signature == IMAGE_NT_SIGNATURE ? nt->FileHeader.TimeDateStamp : 0;
 }
 
-std::vector<int> parse_pattern(const std::string &text)
-{
-    std::vector<int> out;
-    for (const std::string &tok : split(text, ' ')) {
-        if (tok == "?" || tok == "??") out.push_back(-1);
-        else out.push_back((int)strtoul(tok.c_str(), nullptr, 16) & 0xff);
-    }
-    return out;
-}
 
 bool bytes_match(const u8 *at, const std::vector<int> &pattern)
 {
@@ -73,9 +65,10 @@ bool GameDb::load(const char *path)
     return true;
 }
 
-bool GameDb::detect(bool allow_unknown)
+bool GameDb::detect(bool allow_unknown, bool by_patterns)
 {
     known_ = false;
+    by_patterns_ = false;
     build_.clear();
     layout_.clear();
     for (const std::string &sec : cfg_.sections("build.")) {
@@ -106,6 +99,40 @@ bool GameDb::detect(bool allow_unknown)
         FL_WARN("gamedb: allow_unknown_build is on - pattern-matched features only, layout '%s'", layout_.c_str());
         return true;
     }
+    if (by_patterns && try_patterns()) return true;
+    return false;
+}
+
+// An unknown build is taken when its code is the code FrontLink knows: every code site in the modules loaded now is
+// found by its pattern exactly once, with the expected bytes there. (A site whose code changed - or a field it uses
+// moved, as field offsets are part of the patterns - is not found, and FrontLink stays out.)
+bool GameDb::try_patterns()
+{
+    unknown_allowed_ = true;
+    build_ = "unknown";
+    layout_ = cfg_.get_str("database", "fallback_layout");
+    int checked = 0, missing = 0;
+    std::string first;
+    for (const std::string &sec : cfg_.sections("code.")) {
+        std::string mod = cfg_.get_str(sec, "module");
+        if (!GetModuleHandleA(mod.c_str())) continue;            // not in this program, or not yet: checked when used
+        checked++;
+        CodeSite site = code(sec.substr(5).c_str());
+        if (!site.address) {
+            if (missing++ < 4) first += (first.empty() ? "" : ", ") + sec.substr(5) + " (" + site.problem + ")";
+        }
+    }
+    if (checked > 0 && missing == 0 && !layout_.empty()) {
+        by_patterns_ = true;
+        FL_WARN("gamedb: build not in the database, but all %d code sites here match their patterns - FrontLink runs, "
+                "with layout '%s'", checked, layout_.c_str());
+        return true;
+    }
+    FL_WARN("gamedb: %d of %d code sites do not match their patterns (%s) - this build needs a database update", missing,
+            checked, first.empty() ? "none checked" : first.c_str());
+    unknown_allowed_ = false;
+    build_.clear();
+    layout_.clear();
     return false;
 }
 
@@ -188,6 +215,10 @@ CodeSite GameDb::code(const char *name) const
     // 2. the pattern, which must match exactly once
     if (!pattern.empty()) {
         std::vector<u8 *> hits = scan_module(base, pattern, 2);
+        if (hits.size() == 1 && !expect.empty() && !bytes_match(hits[0] + pattern_offset, expect)) {
+            site.problem = "pattern found, but not the expected code there";
+            return site;
+        }
         if (hits.size() == 1) {
             site.address = hits[0] + pattern_offset;
             site.from_pattern = true;

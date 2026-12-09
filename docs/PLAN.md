@@ -1,7 +1,7 @@
 # What comes next
 
-The state on 9 Dec 2026: the network core, battle sync, lobby, overlay, Steam transport, launcher, Withdraw and
-operations are ported and tested (9125 checks). Nothing has run in the real game yet. The installer is one small file
+The state on 10 Dec 2026: the network core, battle sync, lobby, overlay, Steam transport, launcher, Withdraw and
+operations are ported and tested (9175 checks). Nothing has run in the real game yet. The installer is one small file
 (`FrontLinkSetup.exe`, about 60 KB) that downloads the rest from this repository's latest release.
 
 ## 1. Run on the current game build (blocks everything)
@@ -9,10 +9,11 @@ operations are ported and tested (9125 checks). Nothing has run in the real game
 The Steam beta build `public_beta-27168147` (base_shell stamp `0x6b1422b1`, base_main `0x6b14229c`, 5 Dec 2026) is not
 in `offsets/gtmf.ini`, so FrontLink stays out of the game and the installer refuses it.
 
-- Write `tools/find_sites`: for every site in gtmf.ini, search the new build's code for the old site's surrounding bytes
-  (with the addresses masked out), and print the matches. One unique match per site gives a new `[build]` section.
-- Check the new section with `--status` and with a short battle in the game; then add the build to `release.json`.
-- Later: have FrontLink itself search for its sites when the build is unknown, so a game patch doesn't stop it.
+- Run `build\make_patterns.exe <game folder> <build label> --write` on a **supported** build's files (Steam: Betas →
+  None, see idea 1 below). It fills `pattern.<layout>` for every code site in gtmf.ini.
+- After that, FrontLink finds its sites in the new build by itself (`auto_unknown_build`). Check it with `--status`
+  and a short battle; then add a `[build]` section for it and list it in `release.json`, so the installer takes it.
+  (The installer still refuses builds that release.json doesn't list: an unknown build is for testing until checked.)
 
 ## 2. Test in the real game
 
@@ -38,7 +39,8 @@ way round.
 
 - Make the input subclassing find the game's window again if the game makes a new one.
 - A clear "this build is not supported yet" line in the menu, instead of FrontLink silently staying out.
-- Sign `FrontLinkSetup.exe`, so Windows SmartScreen warns less on first run.
+- Signing: apply to SignPath Foundation (needs the public repository and one release), then set the secret
+  `SIGNPATH_API_TOKEN` and the variable `SIGNPATH_ORGANIZATION_ID`; release.yml signs from then on (not tried yet).
 
 ## Ideas from other mods (researched 9 Dec 2026)
 
@@ -75,6 +77,21 @@ What other multiplayer and co-op mods for single-player games do, against FrontL
    Check GitHub's latest release at most once a day from the main menu, and show "FrontLink x.y is out - run
    FrontLinkSetup". When two players' versions differ, name the version each has.
 
+State of these (10 Dec 2026): all six are written and tested, except what needs the outside world:
+1. `src/engine/patterns.cpp` (scanner, pattern maker), `tools/make_patterns.cpp`, `GameDb::try_patterns`. The
+   patterns themselves still need a supported build's files.
+2. `LICENSE` (0BSD) and the SignPath step in `.github/workflows/release.yml`; needs the SignPath sign-up.
+3. `src/engine/crash_dump.cpp`: `out\frontlink_crash_<program>_<date>_<pid>.dmp` (about 40 KB), the last 5 kept;
+   `[log] crash_dumps = 0` turns it off.
+4. `src/sim/systems/drift_system.cpp`: every 10 s the host sends hashes of standing units' places per group of 32;
+   a joining game that differs asks for the group and logs each unit more than 1 m off (`drift:` lines). Places
+   only; health and crew could go the same way.
+5. `TransformSystem::shown_to`: in versus an enemy the other player hasn't spotted (nor for 20 s after) is not sent;
+   his game keeps it where it was last seen. Drift probes leave those out too.
+6. `src/engine/update_check.cpp`: the menu program asks GitHub's latest release at most once a day
+   (`users\frontlink_update.txt`; `[update] check = 0`: never) and the menu's status line says when one is newer.
+   A host that turns a player away for the version now sends its network version, and the error says who should update.
+
 Already in line with what others do:
 - Steam traffic uses ISteamNetworkingMessages over Valve's relays, the API Valve recommends. MiusPlayer used the
   deprecated ISteamNetworking.
@@ -93,6 +110,7 @@ Sources: [Reloaded-II signature scanning](https://reloaded-project.github.io/Rel
 [OpenTTD: desync](https://andythenorth.github.io/OpenTTD/docs/desync.html),
 [Steamworks: networking](https://partner.steamgames.com/doc/features/multiplayer/networking),
 [L.A.T.E. late-join mod](https://thunderstore.io/c/repo/p/Nilaier/L_A_T_E/).
+
 ## From MiusPlayer's latest fixes (unreleased after 2.8.7)
 
 - The joining player's off-map artillery and aircraft: FrontLink already sends the support call to the host.

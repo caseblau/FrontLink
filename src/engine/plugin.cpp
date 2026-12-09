@@ -30,6 +30,9 @@
 #include "engine_menu.h"
 #include "engine_operation.h"
 #include "game_shell.h"
+#include "crash_dump.h"
+#include "update_check.h"
+#include "fl_version.h"
 #include "steam_api.h"
 #include "gamedb.h"
 #include "../core/config.h"
@@ -53,6 +56,7 @@
 #include "../sim/systems/pose_system.h"
 #include "../sim/systems/sight_system.h"
 #include "../sim/systems/endgame_system.h"
+#include "../sim/systems/drift_system.h"
 #include "../sim/systems/ground_system.h"
 #include "../sim/systems/mapobj_system.h"
 #include "../sim/systems/fire_system.h"
@@ -147,6 +151,8 @@ private:
     std::vector<double> chat_times_;
     u64 pending_steam_join_ = 0;
     u32 op_epoch_saved_ = 0;
+    double next_crash_check_ = 0;
+    UpdateCheck update_;
     bool started_ = false, enabled_ = false, battle_hooked_ = false, closed_menu_ = false;
 };
 
@@ -186,10 +192,13 @@ void Runtime::start(ObjMan *om)
     if (!cfg_.load_file((base + "frontlink.ini").c_str())) FL_WARN("no frontlink\\frontlink.ini - defaults");
     if (cfg_.get_bool("log", "debug")) log_set_level(LogLevel::Debug);
     db_.load((base + cfg_.get_str("database", "file", "offsets\\gtmf.ini")).c_str());
-    if (!db_.detect(cfg_.get_bool("database", "allow_unknown_build"))) {
+    if (!db_.detect(cfg_.get_bool("database", "allow_unknown_build"), cfg_.get_bool("database", "auto_unknown_build", true))) {
         FL_WARN("unknown game build: FrontLink stays out of the game");
         return;
     }
+    if (cfg_.get_bool("log", "crash_dumps", true)) crash_dump_install(std::string(root_) + "\\out", program_);
+    FL_INFO("FrontLink %s", FL_VERSION);
+    if (!battle() && cfg_.get_bool("update", "check", true)) update_.start(root_, FL_REPO, FL_VERSION);
     world_.reset(new EngineWorld(db_));
     world_->attach(om);
     // a battle program's description: who commands which unit (sides for the order checks and versus deployment)
@@ -320,6 +329,7 @@ bool Runtime::open_session()
     session_->add_system<TrenchSystem>();
     session_->add_system<StatsSystem>();
     session_->add_system<EndgameSystem>();
+    session_->add_system<DriftSystem>();
     session_->set_versus(cfg_.get_bool("session", "versus"));
     lobby_->set_launcher(launcher_.get());
     lobby_->set_in_battle_program(battle());
@@ -542,6 +552,7 @@ void Runtime::build_view(double now)
     v.last_address = last_address_;
     v.error = error_;
     v.fps = fps_;
+    if (!battle()) v.status = update_.notice();      // (until something of a session has more to say)
     if (!session_) { view_ = v; return; }
     Session &s = *session_;
     v.role = s.is_host() ? UiView::Host : UiView::Client;
@@ -582,6 +593,7 @@ void Runtime::build_view(double now)
     for (size_t i = 0; i < lines.size(); i++) v.chat.push_back({ lines[i].name, lines[i].text, chat_times_[i] });
     // status
     if (auto *ops = s.system<OperationSystem>()) v.status = ops->status();
+    if (v.status.empty() && !battle()) v.status = update_.notice();
     if (s.is_client() && !v.connected) v.status = v.connecting ? "Connecting to the host..." : "No answer from the host - trying again";
     else if (s.is_host() && lobby_ && !lobby_->waiting_for().empty()) v.status = "Sending the battle to the other players...";
     if (s.is_host()) {
@@ -610,6 +622,7 @@ void Runtime::frame()
 {
     if (!enabled_) return;                   // an unknown build: FrontLink stays out of the game, input included
     double now = now_seconds();
+    if (now >= next_crash_check_) { next_crash_check_ = now + 5; crash_dump_keep(); }
     if (exit_at_ >= 0 && now >= exit_at_) {
         FL_INFO("lobby: this game's battle program has started - the menu program ends");
         stop();
@@ -648,6 +661,13 @@ void Runtime::frame()
                                                 "The game is full.", "Wrong password.", "The host does not let you in." };
             int r = (int)session_->client()->reject_reason();
             error_ = cs == ClientState::Rejected ? kWhy[r >= 0 && r < 6 ? r : 0] : "No answer from the host - check the address, and that its UDP port is open.";
+            u16 hv = session_->client()->host_protocol();
+            if (cs == ClientState::Rejected && session_->client()->reject_reason() == RejectReason::Version && hv) {
+                char why[200];
+                sprintf_s(why, "The host runs another FrontLink version (network %u; this game %u) - %s should update with FrontLinkSetup.exe.",
+                          hv, kProtocolVersion, hv > kProtocolVersion ? "you" : "the host");
+                error_ = why;
+            }
             close_session();
             handoff_clear();
         }
@@ -718,6 +738,7 @@ void Runtime::phase(u32 gamemode)
 void Runtime::stop()
 {
     hooks_.remove_all();                     // first: no hook may run into what is torn down next
+    crash_dump_remove();
     input_.uninstall();
     unhook_program_start();
     overlay_.release();

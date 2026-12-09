@@ -9,6 +9,9 @@
 //   * Code sites ([code.<name>]) give a per-build RVA *and/or* a byte pattern with wildcards. On a build without an RVA
 //     the pattern is searched for in the module (it must match exactly once), so hooks whose code did not change keep
 //     working after an update with no edit at all. An RVA is only trusted when the bytes there match `expect`.
+//   * An unknown build runs by itself when every code site in its loaded modules matches its pattern exactly once, with
+//     the expected bytes there (`fallback_layout` for the fields; auto_unknown_build = 0 in frontlink.ini: never).
+//     Patterns come from tools/make_patterns.
 //   * allow_unknown_build = 1 in frontlink.ini lets an unknown build run everything that pattern-scans successfully, with
 //     the layout named by `fallback_layout` - for porting, not for players.
 #pragma once
@@ -36,7 +39,9 @@ public:
     bool load(const char *path);
     void load_text(const char *text) { cfg_.load_string(text); }
     // Recognise the running build from the loaded modules' link stamps. allow_unknown: see above.
-    bool detect(bool allow_unknown);
+    bool detect(bool allow_unknown, bool by_patterns = true);
+    // an unknown build, taken because every code site matched its pattern
+    bool by_patterns() const { return by_patterns_; }
     const std::string &build() const { return build_; }
     bool known() const { return known_; }
     const std::string &layout_name() const { return layout_; }
@@ -54,10 +59,11 @@ public:
 private:
     const std::string *layout_value(const char *name) const;
     std::string per_build(const std::string &section, const char *key) const;
+    bool try_patterns();
 
     Config cfg_;
     std::string build_, layout_;
-    bool known_ = false, unknown_allowed_ = false;
+    bool known_ = false, unknown_allowed_ = false, by_patterns_ = false;
 };
 
 u32 module_stamp(const void *base);

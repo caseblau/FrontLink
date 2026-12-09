@@ -40,6 +40,9 @@ These parts are right, and FrontLink keeps them:
 ```
 engine/plugin.cpp        GetFactory3, the i_network object, pipeline callbacks -> Runtime
 engine/gamedb.*          build detection, layout fields, code sites (rva / pattern), from offsets/gtmf.ini
+engine/patterns.*        byte-pattern scanning and making (wildcarded rel32 / RIP-relative); tools/make_patterns
+engine/crash_dump.*      small minidumps in out\ when the game crashes in or under FrontLink code
+engine/update_check.*    "a newer FrontLink is out": GitHub's latest release, at most once a day
 hook/hooks.*             Feature transactions: detour, vtable slot, import; report; restore
 game/world.h             IWorld - all a system may ask of the game
 game/engine_world.*      IWorld on engine memory (the only code that knows unit layouts)
@@ -494,8 +497,15 @@ player). The other side's intelligence finds (MiusPlayer's ability-pass hook) ar
 After a battle a joining game comes back to its menu and gets the next copy from there.
 ### Planned additions beyond MiusPlayer
 
-* **Desync probes** (`MSG_DESYNC_PROBE`): the host sends position hashes per map region. A client that differs asks for full
-  states of that region only.
-* **Interest management for versus**: units the other side has not spotted get a lower priority, or no transforms at all.
-  This is anti-wallhack by construction.
+* **Drift reports** (`sim/systems/drift_system.*`, `sim/drift.h`; done): every 10 s the host sends each joining game,
+  per group of 32 units by manifest index, a mask of the units that stood still for 3 s and a hash of their places
+  rounded to 1 m (`MSG_DESYNC_PROBE`). A joining game hashes the same units; for a group that differs it asks
+  (`MSG_DRIFT_ASK`), gets the host's exact places (`MSG_DRIFT_DETAIL`) and logs each unit more than 1 m off, or
+  missing, as a `drift:` line with both places.
+* **Interest management for versus** (done): `TransformSystem::shown_to` leaves out an enemy the receiving player's side
+  has not spotted (SightSystem::other_sees, which counts 20 s after losing sight). His game keeps the unit where it
+  was last seen. Anti-wallhack by construction. Before the first sight list everything is sent.
+* **Byte patterns for unknown builds** (done, patterns still to fill): with `[database] auto_unknown_build` (default on),
+  an unknown build runs when every code site of every loaded module has a pattern that matches exactly once and its
+  expect bytes; otherwise FrontLink stays out. Field offsets come from `fallback_layout`.
 * **Host migration** is out of scope: the host's simulation is the truth.

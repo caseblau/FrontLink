@@ -14,6 +14,11 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # Signing is on once the repository has the SIGNPATH_API_TOKEN secret and the SIGNPATH_ORGANIZATION_ID variable
+      # (SignPath Foundation signs open-source projects for free: https://signpath.org). Without them the installer
+      # is published unsigned, as before.
+      SIGNING: ${{ secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -24,6 +29,35 @@ jobs:
       - name: Build the installer
         shell: cmd
         run: call installer\build_installer.bat
+
+      - name: Hand the installer to SignPath
+        id: unsigned
+        if: env.SIGNING == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrontLinkSetup-unsigned
+          path: installer/build/FrontLinkSetup.exe
+
+      - name: Sign the installer
+        if: env.SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'FrontLink' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: installer/build/signed
+
+      - name: Use the signed installer
+        if: env.SIGNING == 'true'
+        shell: powershell
+        run: |
+          $signed = Get-ChildItem installer\build\signed -Recurse -Filter FrontLinkSetup.exe | Select-Object -First 1
+          if (-not $signed) { throw "SignPath returned no FrontLinkSetup.exe" }
+          Copy-Item $signed.FullName installer\build\FrontLinkSetup.exe -Force
+          (Get-AuthenticodeSignature installer\build\FrontLinkSetup.exe).Status
 
       - name: Package
         shell: powershell

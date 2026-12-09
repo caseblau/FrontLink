@@ -104,6 +104,7 @@ public:
 
     ClientState state() const { return state_; }
     RejectReason reject_reason() const { return reject_; }
+    u16 host_protocol() const { return host_protocol_; }     // the refusing host's network version (0: it did not say)
     int slot() const { return slot_; }
     const std::string &host_name() const { return host_name_; }
     Connection &connection() { return conn_; }
@@ -120,6 +121,7 @@ private:
     ClientConfig cfg_;
     ClientState state_ = ClientState::Disconnected;
     RejectReason reject_ = RejectReason::None;
+    u16 host_protocol_ = 0;
     Address host_;
     u64 salt_ = 0, session_ = 0, cookie_ = 0;
     u32 cookie_time_ = 0;

@@ -1,5 +1,6 @@
 #include "transform_system.h"
 #include "clock_system.h"
+#include "sight_system.h"
 #include "../session.h"
 #include "../../core/log.h"
 #include <algorithm>
@@ -150,13 +151,17 @@ void TransformSystem::pre_step(Session &s, double)
     }
 }
 
-bool TransformSystem::sends_to(Session &s, int slot, EntityKey key) const
+bool TransformSystem::shown_to(Session &s, int slot, EntityKey key) const
 {
     const Authority &auth = s.authority();
     int owner = auth.owner_of(key);
     if (owner == slot) return false;                      // never send a player his own units
-    if (s.is_host()) return true;                         // the host sends (or relays) everything else
-    return owner == auth.local_slot;                      // a client sends only what it owns
+    if (!s.is_host()) return owner == auth.local_slot;    // a client sends only what it owns
+    if (auth.versus && slot != kHostSlot && hold_back_unseen) {
+        auto *sight = s.system<SightSystem>();
+        if (sight && sight->other_sees(s, slot, key) == 0) { held_back_++; return false; }   // (-1: no list yet - sent)
+    }
+    return true;                                          // the host sends (or relays) everything else
 }
 
 void TransformSystem::net_tick(Session &s, double)
@@ -182,7 +187,7 @@ void TransformSystem::net_tick(Session &s, double)
         // 1. accumulate priority by how wrong the receiver's picture of each unit is becoming
         std::vector<u32> candidates;
         for (u32 i = 0; i < keys_.size(); i++) {
-            if (!have_current_[i] || !sends_to(s, slot, keys_[i])) continue;
+            if (!have_current_[i] || !shown_to(s, slot, keys_[i])) continue;
             const Transform &cur = current_[i];
             double since = p.last_sent_at[i] < 0 ? 1e9 : t_now - p.last_sent_at[i];
             bool moving = cur.lin.length() > 0.05f || cur.ang.length() > 0.02f;

@@ -34,6 +34,12 @@ public:
     u32 epoch() const { return epoch_; }
     double playout_delay() const { return playout_delay_; }
     u64 units_sent() const { return units_sent_; }
+    const std::vector<EntityKey> &keys() const { return keys_; }
+    // Whether the player in this slot is sent this unit's place. Versus: an enemy his side has not spotted (nor for
+    // SightSystem::keep_seen seconds) is held back - it costs nothing, and a changed game cannot show what its player
+    // should not see. His game keeps it where it was last seen.
+    bool shown_to(Session &s, int slot, EntityKey key) const;
+    u64 held_back() const { return held_back_; }
 
     // tuning (config section [transforms])
     float position_tolerance = 0.03f;     // metres
@@ -45,6 +51,7 @@ public:
     // back where his game last had it (0: not kept). (MiusPlayer, unreleased after 2.8.7: "the joining player's deployment
     // is kept".)
     double keep_deploy_seconds = 8.0;
+    bool hold_back_unseen = true;         // versus: see shown_to
     float keep_deploy_distance = 0.5f;    // metres; or turned more than ~6 degrees
     u64 deploy_put_back() const { return deploy_put_back_; }
 
@@ -57,7 +64,7 @@ private:
     };
     void build_manifest(Session &s);
     void send_manifest(Session &s, int slot);
-    bool sends_to(Session &s, int slot, EntityKey key) const;
+
     void keep_deployment(Session &s, IWorld &w);
 
     ClockSystem *clock_ = nullptr;
@@ -70,6 +77,7 @@ private:
     std::map<int, PeerState> peers_;
     double last_tick_time_ = -1, playout_delay_ = 0.1;
     u64 units_sent_ = 0, deploy_put_back_ = 0;
+    mutable u64 held_back_ = 0;
     Phase phase_ = Phase::Menu;
     std::unordered_map<u32, Transform> deployed_;     // host: index -> where the joining game last had its unit
     double keep_until_ = -1;
