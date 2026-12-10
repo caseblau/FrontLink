@@ -21,7 +21,7 @@
 namespace fl {
 
 static const u32 kProtocolId = 0x4B4E4C46;        // "FLNK"
-static const u16 kProtocolVersion = 1;
+static const u16 kProtocolVersion = 2;     // 2: the clock says whom the host waits for; MSG_STATE_SAME
 static const u16 kDefaultPort = 1943;
 
 enum class RejectReason : u8 { None = 0, Version, Build, Full, Password, Banned };

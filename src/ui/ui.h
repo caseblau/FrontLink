@@ -64,6 +64,7 @@ struct UiView {
     bool interface_hidden = false;
     std::vector<UiChatLine> chat;
     std::string problem;             // features the game build switched off, shown once in the panel
+    std::vector<std::string> net_detail;   // the line in numbers (net_detail_lines): shown while the panel is hovered
 };
 
 class IUiActions {

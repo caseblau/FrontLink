@@ -155,3 +155,52 @@ static void test_playout_follows_line()
     CHECK(rose > before + 0.6 * (high - before));        // most of the way up at once
     CHECK(after_quiet > before + 0.5 * (high - before)); // and not straight down again
 }
+// A player lost from a battle: the host waits for him (paused, every game shows why), and goes on when he is back - or
+// when it has waited wait_for_lost seconds.
+static void test_wait_for_lost()
+{
+    printf("clock: a player drops out of the battle - the battle waits for him, at most wait_for_lost\n");
+    for (int pass = 0; pass < 2; pass++) {
+        g_now = 0;
+        Net net;
+        LinkConditions lc;
+        lc.latency = 0.03;
+        Game host = make_game(net, 1, Role::Host, lc, 40, 0);
+        Game c1 = make_game(net, 2, Role::Client, lc, 40, 1301);
+        Game c2 = make_game(net, 3, Role::Client, lc, 40, 1302);
+        auto *clock = host.session->system<ClockSystem>();
+        clock->wait_for_lost = pass == 0 ? 60 : 4;
+        host.session->set_phase(Phase::Battle);
+        std::vector<Game *> all = { &host, &c1, &c2 };
+        run(all, 3);
+        int slot2 = c2.session->local_slot();
+        net.sims[0]->cut(Address::loopback(3), true);         // game 2's line cut both ways
+        net.sims[2]->cut(Address::loopback(1), true);
+        run(all, 10);                                          // (8 s until the host calls him lost)
+        double t0 = host.world->t;
+        run(all, 2);
+        double moved = host.world->t - t0;
+        std::string seen = c1.session->system<ClockSystem>()->waiting_text();
+        printf("  pass %d (waits %.0f s): 2 s after the loss the battle ran %.2f s; game 1 shows \"%s\"\n", pass, clock->wait_for_lost,
+               moved, seen.c_str());
+        if (pass == 0) {
+            CHECK(moved < 0.01 && clock->waiting() == 1 && seen.find("Waiting for a player") == 0);
+            CHECK(clock->waiting_text().find("p1302") != std::string::npos);
+            net.sims[0]->cut(Address::loopback(3), false);
+            net.sims[2]->cut(Address::loopback(1), false);
+            run(all, 8);
+            CHECK(c2.session->connected() && host.session->server()->peer(slot2) && host.session->server()->peer(slot2)->connected);
+            t0 = host.world->t;
+            run(all, 2);
+            printf("  he is back: the battle ran %.2f s in the next 2 s; game 1 shows \"%s\"\n", host.world->t - t0,
+                   c1.session->system<ClockSystem>()->waiting_text().c_str());
+            CHECK(host.world->t - t0 > 1.9 && clock->waiting() == 0 && c1.session->system<ClockSystem>()->waiting_text().empty());
+        } else {
+            run(all, 3);                                       // past the 4 s wait
+            t0 = host.world->t;
+            run(all, 2);
+            printf("  after waiting 4 s the battle goes on: it ran %.2f s in 2 s, while he is still away\n", host.world->t - t0);
+            CHECK(host.world->t - t0 > 1.9 && clock->waiting() == 0 && !c2.session->connected());
+        }
+    }
+}

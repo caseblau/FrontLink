@@ -43,6 +43,7 @@
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/session.h"
+#include "../sim/net_detail.h"
 #include "../sim/systems/chat_system.h"
 #include "../sim/systems/clock_system.h"
 #include "../sim/systems/damage_system.h"
@@ -153,6 +154,7 @@ private:
     u32 op_epoch_saved_ = 0;
     double next_crash_check_ = 0;
     bool unsupported_ = false;
+    std::string off_reason_ = "this game build is not supported yet";     // the window title's, while unsupported_
     double next_title_ = 0;
     std::string title_set_;
     void title_unsupported();
@@ -195,6 +197,21 @@ void Runtime::start(ObjMan *om)
     std::string base = std::string(root_) + "\\frontlink\\";
     if (!cfg_.load_file((base + "frontlink.ini").c_str())) FL_WARN("no frontlink\\frontlink.ini - defaults");
     if (cfg_.get_bool("log", "debug")) log_set_level(LogLevel::Debug);
+    // Safe mode: the game crashed twice in a row at the same place in FrontLink's code. This start FrontLink stays out
+    // (the player can still play), the next one it tries again. [log] crash_guard = 0: never.
+    {
+        std::string out = std::string(root_) + "\\out", sig;
+        if (cfg_.get_bool("log", "crash_guard", true) && crash_streak(out, &sig) >= 2) {
+            end_crash_streak(out);
+            FL_WARN("safe mode: the game crashed twice in a row in FrontLink's code (%s) - FrontLink stays out of the game"
+                    " this time and tries again next time; please send the logs (FrontLinkSetup: Collect logs)", sig.c_str());
+            if (!battle()) {
+                unsupported_ = true;
+                off_reason_ = "it crashed the game twice, so it sits this start out - please send the logs (FrontLinkSetup)";
+            }
+            return;
+        }
+    }
     db_.load((base + cfg_.get_str("database", "file", "offsets\\gtmf.ini")).c_str());
     if (!db_.detect(cfg_.get_bool("database", "allow_unknown_build"), cfg_.get_bool("database", "auto_unknown_build", true))) {
         FL_WARN("unknown game build: FrontLink stays out of the game");
@@ -328,7 +345,7 @@ bool Runtime::open_session()
     }
     error_.clear();
     session_.reset(new Session(t, world_.get(), sc));
-    session_->add_system<ClockSystem>();
+    session_->add_system<ClockSystem>()->wait_for_lost = cfg_.get_float("session", "wait_for_lost", 60);
     session_->add_system<TransformSystem>();
     session_->add_system<ChatSystem>();
     session_->add_system<FileTransferSystem>();
@@ -572,7 +589,7 @@ void Runtime::title_unsupported()
     if (!w) return;
     char cur[512] = {};
     GetWindowTextA(w, cur, sizeof cur);
-    std::string want = unsupported_title(cur, update_.notice());
+    std::string want = unsupported_title(cur, update_.notice(), false, off_reason_);
     if (want == cur) return;
     SetWindowTextA(w, want.c_str());
     if (title_set_.empty()) FL_INFO("window title: %s", want.c_str());
@@ -634,6 +651,8 @@ void Runtime::build_view(double now)
     if (v.status.empty() && !battle()) v.status = update_.notice();
     if (s.is_client() && !v.connected) v.status = v.connecting ? "Connecting to the host..." : "No answer from the host - trying again";
     else if (s.is_host() && lobby_ && !lobby_->waiting_for().empty()) v.status = "Sending the battle to the other players...";
+    if (auto *clock = s.system<ClockSystem>()) if (!clock->waiting_text().empty()) v.status = clock->waiting_text();
+    v.net_detail = net_detail_lines(s);
     if (s.is_host()) {
         std::string ip = local_ip();
         v.where = "Players join at " + (ip.empty() ? std::string("this PC's address") : ip) + ":" +

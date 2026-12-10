@@ -61,6 +61,48 @@ std::string crash_signature(_EXCEPTION_POINTERS *ep, int frames)
     return out;
 }
 
+static std::string streak_path(const std::string &dir) { return dir + "\\frontlink_crash_streak.txt"; }
+
+int crash_streak(const std::string &dir, std::string *signature)
+{
+    HANDLE h = CreateFileA(streak_path(dir).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    char buf[1200] = {};
+    DWORD got = 0;
+    ReadFile(h, buf, sizeof buf - 1, &got, nullptr);
+    CloseHandle(h);
+    int n = atoi(buf);
+    const char *sp = strchr(buf, ' ');
+    if (signature) {
+        *signature = sp ? sp + 1 : "";
+        while (!signature->empty() && (signature->back() == '\n' || signature->back() == '\r')) signature->pop_back();
+    }
+    return n > 0 ? n : 0;
+}
+
+int note_crash_streak(const std::string &dir, const std::string &signature, bool ours)
+{
+    if (!ours) { DeleteFileA(streak_path(dir).c_str()); return 0; }
+    std::string was;
+    int n = crash_streak(dir, &was);
+    // the same crash: the same name (its first word, the hash)
+    n = was.substr(0, 8) == signature.substr(0, 8) ? n + 1 : 1;
+    char text[1200];
+    int len = sprintf_s(text, "%d %s\r\n", n, signature.c_str());
+    HANDLE h = CreateFileA(streak_path(dir).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD w;
+        WriteFile(h, text, len > 0 ? (DWORD)len : 0, &w, nullptr);
+        CloseHandle(h);
+    }
+    return n;
+}
+
+void end_crash_streak(const std::string &dir)
+{
+    MoveFileExA(streak_path(dir).c_str(), (dir + "\\frontlink_crash_streak_used.txt").c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
 int prune_crash_dumps(const std::string &dir, int keep)
 {
     struct Found { FILETIME t; std::string name; };
@@ -111,6 +153,15 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep)
     if (InterlockedExchange(&g_in_crash, 1) == 0 && ep && ep->ExceptionRecord) {
         std::string sig = crash_signature(ep);
         FL_ERROR("crash: signature %s", sig.c_str());
+        // FrontLink's own code on the stack: a crash safe mode counts
+        char self[MAX_PATH] = "";
+        HMODULE me = nullptr;
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)&crash_signature, &me))
+            GetModuleFileNameA(me, self, MAX_PATH);
+        const char *slash = strrchr(self, '\\');
+        std::string mine = std::string(slash ? slash + 1 : self) + "+0x";
+        int streak = note_crash_streak(g_dir, sig, *self && sig.find(mine) != std::string::npos);
+        if (streak) FL_ERROR("crash: in FrontLink's code (%d in a row like this)", streak);
         SYSTEMTIME st;
         GetLocalTime(&st);
         char line[1200];

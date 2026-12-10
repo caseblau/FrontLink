@@ -110,6 +110,8 @@ struct ClockMsg {
     float speed = 1;            // the rate battle time runs at
     bool paused = false;
     Phase phase = Phase::Menu;
+    u32 waiting = 0;            // players lost from the battle whom the host waits for (paused for them)
+    u32 wait_left = 0;          // seconds it still waits at most
     template <class S> bool serialize(S &s)
     {
         u32 ms = (u32)(host_time * 1000.0 + 0.5);
@@ -120,6 +122,8 @@ struct ClockMsg {
         u32 ph = (u32)phase;
         FL_SER(s.bits(ph, 8));
         if (S::reading) phase = (Phase)ph;
+        FL_SER(s.uint(waiting, 0, 64));
+        FL_SER(s.uint(wait_left, 0, 3600));
         return true;
     }
 };

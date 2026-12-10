@@ -43,6 +43,7 @@ struct ConnectionConfig {
     size_t fragment_size = 1024;       // reliable messages larger than this are split
     double keepalive = 0.1;            // send at least this often, even with nothing to say (it carries the acks)
     double timeout = 8.0;              // no packet for this long: the connection is lost
+    double max_ack_delay = 0.04;       // the other side acknowledges with its next packet: at most a network tick later
     double rate_initial = 160 * 1024;  // bytes per second
     double rate_min = 24 * 1024;
     double rate_max = 2048 * 1024;

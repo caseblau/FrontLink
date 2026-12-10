@@ -23,6 +23,12 @@ bool write_crash_dump(const std::string &dir, const char *program, _EXCEPTION_PO
 // Offsets within modules, not addresses: the same crash has the same line on every machine. Also written, with the
 // time, to <dir>\frontlink_last_crash.txt, which the next start reports and "Collect logs" takes.
 std::string crash_signature(_EXCEPTION_POINTERS *ep, int frames = 5);
+// Safe mode's memory: crashes in a row with FrontLink's own code on the stack, the same crash each time.
+// note_crash_streak (from the crash handler): ours - FrontLink's module among the signature's frames. Returns the
+// streak now (0: not ours, the streak is over). crash_streak reads it; end_crash_streak ends it (kept as "_used").
+int note_crash_streak(const std::string &dir, const std::string &signature, bool ours);
+int crash_streak(const std::string &dir, std::string *signature = nullptr);
+void end_crash_streak(const std::string &dir);
 // Deletes all but the newest `keep` frontlink_crash_*.dmp in dir; returns how many are left.
 int prune_crash_dumps(const std::string &dir, int keep = 5);
 

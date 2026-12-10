@@ -397,8 +397,12 @@ void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
     std::string status = v.status;
     if (!v.problem.empty() && !problem_seen_) status = v.problem;
     if (!status.empty()) tw = (std::max)(tw, d.text_width(13.5f * s, false, status) + 24 * s);
-    tw = (std::min)(tw, 440 * s);
-    float row = 22 * s, h = 14 * s + row * (v.players.size() + (status.empty() ? 0 : 1) + 1);
+    // hovered: the line in numbers below the players (the panel grows upward)
+    bool detail = panel_hot_ && !v.net_detail.empty();
+    if (detail)
+        for (auto &l : v.net_detail) tw = (std::max)(tw, d.text_width(12 * s, false, l) + 24 * s);
+    tw = (std::min)(tw, detail ? 720 * s : 440 * s);
+    float row = 22 * s, h = 14 * s + row * (v.players.size() + (status.empty() ? 0 : 1) + 1 + (detail ? v.net_detail.size() : 0));
     float x = m, y = H - m - lift - h;
     panel_[0] = x; panel_[1] = y; panel_[2] = tw; panel_[3] = h;
     panel_hot_ = over(x, y, tw, h);
@@ -412,6 +416,11 @@ void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
         ry += row;
     }
     if (!status.empty()) { d.text(x + 10 * s, ry, 13.5f * s, false, 0xffffe9a0, status); ry += row; }
+    if (detail)
+        for (auto &l : v.net_detail) {
+            d.text(x + 10 * s, ry + 1 * s, 12 * s, false, l.find("full") != std::string::npos ? 0xffffb070 : 0xffb8d4e8, l);
+            ry += row;
+        }
     d.text(x + 10 * s, ry, 13.5f * s, false, 0xffcfc6b4, numbers);
     if (panel_hot_ && clicked_) {
         if (!v.problem.empty() && !problem_seen_) problem_seen_ = true;

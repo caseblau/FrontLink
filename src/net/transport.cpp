@@ -228,6 +228,7 @@ double SimTransport::random01()
 bool SimTransport::send(const Address &to, const u8 *data, size_t size)
 {
     double now = clock_();
+    for (const Address &c : cut_) if (c == to) { dropped_++; return true; }
     if (cond_.burst_enter > 0) bad_ = bad_ ? random01() >= cond_.burst_leave : random01() < cond_.burst_enter;
     if (random01() < cond_.loss || (bad_ && random01() < cond_.burst_loss)) { dropped_++; return true; }
     double at = now;

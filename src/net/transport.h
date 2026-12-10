@@ -101,6 +101,12 @@ public:
     // clock: where "now" comes from (tests pass their own, the game passes now_seconds)
     SimTransport(ITransport *inner, std::function<double()> clock, u32 seed = 1);
     void set_conditions(const LinkConditions &c) { cond_ = c; }
+    // nothing sent to this address arrives (one player's line cut, the others' kept)
+    void cut(const Address &to, bool cut_it)
+    {
+        for (size_t i = 0; i < cut_.size(); i++) if (cut_[i] == to) { if (!cut_it) cut_.erase(cut_.begin() + i); return; }
+        if (cut_it) cut_.push_back(to);
+    }
     bool send(const Address &to, const u8 *data, size_t size) override;
     int receive(Address &from, u8 *buf, size_t cap) override;
     Address local_address() const override { return inner_->local_address(); }
@@ -118,6 +124,7 @@ private:
     u32 rng_;
     u64 dropped_ = 0;
     bool bad_ = false;        // in a burst
+    std::vector<Address> cut_;
 };
 
 }  // namespace fl

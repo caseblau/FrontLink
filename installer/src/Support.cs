@@ -78,7 +78,7 @@ namespace FrontLinkSetup
                 foreach (var f in Newest(outDir, "frontlink_crash_*.dmp", Dumps))
                     try { zip.CreateEntryFromFile(f.FullName, "crash/" + f.Name); put.Add("crash dump " + f.Name); }
                     catch (IOException e) { sum.AppendLine("could not read " + f.Name + ": " + e.Message); }
-                foreach (string rel in new[] { @"out\frontlink_last_crash.txt", @"out\frontlink_last_crash_reported.txt", @"frontlink\frontlink.ini", "frontlink_installed.json" })
+                foreach (string rel in new[] { @"out\frontlink_last_crash.txt", @"out\frontlink_last_crash_reported.txt", @"out\frontlink_crash_streak.txt", @"out\frontlink_crash_streak_used.txt", @"frontlink\frontlink.ini", "frontlink_installed.json" })
                 {
                     string p = Path.Combine(g.Dir, rel);
                     if (!File.Exists(p)) continue;

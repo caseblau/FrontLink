@@ -43,6 +43,7 @@
 #include "../src/sim/systems/operation_system.h"
 #include "../src/sim/messages.h"
 #include "../src/sim/session.h"
+#include "../src/sim/net_detail.h"
 #include "../src/sim/systems/chat_system.h"
 #include "../src/sim/systems/clock_system.h"
 #include "../src/sim/systems/file_transfer.h"
@@ -508,6 +509,13 @@ static void test_session()
     printf("  client 1 error: mean %.3f m, worst %.3f m; playout delay %.0f ms; host -> client 1: %.1f KB/s, rtt %.0f ms\n",
            sum / n, worst, t1->playout_delay() * 1000, hc->stats().send_bps / 1024, hc->stats().rtt * 1000);
     printf("  client 1 drew %.1f%% of moving units past their newest snapshot (guessing ahead)\n", t1->extrapolated_share() * 100);
+    {   // the overlay's network detail
+        std::vector<std::string> mine = net_detail_lines(*c1.session), hosts = net_detail_lines(*host.session);
+        for (auto &l : mine) printf("  detail (client 1): %s\n", l.c_str());
+        printf("  detail (host): %s\n", hosts.empty() ? "-" : hosts[0].c_str());
+        CHECK(mine.size() >= 2 && mine[0].find("Host: ") == 0 && mine[0].find("loss") != std::string::npos);
+        CHECK(hosts.size() == 3 && hosts[0].find("p101: ") == 0 && hosts[2].find("Units sent") == 0);
+    }
     CHECK(sum / n < 0.15);
     CHECK(worst < 1.0);
 
@@ -3718,6 +3726,7 @@ static void test_stats_session()
 #include "tests_patterns.inc"
 #include "tests_netcode.inc"
 #include "tests_fuzz.inc"
+#include "tests_soak.inc"
 
 int main()
 {
@@ -3781,6 +3790,8 @@ int main()
     test_delivery_notices();
     test_rest_after_loss();
     test_playout_follows_line();
+    test_wait_for_lost();
+    test_soak();
     test_fuzz_decoders();
     test_session();
     test_reconnect();

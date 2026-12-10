@@ -236,6 +236,24 @@ static void test_crash_dumps()
     printf("  signature: %s\n", s1.c_str());
     CHECK(s1 == s2 && s1.size() > 20 && s1.find(" c0000005 frontlink_tests.exe+0x") == 8 && s1.find(" < ") != std::string::npos);
     CHECK(crash_signature(nullptr) == "00000000 no exception");
+
+    // safe mode's streak: the same crash in FrontLink's code twice in a row; another crash, or one not in its code, resets it
+    std::string sdir = std::string(tmp) + "frontlink_streak_test_" + std::to_string(GetCurrentProcessId());
+    CreateDirectoryA(sdir.c_str(), nullptr);
+    std::string got;
+    CHECK(crash_streak(sdir) == 0);
+    CHECK(note_crash_streak(sdir, "aaaaaaaa c0000005 basic_network.codelib+0x10", true) == 1);
+    CHECK(note_crash_streak(sdir, "aaaaaaaa c0000005 basic_network.codelib+0x10", true) == 2);
+    CHECK(crash_streak(sdir, &got) == 2 && got == "aaaaaaaa c0000005 basic_network.codelib+0x10");
+    CHECK(note_crash_streak(sdir, "bbbbbbbb c0000005 basic_network.codelib+0x20", true) == 1);     // another crash
+    CHECK(note_crash_streak(sdir, "bbbbbbbb c0000005 game.dll+0x20", false) == 0 && crash_streak(sdir) == 0);
+    note_crash_streak(sdir, "cccccccc x", true);
+    note_crash_streak(sdir, "cccccccc x", true);
+    end_crash_streak(sdir);                                     // safe mode used it: the next start tries again
+    CHECK(crash_streak(sdir) == 0);
+    DeleteFileA((sdir + "\\frontlink_crash_streak_used.txt").c_str());
+    RemoveDirectoryA(sdir.c_str());
+    CHECK(unsupported_title("Mius", "", false, "it crashed") == "Mius - FrontLink is off: it crashed");
 }static void test_drift()
 {
     printf("drift: the joining game logs the units its game has somewhere else than the host\n");

@@ -18,7 +18,8 @@ bool cached_tag(const std::string &text, time_t now, std::string &tag, double ma
 
 // The game window's title while FrontLink stays out of an unsupported build: "<title> - FrontLink is off: ..." (and the
 // notice of a newer FrontLink); the same again does not add twice. restore: the title without it (title: the current).
-std::string unsupported_title(const std::string &title, const std::string &notice, bool restore = false);
+std::string unsupported_title(const std::string &title, const std::string &notice, bool restore = false,
+                              const std::string &why = "this game build is not supported yet");
 
 class UpdateCheck {
 public:

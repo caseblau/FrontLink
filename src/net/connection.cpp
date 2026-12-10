@@ -255,7 +255,7 @@ void Connection::process_acks(u16 ack, u32 ack_bits, double now)
     // took a second or more at FrontLink's packet rates - a stopped unit's last place, if lost, waited that long.
     // Anything sent before the 33 packets just described is lost whatever the time.
     u16 horizon = (u16)(ack - 32);
-    double wait = (have_rtt_ ? stats_.rtt * 1.125 + 4 * rttvar_ : 0.25) + 0.01;
+    double wait = (have_rtt_ ? stats_.rtt * 1.125 + 4 * rttvar_ : 0.25) + cfg_.max_ack_delay;
     while (loss_scan_seq_ != next_seq_ && seq_less(loss_scan_seq_, ack)) {
         SentPacket &p = sent_[loss_scan_seq_ % kPacketWindow];
         bool open = p.valid && p.seq == loss_scan_seq_ && !p.acked;

@@ -78,6 +78,9 @@ sent. Reliable messages it carried go again at once. An unreliable message sent 
 reports its fate to every system through `ISystem::on_delivery`. Transforms and poses use this to resend what a lost
 packet carried without waiting for the next refresh.
 
+The host's clock pauses a battle while a player lost from it can still come back (`wait_for_lost`, at most 60 s). The
+clock message says how many are awaited, so every game shows why it stands still.
+
 ## Porting MiusPlayer's game systems
 
 Each MiusPlayer system becomes one `ISystem` plus one `Feature` whose sites go in `offsets/gtmf.ini`. The order below

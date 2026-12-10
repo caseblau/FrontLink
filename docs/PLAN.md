@@ -161,15 +161,33 @@ behaves", so the work is making each failure explain itself. Done in this round 
    offsets moved (old → new) and sums them up per field. On beta 27274441: +0x3b80 → +0x3e98 (link_manager),
    +0x3110 → +0x3588 (seat_board), +0x30d0 → +0x3548 (state_base_load_carried).
 
+Second part of this round:
+
+10. **The battle waits for a dropped player.** A player lost from a battle (his slot kept for `resume_grace`) pauses it
+    for everyone until he is back, for at most `[session] wait_for_lost` seconds (60; 0 turns it off). Otherwise his
+    units fight on without him. Every game's status line says so ("Waiting for p2 to come back (45 s)"). Leaving on
+    purpose frees the slot at once and doesn't pause. The clock message carries it, so the network version is now 2.
+11. **Soak test**: 10 minutes of battle in about a second. 24 joins, 8 of them returning players, 15 leaving, 5 dropping
+    without a word, the line changing every 15 s (latency, jitter, loss, bursts). At the end every game present has
+    every unit in place, the reliable backlog is 0, memory is flat (12.6 → 12.9 MB), and only the dropped were waited
+    for. It found a test-harness gap (a leaving game's goodbye was never delivered), now fixed.
+12. **Network detail**: hovering the player panel shows, per connection, round trip (and its lowest), jitter, loss,
+    up/down KB/s and "upload full" when this game sends all the rate control allows. A joining game also sees how far
+    behind the host units are drawn and how many are drawn from their last speed.
+13. **Loss judged with the ack delay allowed for** (`max_ack_delay`, 40 ms): the other side acknowledges with its next
+    packet, up to a tick later. False losses fell from 388 to 88 resends in the stopped-units test, which still ends
+    with 0 units off.
+14. **Safe mode**: the same crash twice in a row with FrontLink's code on the stack makes the next start leave
+    FrontLink out once (the window title says why), so a FrontLink bug can't stop someone from playing; the start after
+    tries again. `[log] crash_guard = 0` turns it off.
+
 Still to do from the review:
-- **A disconnect policy** for a dropped player's units, and a host option to pause while he is away within
-  `resume_grace`.
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs
   live objects, so the real game.
 - **CI pattern checks over archived game builds.** The game's binaries can't go in a public repository; this needs
   private storage or a self-hosted runner.
-- A wire journal of the host's outgoing stream for replays, a game-data hash in the handshake, safe mode, and a
-  network detail panel.
+- A wire journal of the host's outgoing stream for replays, and a game-data hash in the handshake (which files matter
+  needs the real game).
 
 ## From MiusPlayer's latest fixes (unreleased after 2.8.7)
 

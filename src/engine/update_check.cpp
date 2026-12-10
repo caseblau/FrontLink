@@ -62,12 +62,12 @@ bool cached_tag(const std::string &text, time_t now, std::string &tag, double ma
     return true;
 }
 
-std::string unsupported_title(const std::string &title, const std::string &notice, bool restore)
+std::string unsupported_title(const std::string &title, const std::string &notice, bool restore, const std::string &why)
 {
     static const char kMark[] = " - FrontLink is off: ";
     std::string base = title.substr(0, title.find(kMark));
     if (restore) return base;
-    return base + kMark + "this game build is not supported yet" + (notice.empty() ? "" : " (" + notice + ")");
+    return base + kMark + why + (notice.empty() ? "" : " (" + notice + ")");
 }
 
 struct UpdateCheck::Shared {

@@ -15,6 +15,8 @@ This is the base. It has:
 * the engine plugin entry point, the build-specific address database and the hook framework
 * byte patterns for the hook sites (an unknown game build can run when every site is found), crash dumps, drift
   reports, hidden enemies kept back in versus, and a notice in the menu when a newer FrontLink is out
+* lost state resent at once, a pause while a dropped player can still come back, network detail in the player panel
+  (hover it), crash signatures, safe mode after repeated crashes, and decoder fuzzing, ASan and a 10-minute soak test
 
 MiusPlayer's game systems, the lobby and overlay, Steam and operations are ported (see the architecture doc). Nothing
 has been run in the real game yet.
