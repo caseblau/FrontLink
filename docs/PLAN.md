@@ -1,7 +1,7 @@
 # What comes next
 
 The state on 10 Dec 2026: the network core, battle sync, lobby, overlay, Steam transport, launcher, Withdraw and
-operations are ported and tested (9177 checks, and the installer's own tests). Nothing has run in the real game yet. The installer is one small file
+operations are ported and tested (9551 checks, and the installer's own tests). Nothing has run in the real game yet. The installer is one small file
 (`FrontLinkSetup.exe`, about 60 KB) that downloads the rest from this repository's latest release.
 
 ## 1. Run on the current game build (blocks everything)
@@ -180,6 +180,12 @@ Second part of this round:
 14. **Safe mode**: the same crash twice in a row with FrontLink's code on the stack makes the next start leave
     FrontLink out once (the window title says why), so a FrontLink bug can't stop someone from playing; the start after
     tries again. `[log] crash_guard = 0` turns it off.
+15. **The menu looks like the game's.** MULTIPLAYER on the main menu is typed in the game's own typewriter letters
+    (read once, read only, from the game's language pack: `ui/game_font.*`), underlined under the mouse with a tip, as
+    the game's entries are. It opens one page in the style of the game's GAME SETTINGS and CONTROLS: a table with two
+    sections, HOST GAME (game type, sides, password, port, START HOSTING) and JOIN GAME (address, password, CONNECT,
+    Steam friends who host); clicking a section's bar opens it. The lobby is the same table (PLAYERS, GAME). A value is
+    changed by clicking it, as in the game. `build\ui_preview.exe <game> <out>` draws the screens to PNG files.
 
 Still to do from the review:
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs

@@ -254,6 +254,72 @@ static void test_crash_dumps()
     DeleteFileA((sdir + "\\frontlink_crash_streak_used.txt").c_str());
     RemoveDirectoryA(sdir.c_str());
     CHECK(unsupported_title("Mius", "", false, "it crashed") == "Mius - FrontLink is off: it crashed");
+
+    // the game's typewriter font: a made-up pack with one ATF1 DXT5 texture of two levels, as the game's
+    {
+        const int W = 1024, H = 512, w0 = 512, h0 = 256;
+        std::vector<u8> tex(0x2000 + w0 * h0 + W * H, 0);
+        memcpy(tex.data(), "ATF1DXT5", 8);
+        u32 total = (u32)tex.size(), two = 2, at1 = (u32)(w0 * h0);
+        memcpy(tex.data() + 8, &total, 4);
+        memcpy(tex.data() + 0x80, &two, 4);
+        u16 dims[4] = { (u16)w0, (u16)h0, (u16)W, (u16)H };
+        memcpy(tex.data() + 0x88, dims, 4);
+        memcpy(tex.data() + 0x90, dims + 2, 4);
+        memcpy(tex.data() + 0x94, &at1, 4);
+        // the large level: a 4x4 inked block for each letter, 32 px apart - '!'..'?' in row 0, '@'..'_' in row 1
+        u8 *big = tex.data() + 0x2000 + at1;
+        for (int row = 0; row < 2; row++)
+            for (int i = 0; i < (row ? 32 : 31); i++) {
+                u8 *blk = big + ((size_t)(row * 16 + 4) * (W / 4) + 1 + i * 8) * 16;
+                blk[0] = 255; blk[1] = 0;                           // alpha 0..255, every index 0: 255
+            }
+        std::vector<u8> pack(0xc0 + 0x80 + tex.size(), 0);
+        memcpy(pack.data(), "AZP3", 4);
+        u32 one = 1;
+        memcpy(pack.data() + 4, &one, 4);
+        u64 off = 0x140, len = tex.size();
+        memcpy(pack.data() + 0xc0 + 8, &off, 8);
+        memcpy(pack.data() + 0xc0 + 16, &len, 8);
+        memcpy(pack.data() + 0xc0 + 0x20, "font_typer_big_fnt", 18);
+        memcpy(pack.data() + off, tex.data(), tex.size());
+        GameFont f;
+        std::string why;
+        CHECK(font_from_pack(pack.data(), pack.size(), "font_typer_big_fnt", f, &why) && f.w == W && f.h == H);
+        int sx = 0, sy = 0, sw = 0;
+        CHECK(f.ok() && f.glyph('A', sx, sy, sw) && sx == 35 && sy == 64 && sw == 6);       // the block's 4 columns and one either side
+        CHECK(f.glyph('!', sx, sy, sw) && sx == 3 && sy == 0 && f.glyph('_', sx, sy, sw) && sx == 4 + 31 * 32 - 1);
+        CHECK(f.covers("MULTIPLAYER 2") && !f.covers("Multiplayer") && !f.glyph(' ', sx, sy, sw));
+        {   // one letter fewer in row 1: not the game's layout, not used
+            GameFont g = f;
+            for (int y = 64; y < 128; y++) for (int x = 4 + 31 * 32; x < 8 + 31 * 32; x++) g.pixels[(size_t)y * W + x] = 0xffffff;
+            CHECK(!g.measure(&why) && !g.ok() && why.find("row 1 has 31") != std::string::npos);
+        }
+        CHECK(!font_from_pack(pack.data(), pack.size(), "font_head_big_fnt", f, &why) && why.find("no font_head") == 0);
+        pack[off + 3] = '2';                                         // not ATF1
+        CHECK(!font_from_pack(pack.data(), pack.size(), "font_typer_big_fnt", f, &why));
+        bool lossy = true;
+        CHECK(to_font_codepage("MULTIPLAYER", &lossy) == "MULTIPLAYER" && !lossy);
+        CHECK(to_font_codepage("\xd0\x90\xd0\xb1", &lossy) == "\xc0\xe1" && !lossy);        // Cyrillic: cp1251
+        to_font_codepage("\xe6\x97\xa5", &lossy);                                           // not in it: the UI font instead
+        CHECK(lossy);
+        CHECK(game_language("C:\\nowhere") == "loc_eng");
+        GameFont none;
+        CHECK(!load_game_font("C:\\nowhere", none, &why) && !why.empty());
+        // the real game's, when it is on this machine (read only)
+        const char *game = "D:\\SteamLibrary\\steamapps\\common\\Graviteam Tactics Mius-Front";
+        if (GetFileAttributesA(game) != INVALID_FILE_ATTRIBUTES) {
+            GameFont real;
+            CHECK(load_game_font(game, real, &why) && real.w == 1024 && real.h == 512);
+            int ax = 0, ay = 0, aw = 0, mx = 0, my = 0, mw = 0;
+            CHECK(real.glyph('A', ax, ay, aw) && real.glyph('M', mx, my, mw));
+            size_t inked = 0;
+            for (int y = 64; y < 128; y++) for (int x = ax; x < ax + aw; x++) inked += real.pixels[(size_t)y * real.w + x] >> 24 > 128;
+            printf("  the game's typewriter font: %dx%d (%s), 'A' at x %d (%d wide, %zu inked pixels), 'M' at %d (%d wide)\n",
+                   real.w, real.h, game_language(game).c_str(), ax, aw, inked, mx, mw);
+            CHECK(inked > 100 && aw > 15 && aw < 40);
+        }
+    }
 }static void test_drift()
 {
     printf("drift: the joining game logs the units its game has somewhere else than the host\n");

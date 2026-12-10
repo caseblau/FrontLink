@@ -193,19 +193,28 @@ static void test_overlay_ui()
     CHECK(d.last.find("MULTIPLAYER") && d.ui.screen() == Ui::None && !d.ui.blocks_input());
     CHECK(d.click("MULTIPLAYER") && d.ui.screen() == Ui::Main && d.ui.blocks_input());
 
+    // the page as the game's CONTROLS: two sections, HOST GAME open
+    CHECK(d.last.find("HOST GAME") && d.last.find("JOIN GAME") && d.last.find("Game type") && !d.last.find("CONNECT"));
     d.type("2a0b0c1");                                  // the port field takes digits only
     CHECK(d.ui.field(Ui::Port) == "2001");
     d.key(0x09);                                        // Tab: to the password
     d.type("s3cret");
-    CHECK(d.click("HOST A SKIRMISH") && d.act.last() == "host skirmish 2001 s3cret" && d.ui.screen() == Ui::Lobby);
+    CHECK(d.click("Skirmish") && d.ui.host_mode() == LobbyMode::Mission && d.act.calls.empty());     // a setting, not an action
+    CHECK(d.click("Custom mission") && d.ui.host_mode() == LobbyMode::Operation && d.ui.host_versus());  // (an operation: versus)
+    CHECK(d.click("Versus") && !d.ui.host_versus());
+    CHECK(d.click("Operation") && d.ui.host_mode() == LobbyMode::Skirmish && !d.ui.host_versus());
+    CHECK(d.click("Together (co-op)") && d.ui.host_versus());
+    CHECK(d.click("START HOSTING") && d.act.calls.size() == 2 && d.act.calls[0] == "host skirmish 2001 s3cret" &&
+          d.act.last() == "versus" && d.ui.screen() == Ui::Lobby);
+    d.act.calls.clear();
 
     d.v.role = UiView::Host;
     d.v.connected = true;
     d.v.players = { { "host", "host, Germans", true, true, false, -1 }, { "anna", "Soviets", false, true, true, 80 } };
     d.idle();
     CHECK(d.last.find("MULTIPLAYER LOBBY - Skirmish") && d.last.find("anna") && d.last.find("READY"));
-    CHECK(d.click("SIDES: TOGETHER") && d.act.last() == "versus");
-    CHECK(d.click("MODE: SKIRMISH") && d.act.last() == "mode mission");
+    CHECK(d.click("Together (co-op)") && d.act.last() == "versus");
+    CHECK(d.click("Skirmish") && d.act.last() == "mode mission");
     CHECK(d.click("SET UP THE BATTLE") && d.ui.screen() == Ui::None);
     CHECK(d.ui.blocks_input());                         // the closing click does not reach the game...
     for (int i = 0; i < 20; i++) d.idle();
@@ -216,11 +225,16 @@ static void test_overlay_ui()
     d.key(0x78);                                        // F9: the lobby again
     CHECK(d.ui.screen() == Ui::Lobby && d.click("LEAVE") && d.act.last() == "leave" && d.ui.screen() == Ui::Main);
 
+
     // joining: by address (pasted), and a Steam friend
     d.v.role = UiView::None;
+    d.key(0x1b);                                        // Esc closes the page, F9 opens it again
+    CHECK(d.ui.screen() == Ui::None);
+    d.key(0x78);
+    CHECK(d.ui.screen() == Ui::Main);
     d.v.steam = true;
     d.v.steam_hosts = { { 76561198000000077ull, "Boris", "operation" } };
-    CHECK(d.click("JOIN A GAME") && d.ui.screen() == Ui::Join);
+    CHECK(d.click("JOIN GAME") && d.ui.screen() == Ui::Join && d.last.find("CONNECT") && !d.last.find("START HOSTING"));
     UiInput paste = d.quiet();
     paste.pasted = "10.0.0.5:2001 ";
     d.step(paste);
@@ -229,7 +243,7 @@ static void test_overlay_ui()
     CHECK(d.act.last() == "join 10.0.0.5:2001 s3cret" && d.ui.screen() == Ui::Lobby);
     for (int i = 0; i < 40; i++) d.idle();             // no session came up (role None): back to the menu, with the reason
     CHECK(d.ui.screen() == Ui::Main);
-    CHECK(d.click("JOIN A GAME") && d.last.find("Boris") && d.last.find("hosts an operation"));
+    CHECK(d.click("JOIN GAME") && d.last.find("Boris") && d.last.find("hosts an operation"));
     CHECK(d.click("JOIN") && d.act.last() == "join steam:76561198000000077 s3cret");
 
     // the battle program: chat with Enter, the ceasefire button under the ESC menu

@@ -22,6 +22,10 @@ public:
     virtual void rect(float x, float y, float w, float h, u32 argb) = 0;
     virtual void text(float x, float y, float px, bool bold, u32 argb, const std::string &s) = 0;    // x, y: top left
     virtual float text_width(float px, bool bold, const std::string &s) = 0;
+    // The game's typewriter letters (its main menu's; ui/game_font.h). px: the height of a line (the font's cell, 64 in
+    // the game at 1600 lines); the letters' middle is 0.44 px down. Without the game's font: the UI font, about as large.
+    virtual void typed(float x, float y, float px, u32 argb, const std::string &s) { text(x, y + px * 0.14f, px * 0.55f, true, argb, s); }
+    virtual float typed_width(float px, const std::string &s) { return text_width(px * 0.55f, true, s); }
 };
 
 struct UiInput {
@@ -83,6 +87,8 @@ public:
 
 class Ui {
 public:
+    // Main and Join are one page (MULTIPLAYER) with the HOST GAME or the JOIN GAME section open, as the game's
+    // CONTROLS page opens one section at a time
     enum Screen { None, Main, Join, Lobby };
     enum Field { NoField, Port, Password, Address, Chat };
 
@@ -101,15 +107,30 @@ public:
     void set_field(Field f, const std::string &s) { fields_[f] = s; }
     const std::string &message() const { return message_; }
 
-    // colours (ARGB), MiusPlayer's paper-and-ink palette
-    static const u32 kInk = 0xff2a2622, kPaper = 0xf2ece6da, kPaperHot = 0xfffff6d8, kEdge = 0xff5a5148,
-                     kDim = 0xb0101010, kPanel = 0xf6e9e2d4, kGood = 0xff2e6b2a, kBad = 0xff8a1c10;
+    LobbyMode host_mode() const { return host_mode_; }
+    bool host_versus() const { return host_versus_; }
+
+    // colours (ARGB): the game's settings tables (GAME SETTINGS, CONTROLS)
+    static const u32 kDim = 0xd8202020, kPanel = 0xf8323232, kPanelEdge = 0xff4a4a4a, kTitle = 0xffd6d6d6,
+                     kOpen = 0xff2d4a2d, kClosed = 0xff2b2b5c, kHeaderHot = 0xff38385f, kCell = 0xff393930,
+                     kBox = 0xff26271f, kBoxEdge = 0xff6c7044, kBoxHot = 0xff33352b, kBoxEdgeHot = 0xffb9bf6c,
+                     kText = 0xffe4e4e4, kGroup = 0xffa6a6a6, kGood = 0xff8fd18a, kBad = 0xffff8a70,
+                     kTypeInk = 0xff2b2926, kTip = 0xee3a3a3a;
 
 private:
-    enum Action { NoAction, Open, Close, HostSkirmish, HostMission, HostOperation, GoJoin, Back, Connect, JoinSteam,
+    enum Action { NoAction, Open, Close, GoHost, GoJoin, StartHost, HostMode, HostSides, Connect, JoinSteam,
                   Leave, Ready, Versus, Mode, Truce, Dock, Focus };
+    // the settings table: a panel with a title, section bars, rows of label cells and value boxes in two columns
+    struct Table { float x = 0, y = 0, w = 0, k = 1, bottom = 0; };
+    Table table(IDraw &d, float W, float H, const std::string &title);
+    bool section(IDraw &d, Table &t, const std::string &label, bool open, Action a);
+    void group(IDraw &d, const Table &t, const std::string &label);
+    void cell(IDraw &d, const Table &t, int col, const std::string &label, u32 colour = kText, bool wide = false);
+    bool value(IDraw &d, const Table &t, int col, const std::string &label, Action a, u64 arg = 0, u32 colour = kText);
+    void field_value(IDraw &d, const Table &t, int col, Field f, const char *ghost, double now);
+    bool footer_button(IDraw &d, const Table &t, int slot, const std::string &label, Action a);
+    void tip(IDraw &d, float W, float H, const std::string &s);
     bool button(IDraw &d, float x, float y, float w, float h, const std::string &label, Action a, u64 arg = 0, float size = 26);
-    void field_box(IDraw &d, float x, float y, float w, float h, Field f, const char *ghost, double now);
     bool over(float x, float y, float w, float h) const { return mx_ >= x && mx_ < x + w && my_ >= y && my_ < y + h; }
     void type_into(Field f, const std::string &chars);
     void run(Action a, u64 arg, const UiView &v, IUiActions &act, double now);
@@ -133,6 +154,10 @@ private:
     bool docked_ = false, panel_hot_ = false, entry_hot_ = false, truce_hot_ = false, problem_seen_ = false;
     float panel_[4] = {}, truce_[4] = {};
     std::vector<SteamHost> shown_hosts_;
+    LobbyMode host_mode_ = LobbyMode::Skirmish;
+    bool host_versus_ = false;
+    std::string tip_;                // the tooltip of what the mouse is on, drawn last
+    bool last_hot_ = false;          // the last value box drawn has the mouse
 };
 
 }  // namespace fl

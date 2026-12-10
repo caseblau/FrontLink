@@ -12,6 +12,19 @@ const int kBack = 0x08, kTab = 0x09, kEnter = 0x0d, kEsc = 0x1b, kDelete = 0x2e,
 const double kChatShow = 15;
 const u32 kPlayerColours[5] = { 0xff4fc35a, 0xffa877f2, 0xffff9c40, 0xff45cfe2, 0xffffd84a };
 
+// The game's settings tables (GAME SETTINGS, CONTROLS), measured on a 2000x1250 shot: k = 1 there.
+const float kTableW = 1600, kRow = 49, kTitleH = 70, kTop = 175, kBottom = 1088;
+// columns (x from the panel's left): groups, label 1, box 1, label 2, box 2
+const float kGroupR = 160, kLabel1 = 160, kBox1 = 644, kLabel2 = 886, kBox2 = 1365, kBoxW = 234, kRight = 1598;
+
+const char *const kModeNames[3] = { "Skirmish", "Custom mission", "Operation" };
+const char *const kModeHelp[3] = {
+    "Set the battle up on the game's skirmish screen: every player's game starts it with yours",
+    "Pick a custom mission on the game's own screens: every player's game starts it with yours",
+    "A whole operation together, turn by turn on the operational map" };
+
+const char *sides_name(bool versus) { return versus ? "Versus" : "Together (co-op)"; }
+
 bool allowed(Ui::Field f, char c)
 {
     if (c < 0x20 || c > 0x7e) return false;
@@ -30,6 +43,14 @@ size_t limit(Ui::Field f)
     case Ui::Password: return 32;
     default: return 112;
     }
+}
+
+// a value box as the game draws them: dark, a thin olive edge (brighter under the mouse, or typed into)
+void box(IDraw &d, float x, float y, float w, float h, float k, bool hot, bool focused)
+{
+    float e = (std::max)(1.0f, 1.3f * k);
+    d.rect(x, y, w, h, focused ? 0xffd9de8c : hot ? Ui::kBoxEdgeHot : Ui::kBoxEdge);
+    d.rect(x + e, y + e, w - 2 * e, h - 2 * e, hot || focused ? Ui::kBoxHot : Ui::kBox);
 }
 }  // namespace
 
@@ -106,11 +127,11 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
             }
             break;
         case kEsc:
-            if (screen_ == Join) { screen_ = Main; focus_ = Port; }
-            else if (screen_ != None) close(now);
+            if (screen_ != None) close(now);
             break;
         case kEnter:
-            if (screen_ == Join) run(Connect, 0, v, act, now);
+            if (screen_ == Main) run(StartHost, 0, v, act, now);
+            else if (screen_ == Join) run(Connect, 0, v, act, now);
             else if (screen_ == None && v.battle_program && v.connected && now - chat_closed_at_ > 0.3) focus_ = Chat;
             break;
         case kTab:
@@ -136,30 +157,33 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
     switch (a) {
     case Open: open(v); break;
     case Close: close(now); break;
-    case HostSkirmish:
-    case HostMission:
-    case HostOperation: {
-        long port = fields_[Port].empty() ? 1943 : atol(fields_[Port].c_str());
-        if (port < 1 || port > 65535) { message_ = "The port is a number from 1 to 65535."; break; }
-        LobbyMode m = a == HostMission ? LobbyMode::Mission : a == HostOperation ? LobbyMode::Operation : LobbyMode::Skirmish;
-        act.host(m, (u16)port, fields_[Password]);
-        screen_ = Lobby;
-        lobby_at_ = now;
-        focus_ = NoField;
+    case GoHost:
+        screen_ = Main;
+        focus_ = Port;
         message_.clear();
         break;
-    }
     case GoJoin:
         screen_ = Join;
         focus_ = Address;
         if (fields_[Address].empty()) fields_[Address] = v.last_address;
         message_.clear();
         break;
-    case Back:
-        screen_ = Main;
-        focus_ = Port;
+    case HostMode:
+        host_mode_ = (LobbyMode)(((int)host_mode_ + 1) % 3);
+        host_versus_ = host_mode_ == LobbyMode::Operation;      // each type's usual sides; the player may change them
+        break;
+    case HostSides: host_versus_ = !host_versus_; break;
+    case StartHost: {
+        long port = fields_[Port].empty() ? 1943 : atol(fields_[Port].c_str());
+        if (port < 1 || port > 65535) { message_ = "The port is a number from 1 to 65535."; break; }
+        act.host(host_mode_, (u16)port, fields_[Password]);
+        if (host_versus_ != (host_mode_ == LobbyMode::Operation)) act.set_versus(host_versus_);
+        screen_ = Lobby;
+        lobby_at_ = now;
+        focus_ = NoField;
         message_.clear();
         break;
+    }
     case Connect:
         if (fields_[Address].empty()) { message_ = "Type the host's address (Ctrl+V pastes it)."; break; }
         act.join(fields_[Address], fields_[Password]);
@@ -200,14 +224,9 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
 bool Ui::button(IDraw &d, float x, float y, float w, float h, const std::string &label, Action a, u64 arg, float size)
 {
     bool hot = over(x, y, w, h);
-    float t = (hot ? 3 : 2) * s_;
-    d.rect(x, y, w, h, hot ? kPaperHot : kPaper);
-    d.rect(x, y, w, t, kEdge);
-    d.rect(x, y + h - t, w, t, kEdge);
-    d.rect(x, y, t, h, kEdge);
-    d.rect(x + w - t, y, t, h, kEdge);
-    float px = size * s_, tw = d.text_width(px, true, label);
-    d.text(x + (w - tw) / 2, y + h / 2 - px * 0.62f, px, true, kInk, label);
+    box(d, x, y, w, h, s_, hot, false);
+    float px = size * s_ * 0.8f, tw = d.text_width(px, false, label);
+    d.text(x + (w - tw) / 2, y + h / 2 - px * 0.62f, px, false, kText, label);
     if (hot && clicked_) {
         pending_ = a;
         pending_arg_ = arg;
@@ -217,22 +236,129 @@ bool Ui::button(IDraw &d, float x, float y, float w, float h, const std::string 
     return false;
 }
 
-void Ui::field_box(IDraw &d, float x, float y, float w, float h, Field f, const char *ghost, double now)
+Ui::Table Ui::table(IDraw &d, float W, float H, const std::string &title)
 {
-    bool focused = focus_ == f;
-    d.rect(x, y, w, h, 0xfffffbf0);
-    float t = (focused ? 3 : 2) * s_;
-    d.rect(x, y + h - t, w, t, kEdge);
+    Table t;
+    t.k = H / 1250;
+    if (kTableW * t.k > W - 24) t.k = (W - 24) / kTableW;
+    t.w = kTableW * t.k;
+    t.x = (W - t.w) / 2;
+    float top = kTop * H / 1250;
+    t.bottom = kBottom * H / 1250;
+    d.rect(0, 0, W, H, kDim);
+    d.rect(t.x - 1, top - 1, t.w + 2, t.bottom - top + 2, kPanelEdge);
+    d.rect(t.x, top, t.w, t.bottom - top, kPanel);
+    float px = 34 * t.k;
+    d.text(t.x + (t.w - d.text_width(px, false, title)) / 2, top + kTitleH * t.k / 2 - px * 0.62f, px, false, kTitle, title);
+    t.y = top + kTitleH * t.k;
+    return t;
+}
+
+bool Ui::section(IDraw &d, Table &t, const std::string &label, bool open, Action a)
+{
+    float h = kRow * t.k, px = 17 * t.k;
+    bool hot = !open && a != NoAction && over(t.x, t.y, t.w, h);
+    d.rect(t.x, t.y, t.w, h, open ? kOpen : hot ? kHeaderHot : kClosed);
+    d.rect(t.x, t.y + h - 1, t.w, 1, 0xff1c1c1c);
+    d.text(t.x + 180 * t.k, t.y + h / 2 - px * 0.62f, px, false, kText, label);
+    if (!open && a != NoAction) d.text(t.x + t.w - 16 * t.k, t.y + h - 24 * t.k, 15 * t.k, true, kText, "+");
+    t.y += h;
+    if (hot && clicked_) {
+        pending_ = a;
+        clicked_ = false;
+        return true;
+    }
+    return false;
+}
+
+void Ui::group(IDraw &d, const Table &t, const std::string &label)
+{
+    d.rect(t.x, t.y, t.w, 1, 0xff474747);
+    float px = 17 * t.k;
+    d.text(t.x + (kGroupR * t.k - d.text_width(px, false, label)) / 2, t.y + kRow * t.k / 2 - px * 0.62f, px, false, kGroup, label);
+}
+
+// col 1, 2: a label cell (wide: over its box too); 3: across the whole row; 4: from label 1 to box 2
+void Ui::cell(IDraw &d, const Table &t, int col, const std::string &label, u32 colour, bool wide)
+{
+    float a = col == 2 ? kLabel2 : kLabel1;
+    float b = col == 1 ? (wide ? kBox1 + kBoxW : kBox1 - 2) : col == 2 ? (wide ? kRight : kBox2 - 2) : col == 3 ? kRight : kBox2 - 2;
+    float h = kRow * t.k, px = 17.5f * t.k;
+    d.rect(t.x + a * t.k, t.y + 1 * t.k, (b - a) * t.k, h - 2 * t.k, kCell);
+    if (label.empty()) return;
+    std::string s = label;
+    float room = (b - a - 12) * t.k;
+    while (s.size() > 4 && d.text_width(px, false, s) > room) s = s.substr(0, s.size() - 4) + "...";
+    d.text(t.x + (a + 5) * t.k, t.y + h / 2 - px * 0.62f, px, false, colour, s);
+}
+
+bool Ui::value(IDraw &d, const Table &t, int col, const std::string &label, Action a, u64 arg, u32 colour)
+{
+    float bx = t.x + (col == 1 ? kBox1 : kBox2) * t.k, by = t.y + 2 * t.k, bw = kBoxW * t.k, bh = (kRow - 4) * t.k;
+    bool hot = over(bx, by, bw, bh);
+    last_hot_ = hot;
+    box(d, bx, by, bw, bh, t.k, hot && a != NoAction, false);
+    float px = 17.5f * t.k;
+    d.text(bx + (bw - d.text_width(px, false, label)) / 2, by + bh / 2 - px * 0.62f, px, false, colour, label);
+    if (hot && a != NoAction && clicked_) {
+        pending_ = a;
+        pending_arg_ = arg;
+        clicked_ = false;
+        return true;
+    }
+    return false;
+}
+
+void Ui::field_value(IDraw &d, const Table &t, int col, Field f, const char *ghost, double now)
+{
+    float bx = t.x + (col == 1 ? kBox1 : kBox2) * t.k, by = t.y + 2 * t.k, bw = kBoxW * t.k, bh = (kRow - 4) * t.k;
+    bool focused = focus_ == f, hot = over(bx, by, bw, bh);
+    last_hot_ = hot;
+    box(d, bx, by, bw, bh, t.k, hot, focused);
     const std::string &s = fields_[f];
-    float px = (s.size() > 34 ? 15 : s.size() > 24 ? 20 : 26) * s_;
+    float px = 17.5f * t.k;
     std::string shown = f == Password ? std::string(s.size(), '*') : s;
-    if (s.empty() && !focused) d.text(x + 8 * s_, y + h / 2 - px * 0.62f, px, false, 0xffa39a8c, ghost);
-    else d.text(x + 8 * s_, y + h / 2 - px * 0.62f, px, false, kInk, shown + (focused && fmod(now, 1.0) < 0.5 ? "_" : ""));
-    if (over(x, y, w, h) && clicked_) {
+    while (shown.size() > 1 && d.text_width(px, false, shown + "_") > bw - 14 * t.k) shown.erase(0, 1);   // the end shows
+    if (s.empty()) {       // the hint, with the cursor after it when typing
+        std::string g = std::string(ghost) + (focused && fmod(now, 1.0) < 0.5 ? "_" : "");
+        d.text(bx + (bw - d.text_width(px, false, ghost)) / 2, by + bh / 2 - px * 0.62f, px, false, 0xff8a8a80, g);
+    }
+    else {
+        std::string line = shown + (focused && fmod(now, 1.0) < 0.5 ? "_" : "");
+        d.text(bx + (bw - d.text_width(px, false, shown)) / 2, by + bh / 2 - px * 0.62f, px, false, kText, line);
+    }
+    if (hot && clicked_) {
         pending_ = Focus;
         pending_field_ = f;
         clicked_ = false;
     }
+}
+
+// buttons along the panel's foot, from the right
+bool Ui::footer_button(IDraw &d, const Table &t, int slot, const std::string &label, Action a)
+{
+    float bw = kBoxW * t.k, bh = (kRow - 4) * t.k, x = t.x + t.w - 8 * t.k - (slot + 1) * bw - slot * 10 * t.k, y = t.bottom - bh - 12 * t.k;
+    bool hot = over(x, y, bw, bh);
+    box(d, x, y, bw, bh, t.k, hot, false);
+    float px = 17.5f * t.k;
+    d.text(x + (bw - d.text_width(px, false, label)) / 2, y + bh / 2 - px * 0.62f, px, false, kText, label);
+    if (hot && clicked_) {
+        pending_ = a;
+        clicked_ = false;
+        return true;
+    }
+    return false;
+}
+
+// as the game's: a dark box beside the mouse
+void Ui::tip(IDraw &d, float W, float H, const std::string &s)
+{
+    float u = H / 1600, px = 19 * u, w = d.text_width(px, false, s) + 14 * u, h = 32 * u;
+    float x = mx_ + 18 * u, y = my_ + 28 * u;      // under the pointer's tip, clear of the word it points at
+    if (x + w > W) x = (std::max)(0.0f, W - w - 4 * u);
+    if (y + h > H) y = my_ - h - 8 * u;
+    d.rect(x, y, w, h, kTip);
+    d.text(x + 7 * u, y + h / 2 - px * 0.62f, px, false, 0xfff2f2f2, s);
 }
 
 // ---------------------------------------------------------------- screens
@@ -240,9 +366,9 @@ void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
 {
     s_ = H / 1080.0f;
     panel_hot_ = entry_hot_ = truce_hot_ = false;
+    tip_.clear();
     if (!v.battle_program && v.on_main_menu && screen_ == None) draw_entry(d, W, H);
     if (screen_ != None) {
-        d.rect(0, 0, W, H, kDim);
         if (screen_ == Lobby) draw_lobby(d, W, H, v, now);
         else draw_menu(d, W, H, v, now);
     }
@@ -251,123 +377,140 @@ void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
         draw_chat(d, W, H, v, now);
         if (!v.interface_hidden || v.esc_menu_open) draw_truce(d, W, H, v);
     }
+    if (!tip_.empty()) tip(d, W, H, tip_);
     clicked_ = false;
 }
 
+// The entry on the game's main menu, as the game's own: its typewriter letters, underlined under the mouse, a tooltip.
+// Above PLAYER PROFILE, as far from it as the game's groups are from each other.
 void Ui::draw_entry(IDraw &d, float W, float H)
 {
     const std::string label = "MULTIPLAYER";
-    float px = 30 * s_, w = d.text_width(px, true, label), x = W / 2 - w / 2, y = H * 0.129f - px / 2;
-    entry_hot_ = over(x - 12 * s_, y - px * 0.3f, w + 24 * s_, px * 1.6f);
-    d.text(x, y, px, true, 0xff26221e, label);
+    float u = H / 1600, px = 64 * u, w = d.typed_width(px, label), x = W / 2 - w / 2, cy = H * 0.150f;
+    entry_hot_ = over(x - 10 * u, cy - px * 0.36f, w + 20 * u, px * 0.72f);
+    d.typed(x, cy - px * 0.44f, px, kTypeInk, label);
     if (entry_hot_) {
-        d.rect(x, y + px * 1.15f, w, 2 * s_, 0xff26221e);
+        d.rect(x, cy + px * 0.27f, w, (std::max)(2.0f, 2.5f * u), kTypeInk);
+        tip_ = "Play with others: host a game, or join one";
         if (clicked_) { pending_ = Open; clicked_ = false; }
     }
 }
 
+// MULTIPLAYER: two sections, as the game's CONTROLS page - HOST GAME (its settings, then start) and JOIN GAME
 void Ui::draw_menu(IDraw &d, float W, float H, const UiView &v, double now)
 {
-    float pw = 760 * s_, ph = 740 * s_, px = (W - pw) / 2, py = (H - ph) / 2;
-    d.rect(px, py, pw, ph, kPanel);
-    auto centre = [&](float y, float size, bool bold, u32 c, const std::string &t) {
-        d.text(px + (pw - d.text_width(size * s_, bold, t)) / 2, py + y * s_, size * s_, bold, c, t);
-    };
-    centre(36, 40, true, kInk, "MULTIPLAYER");
-    float bx = px + (pw - 560 * s_) / 2, bw = 560 * s_, bh = 76 * s_;
-    if (screen_ == Main) {
-        centre(96, 22, false, kEdge, "One player hosts, the others join");
-        button(d, bx, py + 150 * s_, bw, bh, "HOST A SKIRMISH", HostSkirmish);
-        button(d, bx, py + 250 * s_, bw, bh, "HOST A CUSTOM MISSION", HostMission);
-        button(d, bx, py + 350 * s_, bw, bh, "HOST AN OPERATION", HostOperation);
-        button(d, bx, py + 450 * s_, bw, bh, "JOIN A GAME", GoJoin);
-        d.text(bx, py + 548 * s_, 18 * s_, false, kEdge, "Host port (UDP)");
-        field_box(d, bx, py + 572 * s_, 170 * s_, 50 * s_, Port, "1943", now);
-        d.text(bx + 200 * s_, py + 548 * s_, 18 * s_, false, kEdge, "Password (none: anyone may join)");
-        field_box(d, bx + 200 * s_, py + 572 * s_, bw - 200 * s_, 50 * s_, Password, "", now);
-        button(d, bx, py + 640 * s_, bw, 60 * s_, "CLOSE (F9)", Close, 0, 22);
-    } else {
-        centre(96, 22, false, kEdge, "The host's address, or a Steam friend below");
-        d.text(bx, py + 140 * s_, 18 * s_, false, kEdge, "Host address[:port]  (Ctrl+V pastes)");
-        field_box(d, bx, py + 164 * s_, bw, 56 * s_, Address, "1.2.3.4:1943", now);
-        d.text(bx, py + 230 * s_, 18 * s_, false, kEdge, "Password, if the host set one");
-        field_box(d, bx, py + 254 * s_, bw, 50 * s_, Password, "", now);
-        button(d, bx, py + 322 * s_, bw / 2 - 10 * s_, bh, "CONNECT", Connect);
-        button(d, bx + bw / 2 + 10 * s_, py + 322 * s_, bw / 2 - 10 * s_, bh, "BACK", Back);
-        float y = py + 430 * s_;
-        if (v.steam) {
-            d.text(bx, y, 20 * s_, true, kInk, "STEAM FRIENDS HOSTING A GAME");
-            y += 36 * s_;
-            if (v.steam_hosts.empty()) d.text(bx, y, 18 * s_, false, kEdge, "None just now.");
-            for (size_t i = 0; i < v.steam_hosts.size() && i < 4; i++) {
-                const SteamHost &h = v.steam_hosts[i];
-                const char *an = h.what == "operation" ? "an" : "a";
-                d.text(bx, y + 8 * s_, 20 * s_, true, kInk, h.name);
-                d.text(bx, y + 32 * s_, 16 * s_, false, kEdge, std::string("hosts ") + an + " " + h.what);
-                button(d, bx + bw - 140 * s_, y, 140 * s_, 52 * s_, "JOIN", JoinSteam, h.id, 20);
-                y += 62 * s_;
-            }
-        } else d.text(bx, y, 18 * s_, false, kEdge, "Steam is not running: join by address.");
+    Table t = table(d, W, H, "MULTIPLAYER");
+    float row = kRow * t.k;
+    bool hosting = screen_ == Main;
+    int m = (int)host_mode_ % 3;
+    section(d, t, "HOST GAME", hosting, GoHost);
+    if (hosting) {
+        group(d, t, "game");
+        cell(d, t, 1, "Game type");
+        value(d, t, 1, kModeNames[m], HostMode);
+        if (last_hot_) tip_ = "Click to change: skirmish, custom mission or operation";
+        cell(d, t, 2, "Sides");
+        value(d, t, 2, sides_name(host_versus_), HostSides);
+        if (last_hot_) tip_ = "Together: every player on one side. Versus: players on both sides";
+        t.y += row;
+        cell(d, t, 4, kModeHelp[m], kGroup);
+        t.y += row;
+        group(d, t, "access");
+        cell(d, t, 1, "Password (empty: anyone may join)");
+        field_value(d, t, 1, Password, "none", now);
+        cell(d, t, 2, "Port (UDP)");
+        field_value(d, t, 2, Port, "1943", now);
+        if (last_hot_) tip_ = "Players who join by address reach this port; Steam friends need no open port";
+        t.y += row;
+        group(d, t, "");
+        cell(d, t, 4, "Players join by your address, or as your Steam friends; you set the battle up after this");
+        value(d, t, 2, "START HOSTING", StartHost);
+        t.y += row;
     }
-    if (!message_.empty()) centre(ph / s_ - 36, 20, false, kBad, message_);
+    section(d, t, "JOIN GAME", !hosting, GoJoin);
+    if (!hosting) {
+        group(d, t, "address");
+        cell(d, t, 1, "Host address[:port]");
+        field_value(d, t, 1, Address, "1.2.3.4:1943", now);
+        if (last_hot_) tip_ = "The address the host sent you: Ctrl+V pastes it";
+        cell(d, t, 2, "Password, if the host set one");
+        field_value(d, t, 2, Password, "none", now);
+        t.y += row;
+        cell(d, t, 4, "Ctrl+V pastes the address, Enter connects", kGroup);
+        value(d, t, 2, "CONNECT", Connect);
+        t.y += row;
+        group(d, t, "steam");
+        if (!v.steam) { cell(d, t, 3, "Steam is not running: join by address.", kGroup); t.y += row; }
+        else if (v.steam_hosts.empty()) { cell(d, t, 3, "No Steam friend is hosting a game just now.", kGroup); t.y += row; }
+        for (size_t i = 0; v.steam && i < v.steam_hosts.size() && i < 8; i++) {
+            const SteamHost &h = v.steam_hosts[i];
+            const char *an = h.what == "operation" ? "an" : "a";
+            cell(d, t, 1, h.name, kText, true);
+            cell(d, t, 2, std::string("hosts ") + an + " " + h.what);
+            value(d, t, 2, "JOIN", JoinSteam, h.id);
+            t.y += row;
+        }
+    }
+    footer_button(d, t, 0, "BACK", Close);
+    if (!message_.empty()) d.text(t.x + 20 * t.k, t.bottom - 40 * t.k, 18 * t.k, false, kBad, message_);
 }
 
 void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
 {
-    float pw = 980 * s_, ph = 740 * s_, px = (W - pw) / 2, py = (H - ph) / 2;
-    d.rect(px, py, pw, ph, kPanel);
+    (void)now;
     static const char *const kModes[3] = { "Skirmish", "Custom mission", "Operation" };
-    std::string title = std::string("MULTIPLAYER LOBBY - ") + kModes[(int)v.mode % 3];
-    d.text(px + (pw - d.text_width(36 * s_, true, title)) / 2, py + 30 * s_, 36 * s_, true, kInk, title);
-    float x = px + 60 * s_, y = py + 100 * s_, w = pw - 120 * s_;
-    if (!v.place.empty()) { d.text(x, y, 20 * s_, false, kEdge, v.place); y += 34 * s_; }
+    Table t = table(d, W, H, std::string("MULTIPLAYER LOBBY - ") + kModes[(int)v.mode % 3]);
+    float row = kRow * t.k;
+    bool host = v.role == UiView::Host;
+    section(d, t, "PLAYERS", true, NoAction);
     if (v.role == UiView::Client && !v.connected) {
-        d.text(x, y, 24 * s_, true, kInk, v.connecting ? "Connecting to the host..." : "Not connected.");
-        y += 44 * s_;
+        cell(d, t, 3, v.connecting ? "Connecting to the host..." : "Not connected.");
+        t.y += row;
     }
     for (size_t i = 0; i < v.players.size() && i < 8; i++) {
         const UiPlayer &p = v.players[i];
-        d.rect(x, y, w, 48 * s_, i % 2 ? 0x30ffffff : 0x18000000);
-        d.rect(x + 10 * s_, y + 17 * s_, 14 * s_, 14 * s_, p.connected ? kPlayerColours[i % 5] : 0xff8a8276);
-        d.text(x + 36 * s_, y + 10 * s_, 24 * s_, p.you, kInk, p.name);
-        d.text(x + 330 * s_, y + 13 * s_, 19 * s_, false, kEdge, p.tag);
+        d.rect(t.x + (kGroupR / 2 - 7) * t.k, t.y + (kRow / 2 - 7) * t.k, 14 * t.k, 14 * t.k,
+               p.connected ? kPlayerColours[i % 5] : 0xff8a8276);
+        cell(d, t, 1, p.name, p.you ? 0xffffffff : kText);
         const char *state = i == 0 ? (v.host_in_battle ? "in the battle" : "hosts") : p.ready ? "READY" : "not ready";
-        d.text(x + w - d.text_width(20 * s_, true, state) - 10 * s_, y + 13 * s_, 20 * s_, true,
-               (i == 0 || p.ready) ? kGood : kBad, state);
-        y += 52 * s_;
+        value(d, t, 1, state, NoAction, 0, (i == 0 || p.ready) ? kGood : kBad);
+        cell(d, t, 2, p.tag);
+        value(d, t, 2, p.ping_ms >= 0 ? std::to_string(p.ping_ms) + " ms" : "-", NoAction);
+        t.y += row;
     }
-    if (v.role == UiView::Host && v.players.size() <= 1)
-        { d.text(x, y + 6 * s_, 20 * s_, false, kInk, "Waiting for players."); y += 40 * s_; }
-    y += 10 * s_;
-    if (v.role == UiView::Host && !v.where.empty()) { d.text(x, y, 18 * s_, false, kEdge, v.where); y += 30 * s_; }
-    if (!v.status.empty()) { d.text(x, y, 20 * s_, false, kInk, v.status); y += 32 * s_; }
-    if (v.receiving >= 0) {
-        char t[64];
-        sprintf_s(t, "Receiving the battle... %d%%", v.receiving);
-        d.text(x, y, 22 * s_, true, kGood, t);
-        d.rect(x, y + 32 * s_, w * v.receiving / 100.0f, 6 * s_, kGood);
-        y += 48 * s_;
-    }
-    const char *help = v.role == UiView::Host
-        ? "Close this, set the battle up on the game's own screens and press its start: every player's game starts it."
-        : "The host sets the battle up; your game starts it when the host does.";
-    d.text(x, y, 16 * s_, false, kEdge, help);
+    if (host && v.players.size() <= 1) { cell(d, t, 3, "Waiting for players: they join by your address or as your Steam friends.", kGroup); t.y += row; }
 
-    float by = py + ph - 100 * s_, bh = 64 * s_;
-    if (v.role == UiView::Host) {
-        static const char *const kModeLabels[3] = { "MODE: SKIRMISH", "MODE: MISSION", "MODE: OPERATION" };
-        float bw = (w - 30 * s_) / 4;
-        button(d, x, by, bw, bh, kModeLabels[(int)v.mode % 3], Mode, 0, 20);
-        button(d, x + bw + 10 * s_, by, bw, bh, v.versus ? "SIDES: VERSUS" : "SIDES: TOGETHER", Versus, 0, 20);
-        button(d, x + 2 * (bw + 10 * s_), by, bw, bh, "SET UP THE BATTLE", Close, 0, 20);
-        button(d, x + 3 * (bw + 10 * s_), by, bw, bh, "LEAVE", Leave, 0, 20);
-    } else {
-        float bw = (w - 20 * s_) / 3;
-        button(d, x, by, bw, bh, v.me_ready ? "NOT READY" : "READY", Ready, 0, 22);
-        button(d, x + bw + 10 * s_, by, bw, bh, "CLOSE (F9)", Close, 0, 22);
-        button(d, x + 2 * (bw + 10 * s_), by, bw, bh, "LEAVE", Leave, 0, 22);
+    section(d, t, "GAME", true, NoAction);
+    cell(d, t, 1, "Game type");
+    value(d, t, 1, kModeNames[(int)v.mode % 3], host ? Mode : NoAction);
+    if (last_hot_ && host) tip_ = "Click to change: skirmish, custom mission or operation";
+    cell(d, t, 2, "Sides");
+    value(d, t, 2, sides_name(v.versus), host ? Versus : NoAction);
+    if (last_hot_ && host) tip_ = "Together: every player on one side. Versus: players on both sides";
+    t.y += row;
+    if (!v.place.empty()) { group(d, t, "battle"); cell(d, t, 3, v.place); t.y += row; }
+    if (host && !v.where.empty()) { group(d, t, "address"); cell(d, t, 3, v.where); t.y += row; }
+    if (!v.status.empty()) { group(d, t, "now"); cell(d, t, 3, v.status); t.y += row; }
+    if (v.receiving >= 0) {
+        char s[64];
+        sprintf_s(s, "Receiving the battle... %d%%", v.receiving);
+        group(d, t, "files");
+        cell(d, t, 3, s, kGood);
+        d.rect(t.x + kLabel1 * t.k, t.y + (kRow - 6) * t.k, (kRight - kLabel1) * t.k * v.receiving / 100.0f, 4 * t.k, kGood);
+        t.y += row;
     }
-    if (!v.error.empty()) d.text(x, by - 36 * s_, 20 * s_, false, kBad, v.error);
+    group(d, t, "");
+    cell(d, t, 3, host ? "Close this, set the battle up on the game's own screens and press its start: every player's game starts it."
+                       : "The host sets the battle up; your game starts it when the host does.", kGroup);
+    t.y += row;
+
+    footer_button(d, t, 0, "LEAVE", Leave);
+    if (host) footer_button(d, t, 1, "SET UP THE BATTLE", Close);
+    else {
+        footer_button(d, t, 1, "CLOSE (F9)", Close);
+        footer_button(d, t, 2, v.me_ready ? "NOT READY" : "READY", Ready);
+    }
+    if (!v.error.empty()) d.text(t.x + 20 * t.k, t.bottom - 40 * t.k, 18 * t.k, false, kBad, v.error);
 }
 
 void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
@@ -461,8 +604,8 @@ void Ui::draw_truce(IDraw &d, float, float H, const UiView &v)
     truce_hot_ = over(x, y, w, h);
     int t = v.truce < 0 || v.truce > 4 ? 1 : v.truce;
     if (t == 4) {
-        d.rect(x, y, w, h, kPaper);
-        d.text(x + (w - d.text_width(19 * s_, true, kLabels[4])) / 2, y + h / 2 - 12 * s_, 19 * s_, true, kGood, kLabels[4]);
+        box(d, x, y, w, h, s_, false, false);
+        d.text(x + (w - d.text_width(17 * s_, false, kLabels[4])) / 2, y + h / 2 - 17 * s_ * 0.62f, 17 * s_, false, kGood, kLabels[4]);
         truce_hot_ = false;
         return;
     }

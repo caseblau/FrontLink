@@ -44,6 +44,7 @@
 #include "../src/sim/messages.h"
 #include "../src/sim/session.h"
 #include "../src/sim/net_detail.h"
+#include "../src/ui/game_font.h"
 #include "../src/sim/systems/chat_system.h"
 #include "../src/sim/systems/clock_system.h"
 #include "../src/sim/systems/file_transfer.h"

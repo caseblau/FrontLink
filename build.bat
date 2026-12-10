@@ -26,19 +26,23 @@ if defined GITHUB_REPOSITORY set "FLREPO=%GITHUB_REPOSITORY%"
 
 set FLAGS=/nologo /std:c++17 /EHsc /W4 /wd4127 /wd4100 /O2 /MD /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Isrc /Ibuild\obj
 set CORE=src\core\log.cpp src\core\config.cpp src\net\transport.cpp src\net\connection.cpp src\net\endpoint.cpp src\net\steam.cpp
-set SIM=src\sim\session.cpp src\sim\net_detail.cpp src\sim\systems\clock_system.cpp src\sim\systems\transform_system.cpp src\sim\systems\chat_system.cpp src\sim\systems\file_transfer.cpp src\sim\systems\order_system.cpp src\sim\systems\number_system.cpp src\sim\systems\shot_system.cpp src\sim\systems\hit_system.cpp src\sim\systems\damage_system.cpp src\sim\systems\state_system.cpp src\sim\systems\seat_system.cpp src\sim\systems\pose_system.cpp src\sim\systems\sight_system.cpp src\sim\systems\endgame_system.cpp src\sim\systems\ground_system.cpp src\sim\systems\mapobj_system.cpp src\sim\systems\fire_system.cpp src\sim\systems\trench_system.cpp src\sim\systems\stats_system.cpp src\sim\systems\lobby_system.cpp src\sim\systems\operation_system.cpp src\sim\systems\drift_system.cpp src\sim\opsave.cpp src\ui\ui.cpp src\sim\numbers.cpp src\game\battle_file.cpp
+set SIM=src\sim\session.cpp src\sim\net_detail.cpp src\sim\systems\clock_system.cpp src\sim\systems\transform_system.cpp src\sim\systems\chat_system.cpp src\sim\systems\file_transfer.cpp src\sim\systems\order_system.cpp src\sim\systems\number_system.cpp src\sim\systems\shot_system.cpp src\sim\systems\hit_system.cpp src\sim\systems\damage_system.cpp src\sim\systems\state_system.cpp src\sim\systems\seat_system.cpp src\sim\systems\pose_system.cpp src\sim\systems\sight_system.cpp src\sim\systems\endgame_system.cpp src\sim\systems\ground_system.cpp src\sim\systems\mapobj_system.cpp src\sim\systems\fire_system.cpp src\sim\systems\trench_system.cpp src\sim\systems\stats_system.cpp src\sim\systems\lobby_system.cpp src\sim\systems\operation_system.cpp src\sim\systems\drift_system.cpp src\sim\opsave.cpp src\ui\ui.cpp src\ui\game_font.cpp src\sim\numbers.cpp src\game\battle_file.cpp
 set ENGINE=src\engine\gamedb.cpp src\engine\patterns.cpp src\engine\crash_dump.cpp src\engine\update_check.cpp src\engine\plugin.cpp src\hook\hooks.cpp src\game\engine_world.cpp src\engine\engine_orders.cpp src\engine\engine_shots.cpp src\engine\engine_hits.cpp src\engine\engine_damage.cpp src\engine\engine_state.cpp src\engine\engine_seats.cpp src\engine\engine_poses.cpp src\engine\engine_sight.cpp src\engine\engine_endgame.cpp src\engine\engine_ground.cpp src\engine\engine_mapobj.cpp src\engine\engine_fires.cpp src\engine\engine_trench.cpp src\engine\engine_stats.cpp src\engine\steam_api.cpp src\engine\engine_menu.cpp src\engine\engine_operation.cpp src\engine\game_shell.cpp src\ui\overlay_d3d.cpp src\ui\input.cpp
 
 if /i "%1"=="asan" goto asan
 
-echo [1/3] basic_network.codelib
+echo [1/4] basic_network.codelib
 cl %FLAGS% /LD /Fobuild\obj\ %CORE% %SIM% %ENGINE% /link /OUT:build\basic_network.codelib /IMPLIB:build\obj\basic_network.lib ws2_32.lib bcrypt.lib user32.lib gdi32.lib winhttp.lib || exit /b 1
 
-echo [2/3] frontlink_tests.exe
+echo [2/4] frontlink_tests.exe
 cl %FLAGS% /Fobuild\obj\ %CORE% %SIM% src\engine\gamedb.cpp src\engine\patterns.cpp src\engine\crash_dump.cpp src\engine\update_check.cpp tests\tests.cpp /link /OUT:build\frontlink_tests.exe ws2_32.lib bcrypt.lib winhttp.lib psapi.lib || exit /b 1
 
-echo [3/3] make_patterns.exe
+echo [3/4] make_patterns.exe
 cl %FLAGS% /Fobuild\obj\ src\core\log.cpp src\core\config.cpp src\engine\patterns.cpp tools\make_patterns.cpp /link /OUT:build\make_patterns.exe || exit /b 1
+
+rem the overlay's screens drawn to PNG files: build\ui_preview.exe <game folder> <out folder>
+echo [4/4] ui_preview.exe
+cl %FLAGS% /Fobuild\obj\ src\core\log.cpp src\ui\ui.cpp src\ui\game_font.cpp tools\ui_preview.cpp /link /OUT:build\ui_preview.exe gdiplus.lib user32.lib || exit /b 1
 
 if /i "%1"=="notest" exit /b 0
 echo.

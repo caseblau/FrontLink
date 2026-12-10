@@ -235,6 +235,7 @@ void Runtime::start(ObjMan *om)
         }
     }
     FL_INFO("FrontLink %s", FL_VERSION);
+    overlay_.set_game_root(root_);
     if (!battle() && cfg_.get_bool("update", "check", true)) update_.start(root_, FL_REPO, FL_VERSION);
     world_.reset(new EngineWorld(db_));
     world_->attach(om);

@@ -1,4 +1,5 @@
 #include "overlay_d3d.h"
+#include "game_font.h"
 #include "../core/log.h"
 #include "../engine/gamedb.h"
 #define WIN32_LEAN_AND_MEAN
@@ -66,7 +67,7 @@ const DWORD kFvf9 = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 
 struct Overlay::Impl {
     enum Api { None, D11, D9 } api = None;
-    struct Quad { float x, y, w, h; u32 argb; void *tex; };
+    struct Quad { float x, y, w, h; u32 argb; void *tex; float u0 = 0, v0 = 0, u1 = 1, v1 = 1; };
     struct Text { void *tex = nullptr; int w = 0, h = 0; u64 used = 0; };
     std::vector<Quad> quads;
     std::unordered_map<std::string, Text> texts;
@@ -74,6 +75,12 @@ struct Overlay::Impl {
     int failures = 0;
     bool broken = false, logged = false;
     float W = 0, H = 0;
+
+    // the game's typewriter font: read once (state 1 read, -1 not there), a texture per device
+    std::string root;
+    GameFont typer;
+    int font_state = 0;
+    void *typer_tex = nullptr;
 
     // GDI
     HDC dc = nullptr;
@@ -209,6 +216,21 @@ struct Overlay::Impl {
     {
         for (auto &t : texts) free_texture(api, t.second.tex);
         texts.clear();
+        free_texture(api, typer_tex);
+        typer_tex = nullptr;
+    }
+
+    void *typer_texture()
+    {
+        if (font_state == 0) {
+            std::string why = "the game's folder is not known";
+            font_state = !root.empty() && load_game_font(root, typer, &why) ? 1 : -1;
+            if (font_state > 0) FL_INFO("overlay: the game's typewriter font (%dx%d) for the menu entry", typer.w, typer.h);
+            else FL_WARN("overlay: the game's typewriter font: %s - the menu entry is in the UI font", why.c_str());
+        }
+        if (font_state < 0) return nullptr;
+        if (!typer_tex) typer_tex = make_texture(typer.w, typer.h, typer.pixels.data());
+        return typer_tex;
     }
 
     Text *text_texture(int px, bool bold, const std::string &s)
@@ -401,7 +423,7 @@ struct Overlay::Impl {
         for (auto &q : quads) {
             float x0 = q.x * 2 / W - 1, x1 = (q.x + q.w) * 2 / W - 1, y0 = 1 - q.y * 2 / H, y1 = 1 - (q.y + q.h) * 2 / H;
             u32 c = (q.argb & 0xff00ff00) | ((q.argb >> 16) & 0xff) | ((q.argb & 0xff) << 16);
-            Vtx11 a = { x0, y0, 0, 0, c }, b = { x1, y0, 1, 0, c }, cc = { x0, y1, 0, 1, c }, d = { x1, y1, 1, 1, c };
+            Vtx11 a = { x0, y0, q.u0, q.v0, c }, b = { x1, y0, q.u1, q.v0, c }, cc = { x0, y1, q.u0, q.v1, c }, d = { x1, y1, q.u1, q.v1, c };
             *v++ = a; *v++ = b; *v++ = cc; *v++ = b; *v++ = d; *v++ = cc;
         }
         ctx->Unmap(vb, 0);
@@ -549,8 +571,8 @@ struct Overlay::Impl {
             for (size_t k = i; k < j; k++) {
                 const Quad &q = quads[k];
                 float x0 = q.x - 0.5f, y0 = q.y - 0.5f, x1 = x0 + q.w, y1 = y0 + q.h;
-                Vtx9 a = { x0, y0, 0, 1, q.argb, 0, 0 }, b = { x1, y0, 0, 1, q.argb, 1, 0 }, c = { x0, y1, 0, 1, q.argb, 0, 1 },
-                     d = { x1, y1, 0, 1, q.argb, 1, 1 };
+                Vtx9 a = { x0, y0, 0, 1, q.argb, q.u0, q.v0 }, b = { x1, y0, 0, 1, q.argb, q.u1, q.v0 }, c = { x0, y1, 0, 1, q.argb, q.u0, q.v1 },
+                     d = { x1, y1, 0, 1, q.argb, q.u1, q.v1 };
                 v.push_back(a); v.push_back(b); v.push_back(c); v.push_back(b); v.push_back(d); v.push_back(c);
             }
             d9->DrawPrimitiveUP(D3DPT_TRIANGLELIST, (UINT)(v.size() / 3), v.data(), sizeof(Vtx9));
@@ -625,6 +647,38 @@ void Overlay::text(float x, float y, float px, bool bold, u32 argb, const std::s
 float Overlay::text_width(float px, bool bold, const std::string &s)
 {
     return s.empty() ? 0 : (float)p_->measure((int)(px + 0.5f), bold, s).cx + 4;
+}
+
+void Overlay::set_game_root(const std::string &root) { p_->root = root; }
+
+// each letter in the middle of an even step, as a typewriter
+void Overlay::typed(float x, float y, float px, u32 argb, const std::string &s)
+{
+    Impl &p = *p_;
+    if (s.empty() || p.api == Impl::None) return;
+    bool lossy = false;
+    std::string cp = to_font_codepage(s, &lossy);
+    void *tex = lossy ? nullptr : p.typer_texture();
+    if (!tex || !p.typer.covers(cp)) { IDraw::typed(x, y, px, argb, s); return; }
+    float k = px / GameFont::kRowH, adv = px * GameFont::kAdvance;
+    for (size_t i = 0; i < cp.size(); i++) {
+        int sx, sy, sw;
+        if (!p.typer.glyph((u8)cp[i], sx, sy, sw)) continue;
+        Impl::Quad q = { x + i * adv + (adv - sw * k) / 2, y, sw * k, GameFont::kRowH * k, argb, tex };
+        q.u0 = (float)sx / p.typer.w;
+        q.v0 = (float)sy / p.typer.h;
+        q.u1 = (float)(sx + sw) / p.typer.w;
+        q.v1 = (float)(sy + GameFont::kRowH) / p.typer.h;
+        p.quads.push_back(q);
+    }
+}
+
+float Overlay::typed_width(float px, const std::string &s)
+{
+    bool lossy = false;
+    std::string cp = to_font_codepage(s, &lossy);
+    if (lossy || !p_->typer_texture() || !p_->typer.covers(cp)) return IDraw::typed_width(px, s);
+    return cp.size() * px * GameFont::kAdvance;
 }
 
 }  // namespace fl

@@ -26,8 +26,8 @@ has been run in the real game yet.
 Needs the Visual Studio 2019+ C++ build tools.
 
 ```
-build.bat          builds build\basic_network.codelib, build\frontlink_tests.exe and build\make_patterns.exe,
-                   then runs the tests
+build.bat          builds build\basic_network.codelib, build\frontlink_tests.exe, build\make_patterns.exe and
+                   build\ui_preview.exe (the overlay's screens drawn to PNG files), then runs the tests
 build.bat notest   build only
 build.bat asan     the tests again with AddressSanitizer (build\asan\frontlink_tests.exe); GitHub Actions runs it too
 ```
@@ -65,7 +65,9 @@ then `tools\pack_release.ps1`.
 
 ## Use
 
-Start the game from Steam. MULTIPLAYER on the main menu hosts or joins (an address, or a Steam friend). Settings are in
+Start the game from Steam. MULTIPLAYER on the main menu (in the game's own typewriter letters) opens a page like the
+game's settings: HOST GAME (game type, sides, password, port) or JOIN GAME (an address, or a Steam friend who hosts).
+After hosting, the battle is set up on the game's own screens, and every player's game starts it. Settings are in
 `<game>\frontlink\frontlink.ini`; logs go to `<game>\out\frontlink_*.log`.
 What comes next, and what is still untested in the real game: [docs/PLAN.md](docs/PLAN.md).
 

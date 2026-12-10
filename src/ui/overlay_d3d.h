@@ -4,7 +4,8 @@
 //
 // The device: D3D11 from the swap chain the renderer object holds (field render.swap_chain, checked to be a DXGI
 // object, else searched for once); D3D9 from the first pointer in the renderer object that is a D3D9 object.
-// Text: GDI draws each string once into a texture (cached). Every state the overlay sets is saved first and put back
+// Text: GDI draws each string once into a texture (cached). The typewriter letters of the game's main menu are its
+// own font texture (ui/game_font.h), drawn a glyph to a quad. Every state the overlay sets is saved first and put back
 // after - the engine's renderer remembers what it bound and would not set it again.
 #pragma once
 #include "ui.h"
@@ -28,6 +29,10 @@ public:
     void rect(float x, float y, float w, float h, u32 argb) override;
     void text(float x, float y, float px, bool bold, u32 argb, const std::string &s) override;
     float text_width(float px, bool bold, const std::string &s) override;
+    void typed(float x, float y, float px, u32 argb, const std::string &s) override;
+    float typed_width(float px, const std::string &s) override;
+    // the game's folder: its typewriter font is read from there (once, at the first typed text)
+    void set_game_root(const std::string &root);
 
 private:
     struct Impl;
