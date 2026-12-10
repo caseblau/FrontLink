@@ -33,6 +33,10 @@ static void test_patterns()
     CHECK(pattern_text(pattern_from((const u8 *)"\xF3\x0F\x10\x05\x01\x02\x03\x04", 8)) == "F3 0F 10 05 ?? ?? ?? ??");
     CHECK(pattern_text(pattern_from((const u8 *)"\x48\x8B\x88\x40\x01\x00\x00", 7)) == "48 8B 88 40 01 00 00");   // a field: kept
     CHECK(parse_pattern(" 48 ?? 8B ? ") == std::vector<int>({ 0x48, -1, 0x8B, -1 }));
+    // loosely: field offsets and constants out, the rest kept
+    CHECK(pattern_text(loosen_pattern(parse_pattern("48 8B 88 40 01 00 00 85 C9"))) == "48 8B 88 ?? ?? ?? ?? 85 C9");
+    CHECK(pattern_text(loosen_pattern(parse_pattern("C7 41 10 07 00 00 00 C3"))) == "C7 41 ?? ?? ?? ?? ?? C3");
+    CHECK(pattern_text(loosen_pattern(parse_pattern("48 8B 44 24 30 48 89 01"))) == "48 8B 44 24 ?? 48 89 01");   // (SIB kept)
 
     // a build with the function at 0x4000, and three others that start the same way
     ModuleImage a;

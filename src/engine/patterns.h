@@ -64,6 +64,9 @@ MadeRef make_ref_pattern(const ModuleImage &img, u32 rva, int near_bytes = 64);
 // Every place in the code that points within [lo, hi]: the rel32 / disp32 field, the instruction's end, the target.
 struct CodeRef { u32 field, end, target; };
 std::vector<CodeRef> find_refs(const ModuleImage &img, u32 lo, u32 hi, size_t max_refs = 4096);
+// A pattern with the field offsets ([reg + disp8 / disp32]) and immediates of mov / cmp / add-style instructions also
+// left out: for telling a site whose fields moved (it matches loosely) from one whose code changed (it does not).
+std::vector<int> loosen_pattern(const std::vector<int> &pattern);
 // Where a reference pattern hit points (false: outside the image).
 bool ref_target(const u8 *bytes, size_t size, u32 hit, i64 at, i64 end, i64 add, u32 &out);
 

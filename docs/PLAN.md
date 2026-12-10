@@ -13,9 +13,16 @@ in `offsets/gtmf.ini`, so FrontLink stays out of the game and the installer refu
   (public_beta-26834468). 59 match the site's own code; 19 (vtables, globals, constants, and two look-alike
   functions) match the code that points at the site. `make_patterns --check` finds all 78 at the database's own
   addresses, also with the fallback layout an unknown build gets.
-- Next: on the beta build, `build\make_patterns.exe <game folder> --check <label>` says whether FrontLink would run
-  there by itself, and prints the `[build]` section and rva lines for it. Then a short battle; then list it in
-  `release.json`, so the installer takes it.
+- Checked on the beta, public_beta-27274441 (10 Dec 2026; base_shell `6b19c8eb`, base_main `6b19c8d2`): 63 of 78
+  sites found, so FrontLink stays out there, as it should. Of the 15 (`make_patterns --check` says why):
+  - 5 match with field offsets left out, so only fields moved: large offsets grew by 0x318 (link_manager,
+    0x3B80 -> 0x3E98) or 0x478 (seat_board 0x3110 -> 0x3588, state_base_load_carried 0x30D0 -> 0x3548), one by 0x10
+    (shellphys_explode), and formation_issue's stack frame changed. The objects these code paths use are bigger:
+    a new layout, checked in the game.
+  - 10 changed their code (divisions_flare, fireman_start, human_on_hit, human_vtable, menu_box_result, seat_unseat,
+    shellphys_launch, techn_on_hit, trench_crater, trench_dig): these need finding by hand in a disassembler.
+  So this beta needs a database update like any other; the patterns carry over everything else (63 sites). The
+  default branch (supported) is the one to test in the game until the beta becomes the default.
   (The installer still refuses builds that release.json doesn't list: an unknown build is for testing until checked.)
 
 ## 2. Test in the real game

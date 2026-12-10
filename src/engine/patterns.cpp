@@ -262,6 +262,38 @@ std::vector<CodeRef> find_refs(const ModuleImage &img, u32 lo, u32 hi, size_t ma
     return out;
 }
 
+std::vector<int> loosen_pattern(const std::vector<int> &p)
+{
+    std::vector<int> out = p;
+    size_t n = p.size();
+    auto at = [&](size_t i) { return i < n ? p[i] : -1; };
+    for (size_t i = 0; i < n; i++) {
+        size_t j = i;
+        bool size16 = false;
+        while (at(j) == 0x66 || at(j) == 0xF2 || at(j) == 0xF3) { size16 |= at(j) == 0x66; j++; }
+        if (at(j) >= 0 && (at(j) & 0xF0) == 0x40) j++;
+        if (at(j) < 0) continue;
+        u8 op = (u8)at(j);
+        bool two = false;
+        size_t modrm;
+        if (modrm_op1(op)) modrm = j + 1;
+        else if (op == 0x0F && at(j + 1) >= 0 && modrm_op2((u8)at(j + 1))) { two = true; op = (u8)at(j + 1); modrm = j + 2; }
+        else continue;
+        if (at(modrm) < 0) continue;
+        u8 m = (u8)at(modrm);
+        u32 mod = m >> 6, rm = m & 7;
+        size_t disp = modrm + 1 + (mod != 3 && rm == 4 ? 1 : 0);       // (after the SIB byte)
+        size_t dlen = mod == 1 ? 1 : mod == 2 ? 4 : 0;
+        if (mod == 0 && rm == 5) dlen = 4;                              // rip-relative: already left out
+        for (size_t k = disp; k < disp + dlen && k < n; k++) out[k] = -1;
+        u32 imm = mod == 3 ? 0 : imm_after(&op, two, size16, m);
+        if (mod == 3 && !two && (op == 0xC7 || op == 0x81 || op == 0x69)) imm = size16 ? 2 : 4;
+        if (mod == 3 && !two && (op == 0x80 || op == 0x83 || op == 0xC6 || op == 0x6B)) imm = 1;
+        for (size_t k = disp + dlen; k < disp + dlen + imm && k < n; k++) out[k] = -1;
+    }
+    return out;
+}
+
 bool ref_target(const u8 *bytes, size_t size, u32 hit, i64 at, i64 end, i64 add, u32 &out)
 {
     if (at < 0 || (size_t)hit + at + 4 > size) return false;

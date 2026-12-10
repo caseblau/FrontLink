@@ -86,7 +86,28 @@ static int check(const std::string &root, const std::string &label, std::string 
                                                 _strtoi64(val("ref_end").c_str(), nullptr, 0), _strtoi64(val("ref_add").c_str(), nullptr, 0), rva))
                 how = hits.empty() ? "NOT FOUND (by the code pointing at it)" : hits.size() > 1 ? "MATCHES MORE THAN ONCE (code pointing at it)" : "points outside the module";
         }
-        if (*how) { printf("  %-34s %s\n", sec.c_str(), how); missing++; continue; }
+        if (*how) {
+            printf("  %-34s %s\n", sec.c_str(), how);
+            missing++;
+            // why: with the field offsets and constants left out, is it there? Then only those changed (a layout change).
+            const std::vector<int> &orig = pattern.empty() ? ref : pattern;
+            std::vector<int> loose = loosen_pattern(orig);
+            std::vector<u32> lh = scan_image(*img, loose, 2);
+            if (lh.size() != 1) {
+                printf("  %-34s   and with field offsets left out: %s - its code changed\n", "",
+                       lh.empty() ? "not found either" : "more than one match");
+                continue;
+            }
+            std::string diff;
+            for (size_t i = 0; i < orig.size(); i++)
+                if (orig[i] >= 0 && img->bytes[lh[0] + i] != (u8)orig[i]) {
+                    char b[32];
+                    sprintf_s(b, " [%zu] %02X->%02X", i, orig[i], img->bytes[lh[0] + i]);
+                    diff += b;
+                }
+            printf("  %-34s   with field offsets left out: found once at 0x%x; changed:%s\n", "", lh[0], diff.c_str());
+            continue;
+        }
         bool same = (size_t)rva + expect.size() <= img->bytes.size();
         for (size_t i = 0; i < expect.size() && same; i++) same = expect[i] < 0 || img->bytes[rva + i] == (u8)expect[i];
         if (!same) { printf("  %-34s found at 0x%x, but not the expected code there\n", sec.c_str(), rva); missing++; continue; }
