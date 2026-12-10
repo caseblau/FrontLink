@@ -26,6 +26,7 @@ public:
         u64 versions_sent = 0, full_sent = 0, bytes = 0, raw_bytes = 0, saves = 0, unchanged = 0, too_big = 0;
         u64 held_back = 0, numbers_differ = 0, resyncs_sent = 0, resyncs_got = 0;
         u64 received = 0, bad = 0, not_owner = 0, wrong_base = 0, loads = 0;
+        u64 same_sent = 0, same_got = 0, put_back = 0;      // units checked still the same; put back here after drifting
         u64 results[(size_t)LoadResult::Count] = {};
     };
 
@@ -71,7 +72,10 @@ private:
         u32 version = 0;
         int from = kNoSlot;
         bool fresh = false, asked = false;
+        Blob after;                            // what this game saved of it right after the load (motion blanked)
+        bool check = false;                    // the sender says it is still `version`: compare with `after`
     };
+    void blank_motion(Blob &b) const;
     bool sends_to(Session &s, int slot, EntityKey key) const;
     void send_state(Session &s, int slot, EntityKey key, Out &o, const Blob &now, float *pos);
 

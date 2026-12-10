@@ -26,6 +26,8 @@
 #include "../src/sim/systems/mapobj_system.h"
 #include "../src/sim/systems/fire_system.h"
 #include "../src/sim/systems/trench_system.h"
+#include "../src/sim/trench.h"
+#include "../src/sim/drift.h"
 #include "../src/sim/systems/stats_system.h"
 #include <set>
 #include <functional>
@@ -505,6 +507,7 @@ static void test_session()
     Connection *hc = host.session->connection(1);
     printf("  client 1 error: mean %.3f m, worst %.3f m; playout delay %.0f ms; host -> client 1: %.1f KB/s, rtt %.0f ms\n",
            sum / n, worst, t1->playout_delay() * 1000, hc->stats().send_bps / 1024, hc->stats().rtt * 1000);
+    printf("  client 1 drew %.1f%% of moving units past their newest snapshot (guessing ahead)\n", t1->extrapolated_share() * 100);
     CHECK(sum / n < 0.15);
     CHECK(worst < 1.0);
 
@@ -1756,7 +1759,9 @@ static void test_state_session()
            "%llu unchanged\n", same1, same2, keys.size(), a.versions_sent, a.full_sent, a.bytes / 1024.0, a.raw_bytes / 1024.0, a.unchanged);
     printf("  game 1: %llu loaded, %llu built on a version not held, %llu asked whole again; host got %llu such asks\n",
            b1.results[(size_t)LoadResult::Loaded], b1.wrong_base, b1.resyncs_sent, a.resyncs_got);
+    printf("  game 1 put back %llu units its own simulation had changed (the host: still the same version)\n", t1->stats().put_back);
     CHECK(same1 == keys.size() && same2 == keys.size());
+    CHECK(t1->stats().put_back > 0 && t2->stats().put_back == 0);
     CHECK(a.bytes * 4 < a.raw_bytes && a.unchanged > 0 && a.full_sent >= 2 * keys.size());
     CHECK(b1.bad == 0 && b1.not_owner == 0 && b1.resyncs_sent >= 1 && a.resyncs_got >= 1);
     CHECK(s1.views_kept == false && s1.translated);                     // co-op: what the player sees is the host's too
@@ -3711,6 +3716,8 @@ static void test_stats_session()
 #include "tests_ops.inc"
 #include "tests_fixes.inc"
 #include "tests_patterns.inc"
+#include "tests_netcode.inc"
+#include "tests_fuzz.inc"
 
 int main()
 {
@@ -3770,6 +3777,11 @@ int main()
     test_drift();
     test_hold_back_unseen();
     test_update_notice();
+    test_burst_loss();
+    test_delivery_notices();
+    test_rest_after_loss();
+    test_playout_follows_line();
+    test_fuzz_decoders();
     test_session();
     test_reconnect();
     printf("\n%d checks, %d failed\n", g_checks, g_failures);

@@ -59,6 +59,13 @@ public:
         std::vector<u8> bytes = encode(m);
         return !bytes.empty() && send(slot, channel, type, bytes);
     }
+    // unreliable channels only: 0 when not sent, else a token every system gets back in on_delivery
+    u32 send_tracked(int slot, u8 channel, u16 type, const std::vector<u8> &data);
+    template <class M> u32 send_msg_tracked(int slot, u8 channel, u16 type, M &m)
+    {
+        std::vector<u8> bytes = encode(m);
+        return bytes.empty() ? 0 : send_tracked(slot, channel, type, bytes);
+    }
     template <class M> void broadcast_msg(u8 channel, u16 type, M &m, int except = kNoSlot)
     {
         std::vector<u8> bytes = encode(m);
@@ -79,6 +86,7 @@ public:
 
 private:
     void dispatch(int from, const ReceivedMessage &m);
+    void deliveries();
 
     SessionConfig cfg_;
     ITransport *transport_;

@@ -4,3 +4,6 @@ build/
 *.ilk
 installer/build/
 dist/
+
+research_notes/
+reports/

@@ -58,10 +58,17 @@ void PoseSystem::net_tick(Session &s, double now)
             auto flush = [&]() -> bool {
                 if (msg.soldiers.empty() && msg.guns.empty()) return true;
                 std::vector<u8> bytes = encode(msg);
-                bool ok = !bytes.empty() && bytes.size() <= budget && s.send(slot, CH_STATE, MSG_POSES, bytes);
+                u32 token = !bytes.empty() && bytes.size() <= budget ? s.send_tracked(slot, CH_STATE, MSG_POSES, bytes) : 0;
+                bool ok = token != 0;
                 if (ok) {
                     budget -= bytes.size();
                     for (auto &f : commit) f();
+                    Peer::Flight fl;
+                    fl.at = now;
+                    for (auto &e : msg.soldiers) fl.soldiers.push_back(e.first);
+                    for (auto &e : msg.guns) fl.vehicles.push_back(e.first);
+                    if (peer.flight.size() > 512) peer.flight.clear();
+                    peer.flight[token] = std::move(fl);
                     stats_.messages++;
                     stats_.bytes += bytes.size();
                     stats_.soldiers_sent += msg.soldiers.size();
@@ -155,6 +162,27 @@ void PoseSystem::net_tick(Session &s, double now)
                 a.guns_sent - b.guns_sent, (a.bytes - b.bytes) / 1024.0 / report_every, a.budget_stops - b.budget_stops,
                 a.received - b.received, a.older - b.older, followed_);
     reported_ = stats_;
+}
+
+void PoseSystem::on_delivery(Session &, int slot, u32 token, bool delivered)
+{
+    auto pit = sent_.find(slot);
+    if (pit == sent_.end()) return;
+    Peer &peer = pit->second;
+    auto it = peer.flight.find(token);
+    if (it == peer.flight.end()) return;
+    if (!delivered) {
+        // what he has of these is unknown now: as if never sent (unless something newer went since)
+        for (EntityKey k : it->second.soldiers) {
+            auto p = peer.poses.find(k);
+            if (p != peer.poses.end() && p->second.at == it->second.at) { peer.poses.erase(p); stats_.lost++; }
+        }
+        for (EntityKey k : it->second.vehicles) {
+            auto g = peer.guns.find(k);
+            if (g != peer.guns.end() && g->second.at == it->second.at) { peer.guns.erase(g); stats_.lost++; }
+        }
+    }
+    peer.flight.erase(it);
 }
 
 // ---------------------------------------------------------------- the receiving game

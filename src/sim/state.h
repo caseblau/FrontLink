@@ -64,6 +64,24 @@ struct StateResyncMsg {
     }
 };
 
+// Units whose state the deciding game checked and found as the version it last sent: a game holding that version
+// whose own simulation has changed the unit since it loaded it puts it back.
+struct StateSameMsg {
+    std::vector<std::pair<EntityKey, u32>> units;
+    static const u32 kMax = 96;
+    template <class S> bool serialize(S &s)
+    {
+        u32 n = (u32)units.size();
+        FL_SER(s.uint(n, 0, kMax));
+        if (S::reading) units.resize(n);
+        for (auto &u : units) {
+            FL_SER(ser_key(s, u.first));
+            FL_SER(s.varuint(u.second));
+        }
+        return true;
+    }
+};
+
 // What a load is to keep of this game's own, and how to read the sender's numbers.
 class INumberTranslator {
 public:

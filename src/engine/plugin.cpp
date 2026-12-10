@@ -207,6 +207,16 @@ void Runtime::start(ObjMan *om)
         return;
     }
     if (cfg_.get_bool("log", "crash_dumps", true)) crash_dump_install(std::string(root_) + "\\out", program_);
+    {   // a crash last time: its line once more in this log (then kept as "reported", for "Collect logs")
+        std::string last = std::string(root_) + "\\out\\frontlink_last_crash.txt";
+        std::vector<u8> text;
+        if (read_file(last, text, 2048) && !text.empty()) {
+            std::string line(text.begin(), text.end());
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+            FL_WARN("crash: the game crashed in an earlier session with FrontLink: %s", line.c_str());
+            MoveFileExA(last.c_str(), (std::string(root_) + "\\out\\frontlink_last_crash_reported.txt").c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+    }
     FL_INFO("FrontLink %s", FL_VERSION);
     if (!battle() && cfg_.get_bool("update", "check", true)) update_.start(root_, FL_REPO, FL_VERSION);
     world_.reset(new EngineWorld(db_));

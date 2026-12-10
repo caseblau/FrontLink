@@ -16,6 +16,51 @@ static std::string g_dir, g_program;
 static LPTOP_LEVEL_EXCEPTION_FILTER g_previous = nullptr;
 static volatile LONG g_in_crash = 0;
 
+static void where(DWORD64 pc, char *out, size_t cap)
+{
+    HMODULE m = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)pc, &m) && m) {
+        GetModuleFileNameA(m, name, MAX_PATH);
+        const char *slash = strrchr(name, '\\');
+        if (slash) memmove(name, slash + 1, strlen(slash));
+        sprintf_s(out, cap, "%s+0x%llx", name, (unsigned long long)(pc - (DWORD64)m));
+    } else {
+        sprintf_s(out, cap, "?+0x%llx", (unsigned long long)pc);           // (not in any module: the address itself)
+    }
+}
+
+std::string crash_signature(_EXCEPTION_POINTERS *ep, int frames)
+{
+    if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) return "00000000 no exception";
+    // the stack walked from the crash's own registers (x64 unwind tables), on a copy: nothing here may allocate much
+    CONTEXT c = *ep->ContextRecord;
+    char text[1024];
+    int len = sprintf_s(text, "%08lx ", ep->ExceptionRecord->ExceptionCode);
+    for (int i = 0; i <= frames && c.Rip; i++) {
+        char at[MAX_PATH + 32];
+        where(c.Rip, at, sizeof at);
+        if (len + (int)strlen(at) + 4 >= (int)sizeof text) break;
+        len += sprintf_s(text + len, sizeof text - len, "%s%s", i ? " < " : "", at);
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, nullptr);
+        if (f) {
+            void *handler_data = nullptr;
+            DWORD64 frame = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &handler_data, &frame, nullptr);
+        } else {                                       // a leaf function: the return address is on top of the stack
+            if (!c.Rsp || IsBadReadPtr((void *)c.Rsp, 8)) break;
+            c.Rip = *(DWORD64 *)c.Rsp;
+            c.Rsp += 8;
+        }
+    }
+    u32 h = 2166136261u;                               // FNV-1a of the rest: the name of the crash
+    for (const char *p = text; *p; p++) h = (h ^ (u8)*p) * 16777619u;
+    char out[1100];
+    sprintf_s(out, "%08x %s", h, text);
+    return out;
+}
+
 int prune_crash_dumps(const std::string &dir, int keep)
 {
     struct Found { FILETIME t; std::string name; };
@@ -64,16 +109,19 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep)
     if (depth > 0) return EXCEPTION_CONTINUE_SEARCH;
     struct Depth { Depth() { depth++; } ~Depth() { depth--; } } d;
     if (InterlockedExchange(&g_in_crash, 1) == 0 && ep && ep->ExceptionRecord) {
-        void *at = ep->ExceptionRecord->ExceptionAddress;
-        HMODULE m = nullptr;
-        char name[MAX_PATH] = "?";
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)at, &m) && m) {
-            GetModuleFileNameA(m, name, MAX_PATH);
-            const char *slash = strrchr(name, '\\');
-            if (slash) memmove(name, slash + 1, strlen(slash));
+        std::string sig = crash_signature(ep);
+        FL_ERROR("crash: signature %s", sig.c_str());
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        char line[1200];
+        int n = sprintf_s(line, "%04u-%02u-%02u %02u:%02u:%02u %s %s\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond,
+                          g_program.c_str(), sig.c_str());
+        HANDLE h = CreateFileA((g_dir + "\\frontlink_last_crash.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD w;
+            WriteFile(h, line, n > 0 ? (DWORD)n : 0, &w, nullptr);
+            CloseHandle(h);
         }
-        FL_ERROR("crash: exception %08lx at %s+0x%llx", ep->ExceptionRecord->ExceptionCode, name,
-                 (unsigned long long)((u8 *)at - (u8 *)m));
         std::string file;
         if (write_crash_dump(g_dir, g_program.c_str(), ep, &file)) {
             FL_ERROR("crash: dump written to %s - attach it (and this log) to a bug report", file.c_str());

@@ -1,6 +1,7 @@
 // The installer's window: the game folder (found in Steam, or chosen), what is installed, Install / Update and
 // Uninstall, and what was done. The work runs on a background thread; the window only shows it.
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
@@ -10,7 +11,7 @@ namespace FrontLinkSetup
     public class SetupForm : Form
     {
         readonly TextBox folder = new TextBox();
-        readonly Button browse = new Button(), install = new Button(), uninstall = new Button();
+        readonly Button browse = new Button(), install = new Button(), uninstall = new Button(), collect = new Button();
         readonly Label state = new Label();
         readonly ProgressBar progress = new ProgressBar();
         readonly TextBox log = new TextBox();
@@ -69,8 +70,26 @@ namespace FrontLinkSetup
                                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
                     Work(true, false);
             };
-            progress.Location = new Point(292, 98);
-            progress.Size = new Size(336, 20);
+            collect.Text = "Collect logs";
+            collect.Location = new Point(292, 92);
+            collect.Size = new Size(110, 32);
+            collect.Click += delegate
+            {
+                // a zip on the desktop for a bug report: nothing is sent anywhere
+                try
+                {
+                    GameInfo g = GameInfo.Read(folder.Text ?? "");
+                    if (!g.Exists) { Say("There is no game in this folder."); return; }
+                    string to = Support.DefaultZipPath();
+                    List<string> put = Support.Collect(g, to);
+                    Say("Wrote " + to + " (" + put.Count + " files; passwords and public IP addresses blanked out)."
+                        + " Attach it to your bug report.");
+                    System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + to + "\"");
+                }
+                catch (Exception e) { Say("Could not collect the logs: " + e.Message); }
+            };
+            progress.Location = new Point(412, 98);
+            progress.Size = new Size(216, 20);
             progress.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             log.Location = new Point(12, 134);
             log.Size = new Size(616, 274);
@@ -78,7 +97,7 @@ namespace FrontLinkSetup
             log.Multiline = true;
             log.ReadOnly = true;
             log.ScrollBars = ScrollBars.Vertical;
-            Controls.AddRange(new Control[] { l, folder, browse, state, install, uninstall, progress, log });
+            Controls.AddRange(new Control[] { l, folder, browse, state, install, uninstall, collect, progress, log });
             Refresh_();
             if (string.IsNullOrEmpty(game)) Say("The game was not found in Steam's libraries: choose its folder.");
         }

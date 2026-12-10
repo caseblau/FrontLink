@@ -30,9 +30,9 @@ namespace FrontLinkSetup
                 {
                     if (a == "--game") game = args[++i]; else zip = args[++i];
                 }
-                else if (a == "--install" || a == "--update" || a == "--uninstall" || a == "--status")
+                else if (a == "--install" || a == "--update" || a == "--uninstall" || a == "--status" || a == "--collect-logs")
                 {
-                    if (action != null && action != a) return Usage("only one of --install, --update, --uninstall, --status");
+                    if (action != null && action != a) return Usage("only one of --install, --update, --uninstall, --status, --collect-logs");
                     action = a;
                 }
                 else if (a == "--quiet") quiet = true;
@@ -61,6 +61,7 @@ namespace FrontLinkSetup
             Console.Out.WriteLine("FrontLink installer " + BuildInfo.Version + " (releases of " + BuildInfo.Repo + ")");
             Console.Out.WriteLine("  FrontLinkSetup.exe                      opens the window");
             Console.Out.WriteLine("  FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--switch] [--quiet]");
+            Console.Out.WriteLine("  FrontLinkSetup.exe [--game <dir>] --collect-logs [--zip <out.zip>]   logs, crash dump, settings for a bug report");
             Console.Out.WriteLine("  --switch: MiusPlayer, if installed, is removed first (by its own install record)");
             Console.Out.WriteLine("  exit codes: 0 ok, 1 failed, 2 usage, 3 no game, 4 game running, 5 build not supported, 6 bad release,");
             Console.Out.WriteLine("              7 programs not made, 8 not installed, 10 no release, 11 MiusPlayer installed");
@@ -106,6 +107,14 @@ namespace FrontLinkSetup
             try
             {
                 GameInfo g = GameInfo.Read(game);
+                if (action == "--collect-logs")
+                {
+                    string to = zip ?? Support.DefaultZipPath();
+                    List<string> put = Support.Collect(g, to);
+                    Out("wrote " + to + " (" + put.Count + " files; passwords and public IP addresses blanked out)");
+                    foreach (string s in put) Out("  " + s);
+                    return ExitCodes.Ok;
+                }
                 if (action == "--status")
                 {
                     Console.Out.WriteLine("game: " + g.Dir);

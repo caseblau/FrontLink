@@ -168,6 +168,7 @@ void StateSystem::net_tick(Session &s, double now)
             p.allowance = (std::min)(p.allowance + rate * rate_share * dt, rate * rate_share * 0.25);
             if (c && c->queued(CH_BULK) < max_queued && p.allowance > 0) slots.push_back(slot);
         }
+        std::map<int, StateSameMsg> same;
         for (size_t n = 0; n < order_.size() && !slots.empty(); n++) {
             EntityKey key = order_[cursor_++ % order_.size()];
             bool saved = false;
@@ -211,6 +212,14 @@ void StateSystem::net_tick(Session &s, double now)
                 if (!o.whole && o.sent == scratch_) {
                     stats_.unchanged++;
                     if (have_pos) memcpy(o.pos, pos, sizeof pos);
+                    if (o.version) {
+                        StateSameMsg &m = same[slot];
+                        m.units.push_back({ key, o.version });
+                        if (m.units.size() >= StateSameMsg::kMax) {
+                            if (s.send_msg(slot, CH_STATE, MSG_STATE_SAME, m)) stats_.same_sent += m.units.size();
+                            m.units.clear();
+                        }
+                    }
                     k++;
                     continue;
                 }
@@ -223,6 +232,8 @@ void StateSystem::net_tick(Session &s, double now)
                 k++;
             }
         }
+        for (auto &kv : same)
+            if (!kv.second.units.empty() && s.send_msg(kv.first, CH_STATE, MSG_STATE_SAME, kv.second)) stats_.same_sent += kv.second.units.size();
     }
     if (now < next_report_) return;
     next_report_ = now + report_every;
@@ -232,6 +243,9 @@ void StateSystem::net_tick(Session &s, double now)
                 "%llu held back by the line, %llu asked for whole again", report_every, a.versions_sent - b.versions_sent,
                 a.full_sent - b.full_sent, (a.bytes - b.bytes) / 1024.0 / report_every, (a.raw_bytes - b.raw_bytes) / 1024.0 / report_every,
                 a.unchanged - b.unchanged, a.held_back - b.held_back, a.resyncs_got - b.resyncs_got);
+    if (a.put_back != b.put_back)
+        FL_INFO("state: %.0f s: %llu units this game's simulation had changed put back as their deciding game has them",
+                report_every, a.put_back - b.put_back);
     if (a.numbers_differ != b.numbers_differ)
         FL_INFO("state: this game numbers descriptions or objects otherwise than the host - its own units go by position alone");
     if (a.loads != b.loads || a.wrong_base != b.wrong_base)
@@ -258,6 +272,17 @@ bool StateSystem::on_message(Session &s, int from, const ReceivedMessage &m)
             it->second.whole = true;
             it->second.checked = -1e9;
             stats_.resyncs_got++;
+        }
+        return true;
+    }
+    if (m.type == MSG_STATE_SAME) {
+        StateSameMsg msg;
+        if (!decode(m.data, msg)) { stats_.bad++; return true; }
+        for (auto &u : msg.units) {
+            auto it = in_.find(u.first);
+            if (it == in_.end() || it->second.version != u.second || it->second.from != from) continue;   // (another on the way)
+            it->second.check = true;
+            stats_.same_got++;
         }
         return true;
     }
@@ -315,13 +340,32 @@ void StateSystem::pre_step(Session &s, double)
     Authority::Injecting replaying;
     for (auto &kv : in_) {
         In &in = kv.second;
+        if (in.check && !in.fresh && !in.after.empty()) {
+            // its sender's game has it as the version loaded here: anything this game's simulation changed since goes back
+            in.check = false;
+            if (access_->save(kv.first, scratch_)) {
+                blank_motion(scratch_);
+                if (scratch_ != in.after) {
+                    in.fresh = true;
+                    stats_.put_back++;
+                }
+            }
+        }
+        in.check = false;
         if (!in.fresh) continue;
         in.fresh = false;
         if (auth.is_local(kv.first) || auth.owner_of(kv.first) != in.from) continue;     // (decided here now)
         LoadResult r = access_->load(kv.first, in.have, opt);
         stats_.loads++;
         stats_.results[(size_t)r]++;
+        if (r != LoadResult::Loaded || !access_->save(kv.first, in.after)) in.after.clear();
+        else blank_motion(in.after);
     }
+}
+
+void StateSystem::blank_motion(Blob &b) const
+{
+    memset(b.data(), 0, (std::min)(b.size(), access_->motion_bytes()));
 }
 
 }  // namespace fl

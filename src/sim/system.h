@@ -24,6 +24,8 @@ public:
     virtual void pre_step(Session &, double /*sim_time*/) {}
     // a network tick (net_hz times a second): queue outgoing messages
     virtual void net_tick(Session &, double /*now*/) {}
+    // a message sent with Session::send_msg_tracked arrived, or was lost (token: what send_msg_tracked returned)
+    virtual void on_delivery(Session &, int /*slot*/, u32 /*token*/, bool /*delivered*/) {}
 };
 
 }  // namespace fl

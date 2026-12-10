@@ -9,6 +9,17 @@
 
 namespace fl {
 
+// A loaded module's bytes, as they are. (Built with AddressSanitizer, the tests read their own program this way: its
+// guard bytes around globals are part of the image, not an overflow - so this copy is not checked.)
+#ifdef __SANITIZE_ADDRESS__
+__declspec(no_sanitize_address) static void copy_image(u8 *to, const u8 *from, size_t n)
+{
+    for (size_t i = 0; i < n; i++) to[i] = ((const volatile u8 *)from)[i];
+}
+#else
+static void copy_image(u8 *to, const u8 *from, size_t n) { memcpy(to, from, n); }
+#endif
+
 static bool layout_sections(const u8 *file, size_t file_size, bool mapped, ModuleImage &out, std::string *why)
 {
     auto fail = [&](const char *w) { if (why) *why = w; return false; };
@@ -24,7 +35,7 @@ static bool layout_sections(const u8 *file, size_t file_size, bool mapped, Modul
     out.bytes.assign(image_size, 0);
     out.code.clear();
     size_t headers = (std::min)((size_t)nt->OptionalHeader.SizeOfHeaders, (std::min)(image_size, file_size));
-    memcpy(out.bytes.data(), file, headers);
+    copy_image(out.bytes.data(), file, headers);
     auto *sec = IMAGE_FIRST_SECTION(nt);
     if ((const u8 *)(sec + nt->FileHeader.NumberOfSections) > file + (mapped ? image_size : file_size)) return fail("section table cut off");
     for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++, sec++) {
@@ -35,7 +46,7 @@ static bool layout_sections(const u8 *file, size_t file_size, bool mapped, Modul
         size_t n = mapped ? vsize : (std::min)((size_t)sec->SizeOfRawData, vsize);
         if (from < (mapped ? image_size : file_size)) {
             n = (std::min)(n, (mapped ? image_size : file_size) - from);
-            memcpy(out.bytes.data() + rva, file + from, n);
+            copy_image(out.bytes.data() + rva, file + from, n);
         }
         if (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) out.code.push_back({ (u32)rva, (u32)vsize });
     }
@@ -262,9 +273,17 @@ std::vector<CodeRef> find_refs(const ModuleImage &img, u32 lo, u32 hi, size_t ma
     return out;
 }
 
-std::vector<int> loosen_pattern(const std::vector<int> &p)
+std::vector<int> loosen_pattern(const std::vector<int> &p, std::vector<LooseSpan> *spans)
 {
     std::vector<int> out = p;
+    if (spans) spans->clear();
+    auto span = [&](size_t from, size_t len, bool field) {
+        if (!spans || !len || from + len > p.size()) return;
+        for (size_t k = from; k < from + len; k++) if (p[k] < 0) return;      // (already a wildcard: nothing to compare)
+        for (const LooseSpan &s : *spans)                                      // (read again from inside an instruction)
+            if (from < s.pos + s.len && s.pos < from + len) return;
+        spans->push_back({ (u32)from, (u32)len, field });
+    };
     size_t n = p.size();
     auto at = [&](size_t i) { return i < n ? p[i] : -1; };
     for (size_t i = 0; i < n; i++) {
@@ -285,11 +304,33 @@ std::vector<int> loosen_pattern(const std::vector<int> &p)
         size_t disp = modrm + 1 + (mod != 3 && rm == 4 ? 1 : 0);       // (after the SIB byte)
         size_t dlen = mod == 1 ? 1 : mod == 2 ? 4 : 0;
         if (mod == 0 && rm == 5) dlen = 4;                              // rip-relative: already left out
+        if (!(mod == 0 && rm == 5)) span(disp, dlen, true);
         for (size_t k = disp; k < disp + dlen && k < n; k++) out[k] = -1;
         u32 imm = mod == 3 ? 0 : imm_after(&op, two, size16, m);
         if (mod == 3 && !two && (op == 0xC7 || op == 0x81 || op == 0x69)) imm = size16 ? 2 : 4;
         if (mod == 3 && !two && (op == 0x80 || op == 0x83 || op == 0xC6 || op == 0x6B)) imm = 1;
+        span(disp + dlen, imm, false);
         for (size_t k = disp + dlen; k < disp + dlen + imm && k < n; k++) out[k] = -1;
+    }
+    return out;
+}
+
+std::vector<FieldMove> field_moves(const std::vector<int> &p, const std::vector<LooseSpan> &spans, const u8 *at, size_t room)
+{
+    std::vector<FieldMove> out;
+    for (const LooseSpan &s : spans) {
+        if (s.pos + s.len > room || s.pos + s.len > p.size() || (s.len != 1 && s.len != 2 && s.len != 4)) continue;
+        u8 was[4] = {}, now[4] = {};
+        for (u32 k = 0; k < s.len; k++) { was[k] = (u8)p[s.pos + k]; now[k] = at[s.pos + k]; }
+        if (!memcmp(was, now, s.len)) continue;
+        auto value = [&](const u8 *b) -> i64 {
+            if (s.len == 1) return (i8)b[0];
+            if (s.len == 2) { i16 v; memcpy(&v, b, 2); return v; }
+            i32 v;
+            memcpy(&v, b, 4);
+            return v;
+        };
+        out.push_back({ s.pos, s.len, s.field, value(was), value(now) });
     }
     return out;
 }

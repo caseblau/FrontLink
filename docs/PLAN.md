@@ -126,6 +126,51 @@ Sources: [Reloaded-II signature scanning](https://reloaded-project.github.io/Rel
 [Steamworks: networking](https://partner.steamgames.com/doc/features/multiplayer/networking),
 [L.A.T.E. late-join mod](https://thunderstore.io/c/repo/p/Nilaier/L_A_T_E/).
 
+## Practices review (researched 10 Dec 2026)
+
+A second round: how co-op mods, RTS netcode and game-networking articles handle the hard parts
+(`reports/Multiplayer mod practices review.md`, kept out of git). Its main point: FrontLink's synchronization model
+is past what the well-known co-op mods ship. The risk is the step from "the harness passes" to "the real game
+behaves", so the work is making each failure explain itself. Done in this round (all headless, all tested):
+
+1. **Lost state is sent again at once.** A connection judges a packet lost a round trip after it went, once a later
+   one is acknowledged (QUIC's time threshold). Before, it waited for 33 newer packets, which is over a second at
+   FrontLink's rates. Systems can send an unreliable message *tracked* (`Session::send_msg_tracked`) and hear whether
+   it arrived (`ISystem::on_delivery`). Transforms and poses use it: what a lost packet carried is due again at once.
+   Measured over a line losing packets in bursts: 1.2 s after 200 units stop, 76 were still more than 5 cm off
+   without this and 0 with it. Mean transform error in the main session test fell from 0.022 m to 0.005 m.
+2. **Rate control judges loss over 16 or more packets, smoothed.** Before, 3 lost out of 10 on a 5% line was enough
+   to cut the rate, so pose traffic dropped by 30%.
+3. **Bursts of loss** (Gilbert-Elliott: `burst_enter`, `burst_leave`, `burst_loss` in `LinkConditions`) and scripted
+   condition changes in the tests.
+4. **Unit state that a joining game's own simulation changed is put back.** When the host checks a unit and finds it
+   unchanged, it sends "still version N" (`MSG_STATE_SAME`, unreliable). A game holding N compares the unit with what it
+   saved right after loading N, and loads N again if they differ. Before, such drift stayed until the host's unit
+   changed.
+5. **Every message decoder is fuzzed** (41 types, plus state differences and the packet reader). Inputs a decoder
+   accepts must encode back to the same bytes. `build.bat asan` runs all the tests under AddressSanitizer; so does
+   GitHub Actions. Found and fixed: a junk packet far ahead in sequence made every later real one look too old (only
+   the connected peer could send one, since datagrams pass the endpoint's checksum first).
+6. **Playout delay rises fast and falls slowly** (0.15 s and 8 s time constants, by time, not per frame). The share of
+   moving units drawn past their newest snapshot is now counted (`extrapolated_share`). It is high, about 90%, and
+   that is by design: a unit is sent only when the joining game's guess would be 3 cm off.
+7. **Crash signature**: one line, `<hash> <code> <module+offset> < <caller> ...`, the same on every machine for the same
+   crash. It goes in the log and in `out\frontlink_last_crash.txt`, and the next start reports it.
+8. **Collect logs** in the installer (see the README).
+9. **Field witnesses** in `make_patterns --check`. For a site found only with field offsets left out, it prints which
+   offsets moved (old → new) and sums them up per field. On beta 27274441: +0x3b80 → +0x3e98 (link_manager),
+   +0x3110 → +0x3588 (seat_board), +0x30d0 → +0x3548 (state_base_load_carried).
+
+Still to do from the review:
+- **A disconnect policy** for a dropped player's units, and a host option to pause while he is away within
+  `resume_grace`.
+- **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs
+  live objects, so the real game.
+- **CI pattern checks over archived game builds.** The game's binaries can't go in a public repository; this needs
+  private storage or a self-hosted runner.
+- A wire journal of the host's outgoing stream for replays, a game-data hash in the handshake, safe mode, and a
+  network detail panel.
+
 ## From MiusPlayer's latest fixes (unreleased after 2.8.7)
 
 - The joining player's off-map artillery and aircraft: FrontLink already sends the support call to the host.

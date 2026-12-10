@@ -3,6 +3,7 @@ rem FrontLink: builds the engine module (build\basic_network.codelib) and the he
 rem then runs the tests. Needs the Visual Studio C++ tools, 2019 or later (found with vswhere).
 rem   build.bat           build and test
 rem   build.bat notest    build only
+rem   build.bat asan      the tests with AddressSanitizer (build\asan\frontlink_tests.exe), then run them
 setlocal
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 set "VS="
@@ -28,6 +29,8 @@ set CORE=src\core\log.cpp src\core\config.cpp src\net\transport.cpp src\net\conn
 set SIM=src\sim\session.cpp src\sim\systems\clock_system.cpp src\sim\systems\transform_system.cpp src\sim\systems\chat_system.cpp src\sim\systems\file_transfer.cpp src\sim\systems\order_system.cpp src\sim\systems\number_system.cpp src\sim\systems\shot_system.cpp src\sim\systems\hit_system.cpp src\sim\systems\damage_system.cpp src\sim\systems\state_system.cpp src\sim\systems\seat_system.cpp src\sim\systems\pose_system.cpp src\sim\systems\sight_system.cpp src\sim\systems\endgame_system.cpp src\sim\systems\ground_system.cpp src\sim\systems\mapobj_system.cpp src\sim\systems\fire_system.cpp src\sim\systems\trench_system.cpp src\sim\systems\stats_system.cpp src\sim\systems\lobby_system.cpp src\sim\systems\operation_system.cpp src\sim\systems\drift_system.cpp src\sim\opsave.cpp src\ui\ui.cpp src\sim\numbers.cpp src\game\battle_file.cpp
 set ENGINE=src\engine\gamedb.cpp src\engine\patterns.cpp src\engine\crash_dump.cpp src\engine\update_check.cpp src\engine\plugin.cpp src\hook\hooks.cpp src\game\engine_world.cpp src\engine\engine_orders.cpp src\engine\engine_shots.cpp src\engine\engine_hits.cpp src\engine\engine_damage.cpp src\engine\engine_state.cpp src\engine\engine_seats.cpp src\engine\engine_poses.cpp src\engine\engine_sight.cpp src\engine\engine_endgame.cpp src\engine\engine_ground.cpp src\engine\engine_mapobj.cpp src\engine\engine_fires.cpp src\engine\engine_trench.cpp src\engine\engine_stats.cpp src\engine\steam_api.cpp src\engine\engine_menu.cpp src\engine\engine_operation.cpp src\engine\game_shell.cpp src\ui\overlay_d3d.cpp src\ui\input.cpp
 
+if /i "%1"=="asan" goto asan
+
 echo [1/3] basic_network.codelib
 cl %FLAGS% /LD /Fobuild\obj\ %CORE% %SIM% %ENGINE% /link /OUT:build\basic_network.codelib /IMPLIB:build\obj\basic_network.lib ws2_32.lib bcrypt.lib user32.lib gdi32.lib winhttp.lib || exit /b 1
 
@@ -40,3 +43,10 @@ cl %FLAGS% /Fobuild\obj\ src\core\log.cpp src\core\config.cpp src\engine\pattern
 if /i "%1"=="notest" exit /b 0
 echo.
 build\frontlink_tests.exe
+exit /b %errorlevel%
+
+:asan
+rem every read and write checked: the fuzzing in the tests finds out-of-bounds reads this way (slower, about 3x)
+if not exist build\asan mkdir build\asan
+cl %FLAGS% /fsanitize=address /Zi /Fobuild\asan\ /Fdbuild\asan\ %CORE% %SIM% src\engine\gamedb.cpp src\engine\patterns.cpp src\engine\crash_dump.cpp src\engine\update_check.cpp tests\tests.cpp /link /OUT:build\asan\frontlink_tests.exe ws2_32.lib bcrypt.lib winhttp.lib || exit /b 1
+build\asan\frontlink_tests.exe

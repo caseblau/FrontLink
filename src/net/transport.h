@@ -91,6 +91,9 @@ struct LinkConditions {
     double loss = 0;          // 0..1
     double duplicate = 0;     // 0..1
     double kbps = 0;          // bottleneck bandwidth in kilobytes per second, 0: unlimited
+    // bursts (Gilbert-Elliott): each datagram, a good line turns bad with burst_enter, a bad one good again with
+    // burst_leave; while bad, burst_loss of the datagrams are lost (on top of `loss`). Wi-fi and busy lines lose in runs.
+    double burst_enter = 0, burst_leave = 0.25, burst_loss = 0.8;
 };
 
 class SimTransport : public ITransport {
@@ -114,6 +117,7 @@ private:
     double link_free_at_ = 0;
     u32 rng_;
     u64 dropped_ = 0;
+    bool bad_ = false;        // in a burst
 };
 
 }  // namespace fl

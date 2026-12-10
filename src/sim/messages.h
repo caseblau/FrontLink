@@ -27,6 +27,7 @@ enum MsgType : u16 {
     MSG_OP_STATUS = 13,         // both ways, CH_EVENTS: the copy this game is on, and whether its player is done
     MSG_OP_COLLECT = 14,        // host -> the other player, CH_EVENTS: both are done - send your moves
     MSG_OP_MOVES = 15,          // the other player -> host, CH_EVENTS: his save follows on CH_BULK
+    MSG_STATE_SAME = 16,        // owner -> others, CH_STATE: these units still read as the version sent (state.h)
 
     MSG_CLOCK = 32,             // host -> all, CH_LATEST: the battle clock
     MSG_PLAYER_WISH = 33,       // client -> host, CH_LATEST: ready / pause / speed the player asks for

@@ -73,6 +73,11 @@ net/transport.*          UDP, in-process loopback, SimTransport (latency/jitter/
 | `CH_EVENTS` | reliable, ordered | shots, hits, orders, chat, map events |
 | `CH_BULK` | reliable, ordered | files, manifests, full unit states |
 
+A packet is judged lost once a later one is acknowledged and a round trip (with its variation) has passed since it was
+sent. Reliable messages it carried go again at once. An unreliable message sent with `Session::send_msg_tracked`
+reports its fate to every system through `ISystem::on_delivery`. Transforms and poses use this to resend what a lost
+packet carried without waiting for the next refresh.
+
 ## Porting MiusPlayer's game systems
 
 Each MiusPlayer system becomes one `ISystem` plus one `Feature` whose sites go in `offsets/gtmf.ini`. The order below

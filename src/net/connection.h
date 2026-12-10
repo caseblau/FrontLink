@@ -71,6 +71,12 @@ public:
     // one packet. (Reliable messages may be up to 255 fragments.)
     bool send(u8 channel, u16 type, const void *data, size_t size);
     bool send(u8 channel, u16 type, const std::vector<u8> &data) { return send(channel, type, data.data(), data.size()); }
+    // An unreliable message whose fate the sender wants to know: the token (never 0; 0: not accepted) comes back once in
+    // take_delivery - delivered when the packet that carried it is acknowledged, lost when that packet is judged lost
+    // or the message never left. (FrontLink's transforms resend what a lost packet carried at once.)
+    u32 send_tracked(u8 channel, u16 type, const void *data, size_t size);
+    struct Delivery { u32 token = 0; bool delivered = false; };
+    bool take_delivery(Delivery &out);
     size_t queued(u8 channel) const;            // messages not yet acknowledged (reliable) or not yet sent
     size_t reliable_window_free(u8 channel) const;
 
@@ -95,6 +101,7 @@ private:
         std::vector<u8> data;
         double last_sent = -1;
         bool acked = false;
+        u32 token = 0;                         // unreliable, tracked
     };
     struct InMessage {
         bool valid = false;
@@ -109,6 +116,7 @@ private:
         double time = 0;
         u32 bytes = 0;
         std::vector<MessageRef> refs;
+        std::vector<u32> tokens;
     };
     struct ChannelState {
         std::deque<OutMessage> out;            // reliable: ids ascending from out.front().id; unreliable: this tick's
@@ -132,6 +140,9 @@ private:
     ConnectionConfig cfg_;
     ChannelState ch_[CH_COUNT];
     std::deque<ReceivedMessage> inbox_;
+    std::deque<Delivery> deliveries_;
+    u32 next_token_ = 1;
+    void notify(u32 token, bool delivered);
 
     // packets
     u16 next_seq_ = 0;

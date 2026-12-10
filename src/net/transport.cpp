@@ -228,7 +228,8 @@ double SimTransport::random01()
 bool SimTransport::send(const Address &to, const u8 *data, size_t size)
 {
     double now = clock_();
-    if (random01() < cond_.loss) { dropped_++; return true; }
+    if (cond_.burst_enter > 0) bad_ = bad_ ? random01() >= cond_.burst_leave : random01() < cond_.burst_enter;
+    if (random01() < cond_.loss || (bad_ && random01() < cond_.burst_loss)) { dropped_++; return true; }
     double at = now;
     if (cond_.kbps > 0) {        // a bottleneck: datagrams queue behind each other, the queue is what makes delay grow
         link_free_at_ = (std::max)(link_free_at_, now) + size / (cond_.kbps * 1024.0);

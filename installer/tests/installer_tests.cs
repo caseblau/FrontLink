@@ -35,6 +35,17 @@ static class T {
     g = Game(root, "fl", "frontlink_installed.json", "frontlink_backup");
     Installer.Uninstall(GameInfo.Read(g), log);
     Check(R(g, "bin/rel/x64/basic_network.codelib") == "ORIGINAL" && !Directory.Exists(Path.Combine(g, "frontlink_backup")) && !File.Exists(Path.Combine(g, "frontlink_installed.json")), "FrontLink uninstall: unchanged");
+    // collect logs: the newest logs and settings in a zip, passwords and public addresses blanked, local ones kept
+    g = Game(root, "logs", "frontlink_installed.json", "frontlink_backup");
+    W(g, "out/frontlink_frontline_100.log", "joined 81.2.69.160:1943 from 192.168.1.20\npassword = hunter2\n");
+    W(g, "frontlink/frontlink.ini", "[session]\nrole = host\npassword = hunter2\n");
+    W(g, "out/frontlink_crash_x.dmp", "DUMP");
+    string z = Path.Combine(root, "logs.zip");
+    var put = Support.Collect(GameInfo.Read(g), z);
+    string all = "";
+    using (var zip = System.IO.Compression.ZipFile.OpenRead(z)) foreach (var e in zip.Entries) using (var r = new StreamReader(e.Open())) all += e.FullName + "\n" + r.ReadToEnd() + "\n";
+    Check(put.Count == 4 && all.Contains("summary.txt") && all.Contains("crash/frontlink_crash_x.dmp") && all.Contains("logs/frontlink_frontline_100.log"), "collect logs: log, dump, ini, record and summary in the zip");
+    Check(!all.Contains("hunter2") && !all.Contains("81.2.69.160") && all.Contains("x.x.x.160") && all.Contains("192.168.1.20") && all.Contains("role = host"), "collect logs: passwords and public addresses blanked, the rest kept");
     Console.WriteLine(fails == 0 ? "all passed" : fails + " FAILED"); return fails;
   }
 }

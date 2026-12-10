@@ -27,6 +27,7 @@ Needs the Visual Studio 2019+ C++ build tools.
 build.bat          builds build\basic_network.codelib, build\frontlink_tests.exe and build\make_patterns.exe,
                    then runs the tests
 build.bat notest   build only
+build.bat asan     the tests again with AddressSanitizer (build\asan\frontlink_tests.exe); GitHub Actions runs it too
 ```
 
 ## Install
@@ -46,6 +47,11 @@ offers to remove it first, as MiusPlayer's own launcher would; to go back, unins
 again with its launcher.
 Command line: `FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--switch]`
 (`--switch`: remove MiusPlayer first). `installer\build_installer.bat` builds it and runs its tests.
+
+**Reporting a problem:** in FrontLinkSetup, **Collect logs** (or `FrontLinkSetup.exe --collect-logs`) puts a zip on
+the desktop with FrontLink's newest logs, the newest crash dump and crash line, `frontlink.ini` and a summary of the
+versions and game build. Passwords and public IP addresses are blanked out; nothing is sent anywhere. Attach the zip
+to the bug report.
 
 ## Releases
 

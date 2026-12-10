@@ -26,6 +26,10 @@ jobs:
         shell: cmd
         run: call build.bat
 
+      - name: Run the tests again under AddressSanitizer (the decoder fuzzing finds out-of-bounds reads this way)
+        shell: cmd
+        run: call build.bat asan
+
       - name: Build the installer
         shell: cmd
         run: call installer\build_installer.bat

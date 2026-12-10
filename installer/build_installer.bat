@@ -41,7 +41,7 @@ if errorlevel 1 (
 rem the installer's tests: the same sources (without the window and the command line) on fake game folders
 "%CSC%" /nologo /out:"%HERE%build\installer_tests.exe" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
   /r:System.Web.Extensions.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
-  "%HERE%src\Azcf.cs" "%HERE%src\Game.cs" "%HERE%src\Installer.cs" "%HERE%src\Json.cs" "%HERE%src\Progpack.cs" "%HERE%src\Release.cs" ^
+  "%HERE%src\Azcf.cs" "%HERE%src\Game.cs" "%HERE%src\Installer.cs" "%HERE%src\Json.cs" "%HERE%src\Progpack.cs" "%HERE%src\Release.cs" "%HERE%src\Support.cs" ^
   "%HERE%build\BuildInfo.cs" "%HERE%tests\installer_tests.cs" || exit /b 1
 if exist "%HERE%build\testgames" rmdir /s /q "%HERE%build\testgames"
 mkdir "%HERE%build\testgames" || exit /b 1

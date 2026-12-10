@@ -23,10 +23,12 @@ public:
         count_++;
     }
 
-    bool sample(double t, Transform &out, double max_extrapolate = 0.25) const
+    // extrapolated: set when t is past the newest snapshot (the playout delay was too short for this unit just now)
+    bool sample(double t, Transform &out, double max_extrapolate = 0.25, bool *extrapolated = nullptr) const
     {
         if (!count_) return false;
         const Snapshot &first = at(0), &last = at(count_ - 1);
+        if (extrapolated) *extrapolated = t > last.t;
         if (t <= first.t) { out = first.tr; return true; }
         if (t >= last.t) {
             float dt = (float)(t - last.t < max_extrapolate ? t - last.t : max_extrapolate);

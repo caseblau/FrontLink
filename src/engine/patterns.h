@@ -66,7 +66,12 @@ struct CodeRef { u32 field, end, target; };
 std::vector<CodeRef> find_refs(const ModuleImage &img, u32 lo, u32 hi, size_t max_refs = 4096);
 // A pattern with the field offsets ([reg + disp8 / disp32]) and immediates of mov / cmp / add-style instructions also
 // left out: for telling a site whose fields moved (it matches loosely) from one whose code changed (it does not).
-std::vector<int> loosen_pattern(const std::vector<int> &pattern);
+struct LooseSpan { u32 pos, len; bool field; };      // field: a [reg + disp]; else an immediate
+std::vector<int> loosen_pattern(const std::vector<int> &pattern, std::vector<LooseSpan> *spans = nullptr);
+// "Field witnesses": where a loosened pattern matched, the offsets and constants that differ from the pattern's
+// (e.g. a field read at +0x3B80 in the pattern's build, at +0x3E98 here) - what a layout section needs changed.
+struct FieldMove { u32 pos, len; bool field; i64 was, now; };
+std::vector<FieldMove> field_moves(const std::vector<int> &pattern, const std::vector<LooseSpan> &spans, const u8 *at, size_t room);
 // Where a reference pattern hit points (false: outside the image).
 bool ref_target(const u8 *bytes, size_t size, u32 hit, i64 at, i64 end, i64 add, u32 &out);
 

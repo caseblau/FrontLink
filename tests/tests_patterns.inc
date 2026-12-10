@@ -37,6 +37,15 @@ static void test_patterns()
     CHECK(pattern_text(loosen_pattern(parse_pattern("48 8B 88 40 01 00 00 85 C9"))) == "48 8B 88 ?? ?? ?? ?? 85 C9");
     CHECK(pattern_text(loosen_pattern(parse_pattern("C7 41 10 07 00 00 00 C3"))) == "C7 41 ?? ?? ?? ?? ?? C3");
     CHECK(pattern_text(loosen_pattern(parse_pattern("48 8B 44 24 30 48 89 01"))) == "48 8B 44 24 ?? 48 89 01");   // (SIB kept)
+    {   // field witnesses: the pattern's build read +0x140 and stored 7; this build reads +0x158 and stores 9
+        std::vector<int> pat = parse_pattern("48 8B 88 40 01 00 00 85 C9 C7 41 10 07 00 00 00");
+        std::vector<LooseSpan> spans;
+        loosen_pattern(pat, &spans);
+        const u8 here[] = { 0x48, 0x8B, 0x88, 0x58, 0x01, 0x00, 0x00, 0x85, 0xC9, 0xC7, 0x41, 0x10, 0x09, 0x00, 0x00, 0x00 };
+        std::vector<FieldMove> mv = field_moves(pat, spans, here, sizeof here);
+        CHECK(spans.size() == 3 && mv.size() == 2);
+        CHECK(mv.size() == 2 && mv[0].field && mv[0].was == 0x140 && mv[0].now == 0x158 && !mv[1].field && mv[1].was == 7 && mv[1].now == 9);
+    }
 
     // a build with the function at 0x4000, and three others that start the same way
     ModuleImage a;
@@ -180,6 +189,21 @@ static void test_patterns()
     }
 }
 
+// a real access violation, caught: what the crash handler would name it
+__declspec(noinline) static int crash_fault(volatile int *p) { return *p; }
+static std::string g_sig;
+static int crash_filter(EXCEPTION_POINTERS *ep) { g_sig = crash_signature(ep); return EXCEPTION_EXECUTE_HANDLER; }
+static void crash_caught()
+{
+    __try { crash_fault(nullptr); }
+    __except (crash_filter(GetExceptionInformation())) {}
+}
+static std::string crash_in_test()
+{
+    g_sig.clear();
+    crash_caught();
+    return g_sig;
+}
 static void test_crash_dumps()
 {
     printf("crash dumps: a small dump beside the log, the newest 5 kept\n");
@@ -204,8 +228,15 @@ static void test_crash_dumps()
     CHECK(GetFileAttributesA(file.c_str()) != INVALID_FILE_ATTRIBUTES);    // the real (newest) one stays
     prune_crash_dumps(dir, 0);
     RemoveDirectoryA(dir.c_str());
-}
-static void test_drift()
+
+    // the crash's one-line name: the same crash, the same line (module offsets, not addresses), its callers after it
+    std::string sig[2];
+    for (auto &s : sig) s = crash_in_test();
+    const std::string &s1 = sig[0], &s2 = sig[1];
+    printf("  signature: %s\n", s1.c_str());
+    CHECK(s1 == s2 && s1.size() > 20 && s1.find(" c0000005 frontlink_tests.exe+0x") == 8 && s1.find(" < ") != std::string::npos);
+    CHECK(crash_signature(nullptr) == "00000000 no exception");
+}static void test_drift()
 {
     printf("drift: the joining game logs the units its game has somewhere else than the host\n");
     g_now = 0;

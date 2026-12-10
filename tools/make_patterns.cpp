@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <sstream>
+#include <vector>
 
 using namespace fl;
 
@@ -65,6 +66,7 @@ static int check(const std::string &root, const std::string &label, std::string 
         return p;
     };
     int found = 0, missing = 0, none = 0;
+    std::map<std::pair<i64, i64>, std::vector<std::string>> moved;      // field witnesses: was -> now, at which sites
     std::vector<std::string> rvas;
     for (const std::string &sec : cfg.sections("code.")) {
         std::string mod = cfg.get_str(sec, "module");
@@ -91,7 +93,8 @@ static int check(const std::string &root, const std::string &label, std::string 
             missing++;
             // why: with the field offsets and constants left out, is it there? Then only those changed (a layout change).
             const std::vector<int> &orig = pattern.empty() ? ref : pattern;
-            std::vector<int> loose = loosen_pattern(orig);
+            std::vector<LooseSpan> spans;
+            std::vector<int> loose = loosen_pattern(orig, &spans);
             std::vector<u32> lh = scan_image(*img, loose, 2);
             if (lh.size() != 1) {
                 printf("  %-34s   and with field offsets left out: %s - its code changed\n", "",
@@ -106,6 +109,12 @@ static int check(const std::string &root, const std::string &label, std::string 
                     diff += b;
                 }
             printf("  %-34s   with field offsets left out: found once at 0x%x; changed:%s\n", "", lh[0], diff.c_str());
+            // the witnesses: which offsets and constants moved, as numbers
+            for (const FieldMove &f : field_moves(orig, spans, img->bytes.data() + lh[0], img->bytes.size() - lh[0])) {
+                printf("  %-34s   %s %s0x%llx -> %s0x%llx\n", "", f.field ? "field" : "constant", f.was < 0 ? "-" : "+",
+                       (unsigned long long)(f.was < 0 ? -f.was : f.was), f.now < 0 ? "-" : "+", (unsigned long long)(f.now < 0 ? -f.now : f.now));
+                if (f.field) moved[{ f.was, f.now }].push_back(sec);
+            }
             continue;
         }
         bool same = (size_t)rva + expect.size() <= img->bytes.size();
@@ -121,6 +130,14 @@ static int check(const std::string &root, const std::string &label, std::string 
         found++;
     }
     printf("; layout %s: %d sites found once, %d not, %d without a pattern\n", layout.c_str(), found, missing, none);
+    // the same move seen at several sites is the strongest witness for a layout section's new offset
+    for (auto &kv : moved) {
+        i64 a = kv.first.first, b = kv.first.second;
+        printf("; field %s0x%llx is %s0x%llx in this build (seen at %zu site%s:", a < 0 ? "-" : "+", (unsigned long long)(a < 0 ? -a : a),
+               b < 0 ? "-" : "+", (unsigned long long)(b < 0 ? -b : b), kv.second.size(), kv.second.size() == 1 ? "" : "s");
+        for (auto &s : kv.second) printf(" %s", s.c_str());
+        printf(")\n");
+    }
     if (!label.empty()) {
         printf("\n[build.%s]\nlayout = %s\n", label.c_str(), layout.c_str());
         for (auto &kv : modules)

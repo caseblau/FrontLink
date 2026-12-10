@@ -22,7 +22,7 @@ namespace fl {
 class PoseSystem : public ISystem {
 public:
     struct Stats {
-        u64 soldiers_sent = 0, guns_sent = 0, messages = 0, bytes = 0, budget_stops = 0;
+        u64 soldiers_sent = 0, guns_sent = 0, messages = 0, bytes = 0, budget_stops = 0, lost = 0;
         u64 received = 0, older = 0, not_owner = 0, poses_put = 0, guns_put = 0, follow_lists = 0;
     };
 
@@ -33,6 +33,8 @@ public:
     bool on_message(Session &s, int from, const ReceivedMessage &m) override;
     void pre_step(Session &s, double sim_time) override;
     void net_tick(Session &s, double now) override;
+    // a lost message (or one the line had no room for this tick): what it carried is due again at once
+    void on_delivery(Session &s, int slot, u32 token, bool delivered) override;
 
     void set_access(IPoses *a) { access_ = a; follow_due_ = true; }
     const Stats &stats() const { return stats_; }
@@ -48,6 +50,8 @@ private:
     struct Peer {
         std::unordered_map<EntityKey, SentPose> poses;
         std::unordered_map<EntityKey, SentGuns> guns;
+        struct Flight { double at; std::vector<EntityKey> soldiers, vehicles; };
+        std::unordered_map<u32, Flight> flight;      // sent, fate not known yet (by delivery token)
     };
     struct WantPose { SoldierPose p; u32 stamp = 0; int from = kNoSlot; };
     struct WantGuns { GunAngles prev, cur; double at = 0, interval = 0; u32 stamp = 0; int from = kNoSlot; };

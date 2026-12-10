@@ -33,6 +33,10 @@ public:
     size_t unit_count() const { return keys_.size(); }
     u32 epoch() const { return epoch_; }
     double playout_delay() const { return playout_delay_; }
+    // of the units drawn from the network, the share drawn past their newest snapshot (moving ones only), since the start.
+    // High is normal: a unit goes out only when the joining game's guess of it would be 3 cm off, so between sends it is
+    // drawn by that same guess (its last velocity) - the error stays small; what this shows is how much rests on it.
+    double extrapolated_share() const { return drawn_moving_ ? (double)extrapolated_ / drawn_moving_ : 0; }
     u64 units_sent() const { return units_sent_; }
     const std::vector<EntityKey> &keys() const { return keys_; }
     // Whether the player in this slot is sent this unit's place. Versus: an enemy his side has not spotted (nor for
@@ -40,6 +44,10 @@ public:
     // should not see. His game keeps it where it was last seen.
     bool shown_to(Session &s, int slot, EntityKey key) const;
     u64 held_back() const { return held_back_; }
+    void on_delivery(Session &s, int slot, u32 token, bool delivered) override;
+    // What a lost packet carried is sent again at once (a stopped unit's last place is not left to the 2 s refresh).
+    bool resend_lost = true;
+    u64 resent_lost() const { return resent_lost_; }
 
     // tuning (config section [transforms])
     float position_tolerance = 0.03f;     // metres
@@ -61,6 +69,8 @@ private:
         std::vector<float> priority;
         std::vector<Transform> last_sent;
         std::vector<double> last_sent_at;     // battle time; < 0 never
+        struct Flight { double at; std::vector<u32> index; };
+        std::unordered_map<u32, Flight> flight;   // sent and not yet known to have arrived, by delivery token
     };
     void build_manifest(Session &s);
     void send_manifest(Session &s, int slot);
@@ -75,9 +85,11 @@ private:
     std::vector<Transform> current_;
     std::vector<bool> have_current_;
     std::map<int, PeerState> peers_;
-    double last_tick_time_ = -1, playout_delay_ = 0.1;
+    double last_tick_time_ = -1, playout_delay_ = 0.1, last_playout_at_ = -1;
     u64 units_sent_ = 0, deploy_put_back_ = 0;
+    u64 drawn_moving_ = 0, extrapolated_ = 0;
     mutable u64 held_back_ = 0;
+    u64 resent_lost_ = 0;
     Phase phase_ = Phase::Menu;
     std::unordered_map<u32, Transform> deployed_;     // host: index -> where the joining game last had its unit
     double keep_until_ = -1;

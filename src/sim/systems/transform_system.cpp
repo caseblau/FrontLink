@@ -82,6 +82,7 @@ void TransformSystem::send_manifest(Session &s, int slot)
     p.priority.assign(keys_.size(), 1.0f);
     p.last_sent.assign(keys_.size(), Transform());
     p.last_sent_at.assign(keys_.size(), -1.0);
+    p.flight.clear();
 }
 
 void TransformSystem::on_player_joined(Session &s, int slot, bool)
@@ -136,19 +137,46 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
 void TransformSystem::pre_step(Session &s, double)
 {
     if (keys_.empty() || !s.world()) return;
-    // playout delay: one send interval + 2x jitter + 20 ms, between 60 and 500 ms, moving slowly toward its target
+    // playout delay: one send interval + 2x jitter + 20 ms, between 60 and 500 ms. It rises fast when the line gets worse
+    // (units would be drawn guessing ahead) and falls slowly (a quiet second is not a quiet line).
     Connection *c = s.connection(s.is_host() ? (s.remote_slots().empty() ? kNoSlot : s.remote_slots()[0]) : kHostSlot);
     double target = 1.0 / s.config().net_hz + (c ? 2 * c->stats().jitter : 0) + 0.02;
     target = clamp(target, 0.06, 0.5);
-    playout_delay_ += (target - playout_delay_) * 0.02;
+    // (by time, not by frame: 0.15 s to rise most of the way, 8 s to fall)
+    double dt = last_playout_at_ < 0 ? 0 : clamp(s.now() - last_playout_at_, 0.0, 0.5);
+    last_playout_at_ = s.now();
+    playout_delay_ += (target - playout_delay_) * (1 - std::exp(-dt / (target > playout_delay_ ? 0.15 : 8.0)));
     double now_host = clock_ && s.is_client() ? clock_->host_time(s.now()) : s.world()->sim_time();
     double show = now_host - playout_delay_;
     const Authority &auth = s.authority();
     for (u32 i = 0; i < keys_.size(); i++) {
         if (buffers_[i].empty() || auth.is_local(keys_[i])) continue;
         Transform t;
-        if (buffers_[i].sample(show, t)) s.world()->write_transform(keys_[i], t);
+        bool ahead = false;
+        if (!buffers_[i].sample(show, t, 0.25, &ahead)) continue;
+        s.world()->write_transform(keys_[i], t);
+        if (t.lin.length() > 0.05f) {
+            drawn_moving_++;
+            extrapolated_ += ahead;
+        }
     }
+}
+
+void TransformSystem::on_delivery(Session &, int slot, u32 token, bool delivered)
+{
+    auto pit = peers_.find(slot);
+    if (pit == peers_.end()) return;
+    PeerState &p = pit->second;
+    auto it = p.flight.find(token);
+    if (it == p.flight.end()) return;
+    if (!delivered)
+        for (u32 i : it->second.index)
+            // only what nothing newer has gone for since: the receiver's picture of it is older than we thought
+            if (i < p.last_sent_at.size() && p.last_sent_at[i] == it->second.at) {
+                p.last_sent_at[i] = -1;
+                resent_lost_++;
+            }
+    p.flight.erase(it);
 }
 
 bool TransformSystem::shown_to(Session &s, int slot, EntityKey key) const
@@ -225,13 +253,22 @@ void TransformSystem::net_tick(Session &s, double)
         msg.host_time = t_now;
         auto flush = [&]() {
             if (msg.entries.empty()) return;
-            if (s.send_msg(slot, CH_STATE, MSG_TRANSFORMS, msg))
+            u32 token = s.send_msg_tracked(slot, CH_STATE, MSG_TRANSFORMS, msg);
+            if (token) {
+                PeerState::Flight f;
+                f.at = t_now;
                 for (const TransformEntry &e : msg.entries) {
                     p.priority[e.index] = 0;
                     p.last_sent[e.index] = e.t;
                     p.last_sent_at[e.index] = t_now;
+                    f.index.push_back(e.index);
                     units_sent_++;
                 }
+                if (resend_lost) {
+                    if (p.flight.size() > 512) p.flight.clear();      // (deliveries not read: never grows without bound)
+                    p.flight[token] = std::move(f);
+                }
+            }
             msg.entries.clear();
         };
         for (u32 i : candidates) {

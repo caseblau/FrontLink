@@ -93,6 +93,21 @@ Connection *Session::connection(int slot)
     return nullptr;
 }
 
+u32 Session::send_tracked(int slot, u8 channel, u16 type, const std::vector<u8> &data)
+{
+    Connection *c = connection(slot);
+    return c ? c->send_tracked(channel, type, data.data(), data.size()) : 0;
+}
+
+void Session::deliveries()
+{
+    Connection::Delivery d;
+    for (int slot : remote_slots())
+        if (Connection *c = connection(slot))
+            while (c->take_delivery(d))
+                for (auto &s : systems_) s->on_delivery(*this, slot, d.token, d.delivered);
+}
+
 size_t Session::send_budget(int slot)
 {
     Connection *c = connection(slot);
@@ -137,9 +152,11 @@ void Session::update(double now)
         server_->update(now);
         int slot;
         while (server_->receive(slot, m)) dispatch(slot, m);
+        deliveries();
     } else if (client_) {
         client_->update(now);
         while (client_->receive(m)) dispatch(kHostSlot, m);
+        deliveries();
         // a lost connection is retried for as long as the host keeps the slot (the same player id gets it back)
         ClientState st = client_->state();
         if (st == ClientState::Connected) lost_at_ = -1;

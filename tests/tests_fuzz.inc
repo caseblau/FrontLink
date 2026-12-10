@@ -1,0 +1,125 @@
+// Every network decoder under random and mutated input (reports/Multiplayer mod practices review.md, item 10).
+// A small mutation fuzzer without coverage feedback: inputs a decoder accepts join the corpus and are mutated further, so
+// it walks into each message's deeper fields. Each accepted input must also survive a round trip: what it decoded to,
+// encoded again and decoded again, encodes to the same bytes. Built with "build.bat asan" the same runs check memory.
+
+static u32 g_fuzz_rng = 1;
+static u32 fuzz_next()
+{
+    g_fuzz_rng ^= g_fuzz_rng << 13;
+    g_fuzz_rng ^= g_fuzz_rng >> 17;
+    g_fuzz_rng ^= g_fuzz_rng << 5;
+    return g_fuzz_rng;
+}
+
+static std::vector<u8> fuzz_mutate(std::vector<u8> v)
+{
+    int edits = 1 + fuzz_next() % 4;
+    for (int e = 0; e < edits; e++) {
+        u32 r = fuzz_next();
+        switch (r % 7) {
+        case 0: if (!v.empty()) v[fuzz_next() % v.size()] ^= (u8)(1u << (fuzz_next() % 8)); break;          // a bit
+        case 1: if (!v.empty()) v[fuzz_next() % v.size()] = (u8)fuzz_next(); break;                           // a byte
+        case 2: v.insert(v.begin() + (v.empty() ? 0 : fuzz_next() % (v.size() + 1)), (u8)fuzz_next()); break; // one more
+        case 3: if (!v.empty()) v.erase(v.begin() + fuzz_next() % v.size()); break;                           // one less
+        case 4: v.resize(v.empty() ? 0 : fuzz_next() % (v.size() + 1)); break;                                // cut short
+        case 5: for (u32 n = fuzz_next() % 64; n; n--) v.push_back((u8)fuzz_next()); break;                    // more after
+        case 6: if (!v.empty()) v[fuzz_next() % v.size()] = (r >> 8) & 1 ? 0xff : 0; break;                   // extremes
+        }
+    }
+    return v;
+}
+
+template <class M> static void fuzz_msg(const char *name, int rounds, int &accepted_types, u64 &round_trip_bad)
+{
+    std::vector<std::vector<u8>> corpus;
+    M empty;
+    std::vector<u8> seed = encode(empty);
+    if (!seed.empty()) corpus.push_back(seed);
+    int accepted = 0;
+    for (int i = 0; i < rounds; i++) {
+        std::vector<u8> in;
+        if (corpus.empty() || fuzz_next() % 8 == 0) {
+            in.resize(fuzz_next() % 300);
+            for (auto &b : in) b = (u8)fuzz_next();
+        } else {
+            in = fuzz_mutate(corpus[fuzz_next() % corpus.size()]);
+        }
+        M m;
+        if (!decode(in, m)) continue;
+        accepted++;
+        std::vector<u8> a = encode(m);
+        M m2;
+        bool ok = !a.empty() && decode(a, m2);
+        std::vector<u8> b = ok ? encode(m2) : std::vector<u8>();
+        if (!ok || a != b) {
+            if (!round_trip_bad) printf("  %s: accepted input that does not encode back the same way\n", name);
+            round_trip_bad++;
+        }
+        if (corpus.size() < 256) corpus.push_back(in);
+        else corpus[fuzz_next() % corpus.size()] = in;
+    }
+    if (accepted) accepted_types++;
+}
+
+static void test_fuzz_decoders()
+{
+    printf("fuzz: every message decoder, random and mutated input; what decodes must encode back the same\n");
+    g_fuzz_rng = 2026;
+    const int R = 4000;
+    int types = 0, accepted_types = 0;
+    u64 bad = 0;
+#define FUZZ(M) do { types++; fuzz_msg<M>(#M, R, accepted_types, bad); } while (0)
+    FUZZ(RosterMsg); FUZZ(ChatMsg); FUZZ(ClockMsg); FUZZ(PlayerWishMsg); FUZZ(EntityManifestMsg); FUZZ(TransformsMsg);
+    FUZZ(DescTableMsg); FUZZ(UnitStateMsg); FUZZ(StateResyncMsg); FUZZ(StateSameMsg); FUZZ(LobbyMsg); FUZZ(LobbyWishMsg);
+    FUZZ(LaunchMsg); FUZZ(LaunchAckMsg); FUZZ(OpOfferMsg); FUZZ(OpStatusMsg); FUZZ(OpEpochMsg); FUZZ(FileBeginMsg);
+    FUZZ(FileChunkMsg); FUZZ(OrderResultMsg); FUZZ(ShotsMsg); FUZZ(HitsMsg); FUZZ(ConditionsMsg); FUZZ(DamageMsg);
+    FUZZ(TrackBreaksMsg); FUZZ(SeatsMsg); FUZZ(PosesMsg); FUZZ(SightMsg); FUZZ(EndEventMsg); FUZZ(SideNumbersMsg);
+    FUZZ(GroundMsg); FUZZ(ObjectsMsg); FUZZ(FiresMsg); FUZZ(DigsMsg); FUZZ(StampsMsg); FUZZ(CratersMsg); FUZZ(StatsMsg);
+    FUZZ(DriftProbeMsg); FUZZ(DriftAskMsg); FUZZ(DriftDetailMsg); FUZZ(Order);
+#undef FUZZ
+    printf("  %d message types, %d inputs each: %d accepted some input; %llu accepted inputs that do not encode back alike\n",
+           types, R, accepted_types, (unsigned long long)bad);
+    CHECK(bad == 0);
+    CHECK(accepted_types >= types - 4);          // (a type no random input can form is fine; most must be reached)
+
+    // a state difference against a base: never past either buffer
+    u32 deltas_ok = 0;
+    for (int i = 0; i < 3000; i++) {
+        Blob base(fuzz_next() % 400);
+        for (auto &b : base) b = (u8)fuzz_next();
+        std::vector<u8> d(fuzz_next() % 200);
+        for (auto &b : d) b = (u8)fuzz_next();
+        Blob out;
+        deltas_ok += decode_delta(base, d.data(), d.size(), fuzz_next() % 600, out);
+    }
+    printf("  3000 random state differences: %u decoded (each within its sizes)\n", deltas_ok);
+
+    // the connection's packet reader: mutated real packets read nothing past their ends (under "build.bat asan") and never
+    // hang it. What they do to its numbers is not checked: real datagrams pass the endpoint's checksum and session check
+    // first, so only the connected peer itself could send such junk - and a peer can send worse.
+    ConnectionConfig cfg;
+    Connection a(cfg), b(cfg);
+    a.reset(0);
+    b.reset(0);
+    std::vector<std::vector<u8>> real;
+    double now = 0;
+    for (int i = 0; i < 20; i++) {
+        now += 0.02;
+        u8 x[40] = { (u8)i };
+        a.send(CH_EVENTS, 5, x, sizeof x);
+        a.send(CH_STATE, 6, x, 10);
+        a.write_packets(now, 0, [&](const u8 *p, size_t n) { real.push_back(std::vector<u8>(p, p + n)); b.receive_packet(p, n, now); });
+        b.write_packets(now, 0, [&](const u8 *p, size_t n) { a.receive_packet(p, n, now); });
+    }
+    ReceivedMessage m;
+    size_t got = 0;
+    for (int i = 0; i < 20000; i++) {
+        std::vector<u8> p = fuzz_mutate(real[fuzz_next() % real.size()]);
+        b.receive_packet(p.data(), p.size(), now);
+        if (i % 50 == 0) b.write_packets(now += 0.001, 0, [&](const u8 *q, size_t n) { a.receive_packet(q, n, now); });
+        while (b.receive(m)) got++;
+    }
+    printf("  20000 mutated packets into a connection: read through, %zu messages taken from them\n", got);
+    CHECK(got > 0);
+}

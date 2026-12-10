@@ -33,6 +33,7 @@ void Connection::reset(double now)
         c.in.assign(kRecvWindow, InMessage());
     }
     inbox_.clear();
+    deliveries_.clear();
     next_seq_ = loss_scan_seq_ = 0;
     for (auto &p : sent_) p = SentPacket();
     for (u32 i = 0; i < kPacketWindow; i++) recv_have_[i] = false;
@@ -51,6 +52,30 @@ void Connection::reset(double now)
     rttvar_ = 0;
     have_rtt_ = false;
     bytes_sent_window_ = bytes_recv_window_ = 0;
+}
+
+u32 Connection::send_tracked(u8 channel, u16 type, const void *data, size_t size)
+{
+    if (channel >= CH_COUNT || cfg_.channel_type[channel] == ChannelType::ReliableOrdered) return 0;
+    if (!send(channel, type, data, size)) return 0;
+    u32 token = next_token_++;
+    if (!next_token_) next_token_ = 1;
+    ch_[channel].out.back().token = token;
+    return token;
+}
+
+void Connection::notify(u32 token, bool delivered)
+{
+    if (deliveries_.size() >= 4096) deliveries_.pop_front();         // (nobody reading: the oldest go)
+    deliveries_.push_back({ token, delivered });
+}
+
+bool Connection::take_delivery(Delivery &out)
+{
+    if (deliveries_.empty()) return false;
+    out = deliveries_.front();
+    deliveries_.pop_front();
+    return true;
 }
 
 bool Connection::send(u8 channel, u16 type, const void *data, size_t size)
@@ -107,6 +132,10 @@ void Connection::receive_packet(const u8 *data, size_t size, double now)
     BitReader r(data, size);
     u16 seq = r.read_u16(), ack = r.read_u16();
     u32 ack_bits = r.read_u32();
+    // implausible numbers are junk (found by fuzzing): a packet far ahead of the newest would make every real one after it
+    // "too old", an acknowledgement of a packet never sent would judge every packet in flight
+    if (recv_any_ && seq_greater(seq, recv_latest_) && (u16)(seq - recv_latest_) >= kPacketWindow - 64) return;
+    if (ack != 0xffff && stats_.packets_sent && !seq_less(ack, next_seq_)) return;
     last_receive_ = now;
     stats_.packets_received++;
     bytes_recv_window_ += size + kUdpOverhead;
@@ -221,11 +250,17 @@ void Connection::process_acks(u16 ack, u32 ack_bits, double now)
         SentPacket &p = sent_[s % kPacketWindow];
         if (p.valid && p.seq == s && !p.acked) on_packet_acked(p, now);
     }
-    // anything sent before the 33 packets just described, and not acknowledged by now, was lost
+    // A packet older than one acknowledged now, and still not acknowledged a round trip (and its variation) after it
+    // went, was lost (QUIC's time threshold: reordering by jitter is not loss). Waiting for 33 newer packets, as before,
+    // took a second or more at FrontLink's packet rates - a stopped unit's last place, if lost, waited that long.
+    // Anything sent before the 33 packets just described is lost whatever the time.
     u16 horizon = (u16)(ack - 32);
-    while (loss_scan_seq_ != next_seq_ && seq_less(loss_scan_seq_, horizon)) {
+    double wait = (have_rtt_ ? stats_.rtt * 1.125 + 4 * rttvar_ : 0.25) + 0.01;
+    while (loss_scan_seq_ != next_seq_ && seq_less(loss_scan_seq_, ack)) {
         SentPacket &p = sent_[loss_scan_seq_ % kPacketWindow];
-        if (p.valid && p.seq == loss_scan_seq_ && !p.acked) forget_sent(p);
+        bool open = p.valid && p.seq == loss_scan_seq_ && !p.acked;
+        if (open && !seq_less(loss_scan_seq_, horizon) && now - p.time < wait) break;      // may still come
+        if (open) forget_sent(p);
         loss_scan_seq_++;
     }
 }
@@ -241,8 +276,10 @@ void Connection::forget_sent(SentPacket &p)
         u16 idx = (u16)(ref.id - c.out.front().id);
         if (idx < c.out.size() && !c.out[idx].acked) c.out[idx].last_sent = -1;
     }
+    for (u32 tok : p.tokens) notify(tok, false);
     p.valid = false;
     p.refs.clear();
+    p.tokens.clear();
 }
 
 void Connection::on_packet_acked(SentPacket &p, double now)
@@ -278,7 +315,9 @@ void Connection::on_packet_acked(SentPacket &p, double now)
         u16 idx = (u16)(ref.id - c.out.front().id);
         if (idx < c.out.size()) c.out[idx].acked = true;
     }
+    for (u32 tok : p.tokens) notify(tok, true);
     p.refs.clear();
+    p.tokens.clear();
     for (auto &c : ch_)
         while (!c.out.empty() && c.out.front().acked) c.out.pop_front();
 }
@@ -290,16 +329,18 @@ void Connection::update_rate(double now)
 {
     if (now < rate_check_at_) return;
     rate_check_at_ = now + 0.25;
+    // loss is judged over at least 16 packets, and smoothed: 4 of 16 lost on a 5% line is chance, not a full line
     u32 total = acked_since_check_ + lost_since_check_;
-    double sample = total ? (double)lost_since_check_ / total : 0;
-    stats_.loss = stats_.loss * 0.8 + sample * 0.2;
+    bool judged = total >= 16;
+    double sample = judged ? (double)lost_since_check_ / total : 0;
+    if (judged) stats_.loss = stats_.loss * 0.8 + sample * 0.2;
     double queuing = have_rtt_ ? stats_.rtt - stats_.rtt_min : 0;
     double &rate = stats_.rate;
-    if (have_rtt_ && (queuing > 0.15 || sample > 0.2)) rate *= 0.7;
+    if (have_rtt_ && (queuing > 0.15 || stats_.loss > 0.15)) rate *= 0.7;
     else if (limited_since_check_ && queuing < 0.08) rate = rate * 1.1 + 6 * 1024;
     rate = clamp(rate, cfg_.rate_min, cfg_.rate_max);
     limited_since_check_ = false;
-    acked_since_check_ = lost_since_check_ = 0;
+    if (judged) acked_since_check_ = lost_since_check_ = 0;
 
     if (now - window_start_ >= 1.0) {
         double span = now - window_start_;
@@ -378,6 +419,8 @@ void Connection::write_packets(double now, size_t header_room, const std::functi
                 if (t == ChannelType::ReliableOrdered) {
                     if (m.last_sent >= 0) stats_.resends++;
                     slot.refs.push_back({ ch, m.id });
+                } else if (m.token) {
+                    slot.tokens.push_back(m.token);
                 }
                 m.last_sent = now;
                 wrote = true;
@@ -400,7 +443,11 @@ void Connection::write_packets(double now, size_t header_room, const std::functi
     }
     // unreliable messages that did not fit this tick are dropped: the next tick has newer ones
     for (u8 ch = 0; ch < CH_COUNT; ch++)
-        if (cfg_.channel_type[ch] != ChannelType::ReliableOrdered) ch_[ch].out.clear();
+        if (cfg_.channel_type[ch] != ChannelType::ReliableOrdered) {
+            for (const OutMessage &m : ch_[ch].out)
+                if (m.token && m.last_sent < 0) notify(m.token, false);           // never left
+            ch_[ch].out.clear();
+        }
 }
 
 }  // namespace fl
