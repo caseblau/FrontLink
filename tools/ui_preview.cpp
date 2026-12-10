@@ -56,7 +56,7 @@ struct GdiDraw : IDraw {
     {
         std::string cp = to_font_codepage(s);
         if (!font || !font->covers(cp)) { IDraw::typed(x, y, px, argb, s); return; }
-        float k = px / GameFont::kRowH, adv = px * GameFont::kAdvance;
+        float k = px * GameFont::kInk / GameFont::kRowH, adv = px * GameFont::kAdvance, top = y - px * (GameFont::kInk - 1) / 2;
         for (size_t i = 0; i < cp.size(); i++) {
             int sx, sy, sw;
             if (!font->glyph((unsigned char)cp[i], sx, sy, sw)) continue;
@@ -66,7 +66,7 @@ struct GdiDraw : IDraw {
                     u32 a = (font->pixels[(size_t)(sy + yy) * font->w + sx + xx] >> 24) * (argb >> 24) / 255;
                     glyph.SetPixel(xx, yy, Color((BYTE)a, (BYTE)(argb >> 16), (BYTE)(argb >> 8), (BYTE)argb));
                 }
-            g.DrawImage(&glyph, RectF(x + i * adv + (adv - sw * k) / 2, y, sw * k, GameFont::kRowH * k), 0, 0, (REAL)sw, (REAL)GameFont::kRowH, UnitPixel);
+            g.DrawImage(&glyph, RectF(x + i * adv + (adv - sw * k) / 2, top, sw * k, GameFont::kRowH * k), 0, 0, (REAL)sw, (REAL)GameFont::kRowH, UnitPixel);
         }
     }
     float typed_width(float px, const std::string &s) override
@@ -162,7 +162,7 @@ int main(int argc, char **argv)
             v.on_main_menu = true;
             UiInput m;
             m.mx = W / 2.0f - 120;
-            m.my = H * 0.150f;
+            m.my = H * (257.0f / 1600);
 
             shoot((out + "\\1_menu_entry.png").c_str(), W, H, &font, true, ui, v, m);
         }

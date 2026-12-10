@@ -1,7 +1,7 @@
 # What comes next
 
 The state on 10 Dec 2026: the network core, battle sync, lobby, overlay, Steam transport, launcher, Withdraw and
-operations are ported and tested (9551 checks, and the installer's own tests). Nothing has run in the real game yet. The installer is one small file
+operations are ported and tested (9554 checks, and the installer's own tests). Nothing has run in the real game yet. The installer is one small file
 (`FrontLinkSetup.exe`, about 60 KB) that downloads the rest from this repository's latest release.
 
 ## 1. Run on the current game build (blocks everything)
@@ -184,7 +184,10 @@ Second part of this round:
     (read once, read only, from the game's language pack: `ui/game_font.*`), underlined under the mouse with a tip, as
     the game's entries are. It opens one page in the style of the game's GAME SETTINGS and CONTROLS: a table with two
     sections, HOST GAME (game type, sides, password, port, START HOSTING) and JOIN GAME (address, password, CONNECT,
-    Steam friends who host); clicking a section's bar opens it. The lobby is the same table (PLAYERS, GAME). A value is
+    Steam friends who host); clicking a section's bar opens it. The panel ends after its last row and the way back is the
+    game's small exit icon in the screen's bottom left corner (or Esc), as on the game's pages. The lobby is the same
+    table (PLAYERS, GAME, its buttons in a last row). The letters are drawn 1.25x their size in the texture, as the game
+    draws them. A value is
     changed by clicking it, as in the game. `build\ui_preview.exe <game> <out>` draws the screens to PNG files.
 
 Still to do from the review:

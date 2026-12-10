@@ -13,7 +13,18 @@ const double kChatShow = 15;
 const u32 kPlayerColours[5] = { 0xff4fc35a, 0xffa877f2, 0xffff9c40, 0xff45cfe2, 0xffffd84a };
 
 // The game's settings tables (GAME SETTINGS, CONTROLS), measured on a 2000x1250 shot: k = 1 there.
-const float kTableW = 1600, kRow = 49, kTitleH = 70, kTop = 175, kBottom = 1088;
+const float kTableW = 1600, kRow = 49, kTitleH = 70, kTop = 175, kBottom = 1088, kBackIcon = 34;
+
+// draws nothing, measures text as the real one: for a page's measuring pass
+struct NoDraw : IDraw {
+    IDraw &real;
+    explicit NoDraw(IDraw &r) : real(r) {}
+    void rect(float, float, float, float, u32) override {}
+    void text(float, float, float, bool, u32, const std::string &) override {}
+    float text_width(float px, bool bold, const std::string &s) override { return real.text_width(px, bold, s); }
+    void typed(float, float, float, u32, const std::string &) override {}
+    float typed_width(float px, const std::string &s) override { return real.typed_width(px, s); }
+};
 // columns (x from the panel's left): groups, label 1, box 1, label 2, box 2
 const float kGroupR = 160, kLabel1 = 160, kBox1 = 644, kLabel2 = 886, kBox2 = 1365, kBoxW = 234, kRight = 1598;
 
@@ -244,8 +255,8 @@ Ui::Table Ui::table(IDraw &d, float W, float H, const std::string &title)
     t.w = kTableW * t.k;
     t.x = (W - t.w) / 2;
     float top = kTop * H / 1250;
-    t.bottom = kBottom * H / 1250;
-    d.rect(0, 0, W, H, kDim);
+    t.bottom = page_bottom_ > top ? (std::min)(page_bottom_, kBottom * H / 1250) : kBottom * H / 1250;
+    d.rect(0, 0, W, H, kBackdrop);
     d.rect(t.x - 1, top - 1, t.w + 2, t.bottom - top + 2, kPanelEdge);
     d.rect(t.x, top, t.w, t.bottom - top, kPanel);
     float px = 34 * t.k;
@@ -334,20 +345,42 @@ void Ui::field_value(IDraw &d, const Table &t, int col, Field f, const char *gho
     }
 }
 
-// buttons along the panel's foot, from the right
-bool Ui::footer_button(IDraw &d, const Table &t, int slot, const std::string &label, Action a)
+bool Ui::back_button(IDraw &d, float W, float H, Action a)
 {
-    float bw = kBoxW * t.k, bh = (kRow - 4) * t.k, x = t.x + t.w - 8 * t.k - (slot + 1) * bw - slot * 10 * t.k, y = t.bottom - bh - 12 * t.k;
-    bool hot = over(x, y, bw, bh);
-    box(d, x, y, bw, bh, t.k, hot, false);
-    float px = 17.5f * t.k;
-    d.text(x + (bw - d.text_width(px, false, label)) / 2, y + bh / 2 - px * 0.62f, px, false, kText, label);
+    (void)W;
+    float k = H / 1250, s = kBackIcon * k, x = 2 * k, y = H - s - 2 * k, l = (std::max)(1.0f, 2 * k);
+    bool hot = over(x, y, s, s);
+    d.rect(x, y, s, s, hot ? 0xffb4b4b4 : 0xff6e6e6e);
+    d.rect(x + 1, y + 1, s - 2, s - 2, hot ? 0xff4a4a4a : 0xff353535);
+    u32 ink = hot ? 0xffffffff : 0xffd2d2d2;
+    float c = y + s / 2;
+    d.rect(x + 13 * k, y + 8 * k, 14 * k, l, ink);                   // the door: top, side, bottom
+    d.rect(x + 27 * k - l, y + 8 * k, l, 18 * k, ink);
+    d.rect(x + 13 * k, y + 26 * k - l, 14 * k, l, ink);
+    d.rect(x + 9 * k, c - l / 2, 13 * k, l, ink);                    // the arrow out of it, to the left
+    for (int i = 0; i < 5; i++) d.rect(x + (6 + i) * k, c - i * k - l / 2, k + 0.5f, (2 * i) * k + l, ink);
+    if (hot) tip_ = "Back";
     if (hot && clicked_) {
         pending_ = a;
         clicked_ = false;
         return true;
     }
     return false;
+}
+
+void Ui::measure_page(IDraw &d, float W, float H, const UiView &v, double now)
+{
+    NoDraw none(d);
+    bool clicked = clicked_, hot = last_hot_;
+    std::string tip = tip_;
+    clicked_ = false;
+    measuring_ = true;
+    if (screen_ == Lobby) draw_lobby(none, W, H, v, now);
+    else draw_menu(none, W, H, v, now);
+    measuring_ = false;
+    clicked_ = clicked;
+    last_hot_ = hot;
+    tip_ = tip;
 }
 
 // as the game's: a dark box beside the mouse
@@ -369,6 +402,7 @@ void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
     tip_.clear();
     if (!v.battle_program && v.on_main_menu && screen_ == None) draw_entry(d, W, H);
     if (screen_ != None) {
+        measure_page(d, W, H, v, now);
         if (screen_ == Lobby) draw_lobby(d, W, H, v, now);
         else draw_menu(d, W, H, v, now);
     }
@@ -386,7 +420,8 @@ void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
 void Ui::draw_entry(IDraw &d, float W, float H)
 {
     const std::string label = "MULTIPLAYER";
-    float u = H / 1600, px = 64 * u, w = d.typed_width(px, label), x = W / 2 - w / 2, cy = H * 0.150f;
+    // one group's gap (104 at 1600 lines, as between CAMPAIGN and SKIRMISH) above PLAYER PROFILE (its middle at 361)
+    float u = H / 1600, px = 64 * u, w = d.typed_width(px, label), x = W / 2 - w / 2, cy = H * (257.0f / 1600);
     entry_hot_ = over(x - 10 * u, cy - px * 0.36f, w + 20 * u, px * 0.72f);
     d.typed(x, cy - px * 0.44f, px, kTypeInk, label);
     if (entry_hot_) {
@@ -451,8 +486,9 @@ void Ui::draw_menu(IDraw &d, float W, float H, const UiView &v, double now)
             t.y += row;
         }
     }
-    footer_button(d, t, 0, "BACK", Close);
-    if (!message_.empty()) d.text(t.x + 20 * t.k, t.bottom - 40 * t.k, 18 * t.k, false, kBad, message_);
+    if (!message_.empty()) { group(d, t, ""); cell(d, t, 3, message_, kBad); t.y += row; }
+    if (measuring_) page_bottom_ = t.y;
+    else back_button(d, W, H, Close);
 }
 
 void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
@@ -504,13 +540,21 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
                        : "The host sets the battle up; your game starts it when the host does.", kGroup);
     t.y += row;
 
-    footer_button(d, t, 0, "LEAVE", Leave);
-    if (host) footer_button(d, t, 1, "SET UP THE BATTLE", Close);
-    else {
-        footer_button(d, t, 1, "CLOSE (F9)", Close);
-        footer_button(d, t, 2, v.me_ready ? "NOT READY" : "READY", Ready);
+    group(d, t, "session");
+    cell(d, t, 1, host ? "End the game for every player" : "Leave the game");
+    value(d, t, 1, "LEAVE", Leave);
+    if (host) {
+        cell(d, t, 2, "On to the game's own screens");
+        value(d, t, 2, "SET UP THE BATTLE", Close);
     }
-    if (!v.error.empty()) d.text(t.x + 20 * t.k, t.bottom - 40 * t.k, 18 * t.k, false, kBad, v.error);
+    else {
+        cell(d, t, 2, v.me_ready ? "You are ready" : "Ready for the battle?");
+        value(d, t, 2, v.me_ready ? "NOT READY" : "READY", Ready);
+    }
+    t.y += row;
+    if (!v.error.empty()) { group(d, t, ""); cell(d, t, 3, v.error, kBad); t.y += row; }
+    if (measuring_) page_bottom_ = t.y;
+    else back_button(d, W, H, Close);      // the lobby closes; the game goes on (F9 opens it again)
 }
 
 void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)

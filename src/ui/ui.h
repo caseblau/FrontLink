@@ -111,7 +111,7 @@ public:
     bool host_versus() const { return host_versus_; }
 
     // colours (ARGB): the game's settings tables (GAME SETTINGS, CONTROLS)
-    static const u32 kDim = 0xd8202020, kPanel = 0xf8323232, kPanelEdge = 0xff4a4a4a, kTitle = 0xffd6d6d6,
+    static const u32 kBackdrop = 0xf2393939, kPanel = 0xf8323232, kPanelEdge = 0xff4a4a4a, kTitle = 0xffd6d6d6,
                      kOpen = 0xff2d4a2d, kClosed = 0xff2b2b5c, kHeaderHot = 0xff38385f, kCell = 0xff393930,
                      kBox = 0xff26271f, kBoxEdge = 0xff6c7044, kBoxHot = 0xff33352b, kBoxEdgeHot = 0xffb9bf6c,
                      kText = 0xffe4e4e4, kGroup = 0xffa6a6a6, kGood = 0xff8fd18a, kBad = 0xffff8a70,
@@ -128,7 +128,10 @@ private:
     void cell(IDraw &d, const Table &t, int col, const std::string &label, u32 colour = kText, bool wide = false);
     bool value(IDraw &d, const Table &t, int col, const std::string &label, Action a, u64 arg = 0, u32 colour = kText);
     void field_value(IDraw &d, const Table &t, int col, Field f, const char *ghost, double now);
-    bool footer_button(IDraw &d, const Table &t, int slot, const std::string &label, Action a);
+    // the game's way back from its pages: a small door-and-arrow icon in the screen's bottom left corner
+    bool back_button(IDraw &d, float W, float H, Action a);
+    // a page drawn once with nothing shown, to find where its rows end: the panel then ends there, as the game's
+    void measure_page(IDraw &d, float W, float H, const UiView &v, double now);
     void tip(IDraw &d, float W, float H, const std::string &s);
     bool button(IDraw &d, float x, float y, float w, float h, const std::string &label, Action a, u64 arg = 0, float size = 26);
     bool over(float x, float y, float w, float h) const { return mx_ >= x && mx_ < x + w && my_ >= y && my_ < y + h; }
@@ -151,6 +154,8 @@ private:
     u64 pending_arg_ = 0;
     Field pending_field_ = NoField;
     double block_until_ = 0, chat_closed_at_ = -10, now_ = 0, lobby_at_ = 0;
+    float page_bottom_ = 0;           // where the open page's rows end (0: not measured)
+    bool measuring_ = false;
     bool docked_ = false, panel_hot_ = false, entry_hot_ = false, truce_hot_ = false, problem_seen_ = false;
     float panel_[4] = {}, truce_[4] = {};
     std::vector<SteamHost> shown_hosts_;

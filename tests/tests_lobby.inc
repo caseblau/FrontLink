@@ -182,6 +182,17 @@ struct UiDriver {
         idle();           // the action runs in the next frame
         return true;
     }
+    void click_at(float x, float y)
+    {
+        UiInput i;
+        i.mx = x;
+        i.my = y;
+        i.down = true;
+        step(i);
+        i.down = false;
+        step(i);
+        idle();
+    }
 };
 
 static void test_overlay_ui()
@@ -192,6 +203,10 @@ static void test_overlay_ui()
     d.idle();
     CHECK(d.last.find("MULTIPLAYER") && d.ui.screen() == Ui::None && !d.ui.blocks_input());
     CHECK(d.click("MULTIPLAYER") && d.ui.screen() == Ui::Main && d.ui.blocks_input());
+    CHECK(!d.last.find("BACK"));                        // as the game's pages: no BACK in the panel...
+    d.click_at(15, 1080 - 15);                          // ...but the icon in the bottom left corner
+    CHECK(d.ui.screen() == Ui::None);
+    CHECK(d.click("MULTIPLAYER") && d.ui.screen() == Ui::Main);
 
     // the page as the game's CONTROLS: two sections, HOST GAME open
     CHECK(d.last.find("HOST GAME") && d.last.find("JOIN GAME") && d.last.find("Game type") && !d.last.find("CONNECT"));

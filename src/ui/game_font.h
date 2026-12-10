@@ -17,6 +17,9 @@ struct GameFont {
     static const int kRowH = 64, kFirst = 0x21, kLast = 0x5f;
     // the pen moves this much per letter (of the line height): the game's menu, measured at 1600 lines
     static constexpr float kAdvance = 31.5f / 64;
+    // and draws each letter this much larger than it stands in the texture (its 'M' 36 px wide at 1600 lines, the
+    // texture's 28; capitals 34 px high, not 28), so the letters nearly touch
+    static constexpr float kInk = 1.25f;
     int w = 0, h = 0;
     std::vector<u32> pixels;          // ARGB: white, alpha = the ink
     u16 x0[kLast - kFirst + 1] = {}, x1[kLast - kFirst + 1] = {};      // each letter's columns (inclusive)

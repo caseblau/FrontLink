@@ -660,11 +660,11 @@ void Overlay::typed(float x, float y, float px, u32 argb, const std::string &s)
     std::string cp = to_font_codepage(s, &lossy);
     void *tex = lossy ? nullptr : p.typer_texture();
     if (!tex || !p.typer.covers(cp)) { IDraw::typed(x, y, px, argb, s); return; }
-    float k = px / GameFont::kRowH, adv = px * GameFont::kAdvance;
+    float k = px * GameFont::kInk / GameFont::kRowH, adv = px * GameFont::kAdvance, top = y - px * (GameFont::kInk - 1) / 2;
     for (size_t i = 0; i < cp.size(); i++) {
         int sx, sy, sw;
         if (!p.typer.glyph((u8)cp[i], sx, sy, sw)) continue;
-        Impl::Quad q = { x + i * adv + (adv - sw * k) / 2, y, sw * k, GameFont::kRowH * k, argb, tex };
+        Impl::Quad q = { x + i * adv + (adv - sw * k) / 2, top, sw * k, GameFont::kRowH * k, argb, tex };
         q.u0 = (float)sx / p.typer.w;
         q.v0 = (float)sy / p.typer.h;
         q.u1 = (float)(sx + sw) / p.typer.w;
