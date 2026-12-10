@@ -3,6 +3,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <cstdio>
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 namespace fl {
@@ -214,6 +216,104 @@ MadePattern make_pattern(const ModuleImage &img, u32 rva, size_t max_len, size_t
         }
     }
     m.why = best.empty() ? "too little fixed code at the site" : "no pattern up to the limits matches only once";
+    return m;
+}
+
+// the size of the immediate after a [rip + disp32] operand, by opcode (op2: after 0F)
+static u32 imm_after(const u8 *op, bool two_byte, bool size16, u8 modrm)
+{
+    u8 o = *op;
+    if (two_byte) return (o == 0xC2 || o == 0xC6) ? 1 : 0;
+    switch (o) {
+    case 0x80: case 0x83: case 0xC6: case 0x6B: return 1;
+    case 0x81: case 0xC7: case 0x69: return size16 ? 2 : 4;
+    case 0xF6: return ((modrm >> 3) & 7) <= 1 ? 1 : 0;
+    case 0xF7: return ((modrm >> 3) & 7) <= 1 ? (size16 ? 2 : 4) : 0;
+    }
+    return 0;
+}
+
+std::vector<CodeRef> find_refs(const ModuleImage &img, u32 lo, u32 hi, size_t max_refs)
+{
+    std::vector<CodeRef> out;
+    const u8 *b = img.bytes.data();
+    for (const ModuleImage::Range &r : img.code) {
+        if ((size_t)r.rva + r.size > img.bytes.size() || r.size < 8) continue;
+        for (u32 q = r.rva + 3; q + 4 <= r.rva + r.size; q++) {
+            i32 disp;
+            memcpy(&disp, b + q, 4);
+            u32 end = 0;
+            u8 m = b[q - 1];
+            if (m == 0xE8 || m == 0xE9 || (b[q - 2] == 0x0F && (m & 0xF0) == 0x80)) end = q + 4;
+            else if ((m & 0xC7) == 0x05) {
+                bool two = b[q - 3] == 0x0F && modrm_op2(b[q - 2]);
+                if (!two && !modrm_op1(b[q - 2])) continue;
+                const u8 *op = b + q - 2;
+                const u8 *pre = op - (two ? 2 : 1);              // before the opcode: REX, then 66
+                if ((*pre & 0xF0) == 0x40) pre--;
+                end = q + 4 + imm_after(op, two, *pre == 0x66, m);
+            } else continue;
+            i64 target = (i64)end + disp;
+            if (target < lo || target > hi) continue;
+            out.push_back({ q, end, (u32)target });
+            if (out.size() >= max_refs) return out;
+        }
+    }
+    return out;
+}
+
+bool ref_target(const u8 *bytes, size_t size, u32 hit, i64 at, i64 end, i64 add, u32 &out)
+{
+    if (at < 0 || (size_t)hit + at + 4 > size) return false;
+    i32 disp;
+    memcpy(&disp, bytes + hit + at, 4);
+    i64 t = (i64)hit + end + disp + add;
+    if (t < 0 || (size_t)t >= size) return false;
+    out = (u32)t;
+    return true;
+}
+
+MadeRef make_ref_pattern(const ModuleImage &img, u32 rva, int near_bytes)
+{
+    MadeRef m;
+    u32 lo = rva > (u32)near_bytes ? rva - near_bytes : 0, hi = rva + near_bytes;
+    std::vector<CodeRef> refs = find_refs(img, lo, hi);
+    if (refs.empty()) { m.why = "no code points at it"; return m; }
+    // the ones pointing exactly at the site first, then by how near
+    std::stable_sort(refs.begin(), refs.end(), [&](const CodeRef &a, const CodeRef &b) {
+        return std::llabs((i64)a.target - rva) < std::llabs((i64)b.target - rva);
+    });
+    const u8 *b = img.bytes.data();
+    size_t tried = 0;
+    for (const CodeRef &r : refs) {
+        if (++tried > 256) break;
+        // inside the function: not before the padding ahead of it, nor past the padding after it (two int3 in a row)
+        u32 first = r.field, last = r.end;
+        while (first > 0 && r.field - first < 48 && !(b[first - 1] == 0xCC && first >= 2 && b[first - 2] == 0xCC)) first--;
+        while (last < img.bytes.size() && last - r.end < 48 && !(b[last] == 0xCC && last + 1 < img.bytes.size() && b[last + 1] == 0xCC)) last++;
+        for (u32 back = 0; back <= 48; back += 8) {
+            u32 start = r.field - (std::min)(back, r.field - first);
+            if (back && start == r.field - (std::min)(back - 8, r.field - first)) break;     // no further back to go
+            u32 need = r.end - start;
+            u32 room = last > start ? last - start : 0;
+            for (u32 len = (std::min)(need + 4, room); len >= need && len <= need + 48; len = len >= room ? need + 49 : (std::min)(len + 4, room)) {
+                if (!in_code(img, start, (size_t)start + len)) break;
+                std::vector<int> p = pattern_from(img.bytes.data() + start, len);
+                for (u32 k = 0; k < 4; k++) p[r.field - start + k] = -1;
+                if (fixed_bytes(p) < 12) continue;
+                std::vector<u32> hits = scan_image(img, p, 2);
+                if (hits.size() == 1 && hits[0] == start) {
+                    m.ok = true;
+                    m.text = pattern_text(p);
+                    m.at = r.field - start;
+                    m.end = r.end - start;
+                    m.add = (i64)rva - r.target;
+                    return m;
+                }
+            }
+        }
+    }
+    m.why = "no unique pattern around the " + std::to_string(refs.size()) + " places that point at it";
     return m;
 }
 

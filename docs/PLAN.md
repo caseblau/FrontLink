@@ -9,10 +9,13 @@ operations are ported and tested (9177 checks, and the installer's own tests). N
 The Steam beta build `public_beta-27168147` (base_shell stamp `0x6b1422b1`, base_main `0x6b14229c`, 5 Dec 2026) is not
 in `offsets/gtmf.ini`, so FrontLink stays out of the game and the installer refuses it.
 
-- Run `build\make_patterns.exe <game folder> <build label> --write` on a **supported** build's files (Steam: Betas →
-  None, see idea 1 below). It fills `pattern.<layout>` for every code site in gtmf.ini.
-- After that, FrontLink finds its sites in the new build by itself (`auto_unknown_build`). Check it with `--status`
-  and a short battle; then add a `[build]` section for it and list it in `release.json`, so the installer takes it.
+- Done (10 Dec 2026): the patterns for all 78 code sites are in gtmf.ini, made from the default branch's files
+  (public_beta-26834468). 59 match the site's own code; 19 (vtables, globals, constants, and two look-alike
+  functions) match the code that points at the site. `make_patterns --check` finds all 78 at the database's own
+  addresses, also with the fallback layout an unknown build gets.
+- Next: on the beta build, `build\make_patterns.exe <game folder> --check <label>` says whether FrontLink would run
+  there by itself, and prints the `[build]` section and rva lines for it. Then a short battle; then list it in
+  `release.json`, so the installer takes it.
   (The installer still refuses builds that release.json doesn't list: an unknown build is for testing until checked.)
 
 ## 2. Test in the real game
@@ -83,8 +86,8 @@ What other multiplayer and co-op mods for single-player games do, against FrontL
    FrontLinkSetup". When two players' versions differ, name the version each has.
 
 State of these (10 Dec 2026): all six are written and tested, except what needs the outside world:
-1. `src/engine/patterns.cpp` (scanner, pattern maker), `tools/make_patterns.cpp`, `GameDb::try_patterns`. The
-   patterns themselves still need a supported build's files.
+1. `src/engine/patterns.cpp` (scanner, pattern maker, references), `tools/make_patterns.cpp` (make, `--check`),
+   `GameDb::try_patterns`; all 78 sites have patterns.
 2. `LICENSE` (0BSD) and the SignPath step in `.github/workflows/release.yml`; needs the SignPath sign-up.
 3. `src/engine/crash_dump.cpp`: `out\frontlink_crash_<program>_<date>_<pid>.dmp` (about 40 KB), the last 5 kept;
    `[log] crash_dumps = 0` turns it off.

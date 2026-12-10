@@ -74,6 +74,57 @@ static void test_patterns()
     CHECK(!me.ok && !me.why.empty());
     CHECK(!make_pattern(a, 0x20).ok);                                 // not in the code
 
+    // data: a vtable at 0xF800 (outside the code), found by the constructor's lea rax, [rip + vtable]
+    {
+        ModuleImage v;
+        v.bytes.assign(0x10000, 0);
+        fill_random(v.bytes, 21);
+        v.code.push_back({ 0x1000, 0xE000 });
+        auto ctor = [](u32 at, u32 vtable, u8 tag) {
+            std::vector<u8> c = { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x8D, 0x05 };       // mov [rsp+8], rbx; lea rax, [rip+..]
+            i32 d = (i32)vtable - (i32)(at + 12);
+            for (int i = 0; i < 4; i++) c.push_back((u8)(d >> (8 * i)));
+            c.insert(c.end(), { 0x48, 0x89, 0x01, 0xC7, 0x41, 0x10, tag, 0x00, 0x00, 0x00, 0xC3, 0xCC, 0xCC });   // mov [rcx], rax; mov [rcx+10h], tag; ret
+            return c;
+        };
+        put_bytes(v, 0x3000 - 2, { 0xCC, 0xCC });
+        put_bytes(v, 0x3000, ctor(0x3000, 0xF800, 7));
+        put_bytes(v, 0x9000 - 2, { 0xCC, 0xCC });
+        put_bytes(v, 0x9000, ctor(0x9000, 0xF900, 7));                // the same code for another class
+        put_bytes(v, 0xA000 - 2, { 0xCC, 0xCC });
+        put_bytes(v, 0xA000, ctor(0xA000, 0xF800, 9));                // another constructor of the same class
+        CHECK(!make_pattern(v, 0xF800).ok);
+        std::vector<CodeRef> refs = find_refs(v, 0xF800, 0xF800);
+        CHECK(refs.size() >= 2);
+        MadeRef r = make_ref_pattern(v, 0xF800);
+        printf("  data by the code pointing at it: %s (at %lld, end %lld)\n", r.ok ? r.text.c_str() : r.why.c_str(), r.at, r.end);
+        CHECK(r.ok && r.add == 0 && r.text.find("CC") == std::string::npos);
+        // the next build: the vtable and the code moved
+        ModuleImage w = v;
+        fill_random(w.bytes, 77);
+        put_bytes(w, 0x4400 - 2, { 0xCC, 0xCC });
+        put_bytes(w, 0x4400, ctor(0x4400, 0xF100, 7));
+        put_bytes(w, 0x9300 - 2, { 0xCC, 0xCC });
+        put_bytes(w, 0x9300, ctor(0x9300, 0xF200, 7));
+        put_bytes(w, 0xB000 - 2, { 0xCC, 0xCC });
+        put_bytes(w, 0xB000, ctor(0xB000, 0xF100, 9));
+        std::vector<u32> h = scan_image(w, parse_pattern(r.text));
+        u32 found = 0;
+        CHECK(h.size() == 1 && ref_target(w.bytes.data(), w.bytes.size(), h[0], r.at, r.end, r.add, found) && found == 0xF100);
+        // pointing into it: the second element of an array at 0xF400
+        put_bytes(v, 0x5000, { 0x8B, 0x05, 0, 0, 0, 0, 0x83, 0xF8, 0x05, 0x0F, 0x8F, 0x10, 0x20, 0x30, 0x40, 0xC3 });
+        i32 d4 = 0xF404 - (0x5000 + 6);
+        memcpy(v.bytes.data() + 0x5002, &d4, 4);
+        MadeRef ra = make_ref_pattern(v, 0xF400);
+        CHECK(ra.ok && ra.add == -4);
+        // an immediate after the operand counts toward the instruction's end: cmp dword [rip+..], 5
+        put_bytes(v, 0x6000, { 0x83, 0x3D, 0, 0, 0, 0, 0x05, 0x74, 0x03, 0x90, 0x90, 0xC3 });
+        i32 d6 = 0xF600 - (0x6000 + 7);
+        memcpy(v.bytes.data() + 0x6002, &d6, 4);
+        std::vector<CodeRef> imm = find_refs(v, 0xF600, 0xF600);
+        CHECK(imm.size() == 1 && imm[0].end == 0x6007);
+    }
+
     // A real module: this test program. Its function's pattern, then a database that does not know this "build".
     HMODULE self = GetModuleHandleA(nullptr);
     ModuleImage me_img;
@@ -107,6 +158,22 @@ static void test_patterns()
     GameDb wrong;
     wrong.load_text((ini + "expect = 0F 0B\n").c_str());
     CHECK(!wrong.detect(false));
+    // a site found by the code pointing at it: this program's call of scan_image just above
+    {
+        std::vector<CodeRef> calls = find_refs(me_img, rva, rva);
+        MadeRef rc = make_ref_pattern(me_img, rva);
+        printf("  scan_image by a call of it: %s (%zu calls)\n", rc.ok ? "pattern made" : rc.why.c_str(), calls.size());
+        CHECK(rc.ok);
+        std::string by_ref = std::string("[database]\nfallback_layout = t\n[layout.t]\nx = 1\n[code.probe]\nmodule = ") + exe +
+                             "\nref_pattern.t = " + rc.text + "\nref_at.t = " + std::to_string(rc.at) + "\nref_end.t = " + std::to_string(rc.end) +
+                             "\nref_add.t = " + std::to_string(rc.add) + "\n";
+        GameDb dr;
+        dr.load_text(by_ref.c_str());
+        CHECK(dr.detect(false) && dr.code("probe").address == (u8 *)(void *)&scan_image && dr.code("probe").from_pattern);
+        GameDb dw;                                                     // checked against the expected bytes too
+        dw.load_text((by_ref + "expect = 0F 0B\n").c_str());
+        CHECK(!dw.detect(false));
+    }
 }
 
 static void test_crash_dumps()

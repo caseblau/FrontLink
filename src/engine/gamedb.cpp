@@ -227,9 +227,31 @@ CodeSite GameDb::code(const char *name) const
             return site;
         }
         site.problem = hits.empty() ? "pattern not found" : "pattern matches more than once";
-    } else if (site.problem.empty()) {
-        site.problem = "no address for this build and no pattern";
     }
+    // 3. the code that points at it (data, or a function whose own code is not unique): patterns.h, make_ref_pattern
+    std::vector<int> ref = parse_pattern(per_build(sec, "ref_pattern"));
+    if (!ref.empty()) {
+        std::vector<u8 *> hits = scan_module(base, ref, 2);
+        u32 target = 0;
+        if (hits.size() == 1 &&
+            ref_target(base, image_size, (u32)(hits[0] - base), _strtoi64(per_build(sec, "ref_at").c_str(), nullptr, 0),
+                       _strtoi64(per_build(sec, "ref_end").c_str(), nullptr, 0), _strtoi64(per_build(sec, "ref_add").c_str(), nullptr, 0),
+                       target)) {
+            if (!expect.empty() && ((size_t)target + expect.size() > image_size || !bytes_match(base + target, expect))) {
+                site.problem = "found by the code pointing at it, but not the expected code there";
+                return site;
+            }
+            site.address = base + target;
+            site.from_pattern = true;
+            site.problem.clear();
+            FL_INFO("gamedb: %s found by the code pointing at it, at %s+0x%x", name, mod.c_str(), target);
+            return site;
+        }
+        site.problem = hits.size() == 1 ? "the code pointing at it points outside the module"
+                       : hits.empty()   ? "the code pointing at it not found"
+                                        : "the code pointing at it matches more than once";
+    }
+    if (pattern.empty() && ref.empty() && site.problem.empty()) site.problem = "no address for this build and no pattern";
     return site;
 }
 

@@ -40,7 +40,8 @@ These parts are right, and FrontLink keeps them:
 ```
 engine/plugin.cpp        GetFactory3, the i_network object, pipeline callbacks -> Runtime
 engine/gamedb.*          build detection, layout fields, code sites (rva / pattern), from offsets/gtmf.ini
-engine/patterns.*        byte-pattern scanning and making (wildcarded rel32 / RIP-relative); tools/make_patterns
+engine/patterns.*        byte patterns: scanning, making (rel32 / RIP-relative wildcarded), and finding data by the code
+                         that points at it; tools/make_patterns makes them and checks a build
 engine/crash_dump.*      small minidumps in out\ when the game crashes in or under FrontLink code
 engine/update_check.*    "a newer FrontLink is out": GitHub's latest release, at most once a day
 hook/hooks.*             Feature transactions: detour, vtable slot, import; report; restore
@@ -505,7 +506,7 @@ After a battle a joining game comes back to its menu and gets the next copy from
 * **Interest management for versus** (done): `TransformSystem::shown_to` leaves out an enemy the receiving player's side
   has not spotted (SightSystem::other_sees, which counts 20 s after losing sight). His game keeps the unit where it
   was last seen. Anti-wallhack by construction. Before the first sight list everything is sent.
-* **Byte patterns for unknown builds** (done, patterns still to fill): with `[database] auto_unknown_build` (default on),
+* **Byte patterns for unknown builds** (done; all 78 sites, made from public_beta-26834468): with `[database] auto_unknown_build` (default on),
   an unknown build runs when every code site of every loaded module has a pattern that matches exactly once and its
   expect bytes; otherwise FrontLink stays out. Field offsets come from `fallback_layout`.
 * **Host migration** is out of scope: the host's simulation is the truth.

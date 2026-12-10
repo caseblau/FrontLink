@@ -50,4 +50,21 @@ struct MadePattern {
 // that starts before the site. At least 12 bytes of it must be fixed.
 MadePattern make_pattern(const ModuleImage &img, u32 rva, size_t max_len = 128, size_t max_back = 64);
 
+// A site found through code that points at it: for data (a vtable, a global, a constant) and for a function whose own
+// code is not unique. The pattern matches the pointing instruction (a call / jmp rel32, or a [rip + disp32] operand)
+// with what is around it; the site is   hit + end + (i32 at hit + at) + add   (add: when the code points a little off
+// the site, as into an array).
+struct MadeRef {
+    bool ok = false;
+    std::string text;
+    i64 at = 0, end = 0, add = 0;
+    std::string why;
+};
+MadeRef make_ref_pattern(const ModuleImage &img, u32 rva, int near_bytes = 64);
+// Every place in the code that points within [lo, hi]: the rel32 / disp32 field, the instruction's end, the target.
+struct CodeRef { u32 field, end, target; };
+std::vector<CodeRef> find_refs(const ModuleImage &img, u32 lo, u32 hi, size_t max_refs = 4096);
+// Where a reference pattern hit points (false: outside the image).
+bool ref_target(const u8 *bytes, size_t size, u32 hit, i64 at, i64 end, i64 add, u32 &out);
+
 }  // namespace fl

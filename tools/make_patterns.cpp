@@ -68,23 +68,32 @@ static int check(const std::string &root, const std::string &label, std::string 
     std::vector<std::string> rvas;
     for (const std::string &sec : cfg.sections("code.")) {
         std::string mod = cfg.get_str(sec, "module");
-        std::vector<int> pattern = parse_pattern(per_build(cfg, sec, "pattern", "", layout));
-        if (pattern.empty()) { printf("  %-34s no pattern for layout %s\n", sec.c_str(), layout.c_str()); none++; continue; }
+        auto val = [&](const char *key) { return per_build(cfg, sec, key, "", layout); };
+        std::vector<int> pattern = parse_pattern(val("pattern")), ref = parse_pattern(val("ref_pattern"));
+        if (pattern.empty() && ref.empty()) { printf("  %-34s no pattern for layout %s\n", sec.c_str(), layout.c_str()); none++; continue; }
         ModuleImage *img = image(mod);
         if (!img) { printf("  %-34s %s not found\n", sec.c_str(), mod.c_str()); missing++; continue; }
-        i64 offset = _strtoi64(per_build(cfg, sec, "pattern_offset", "", layout).c_str(), nullptr, 0);
-        std::vector<int> expect = parse_pattern(per_build(cfg, sec, "expect", "", layout));
-        std::vector<u32> hits = scan_image(*img, pattern, 2);
-        if (hits.size() != 1) {
-            printf("  %-34s %s\n", sec.c_str(), hits.empty() ? "NOT FOUND" : "MATCHES MORE THAN ONCE");
-            missing++;
-            continue;
+        std::vector<int> expect = parse_pattern(val("expect"));
+        u32 rva = 0;
+        const char *how = "";
+        if (!pattern.empty()) {
+            std::vector<u32> hits = scan_image(*img, pattern, 2);
+            if (hits.size() == 1) rva = (u32)((i64)hits[0] + _strtoi64(val("pattern_offset").c_str(), nullptr, 0));
+            else how = hits.empty() ? "NOT FOUND" : "MATCHES MORE THAN ONCE";
+        } else {
+            std::vector<u32> hits = scan_image(*img, ref, 2);
+            if (hits.size() != 1 || !ref_target(img->bytes.data(), img->bytes.size(), hits[0], _strtoi64(val("ref_at").c_str(), nullptr, 0),
+                                                _strtoi64(val("ref_end").c_str(), nullptr, 0), _strtoi64(val("ref_add").c_str(), nullptr, 0), rva))
+                how = hits.empty() ? "NOT FOUND (by the code pointing at it)" : hits.size() > 1 ? "MATCHES MORE THAN ONCE (code pointing at it)" : "points outside the module";
         }
-        u32 rva = (u32)((i64)hits[0] + offset);
+        if (*how) { printf("  %-34s %s\n", sec.c_str(), how); missing++; continue; }
         bool same = (size_t)rva + expect.size() <= img->bytes.size();
         for (size_t i = 0; i < expect.size() && same; i++) same = expect[i] < 0 || img->bytes[rva + i] == (u8)expect[i];
         if (!same) { printf("  %-34s found at 0x%x, but not the expected code there\n", sec.c_str(), rva); missing++; continue; }
-        printf("  %-34s %s+0x%x\n", sec.c_str(), mod.c_str(), rva);
+        i64 known = label.empty() ? 0 : cfg.get_int(sec, "rva." + label, 0);
+        if (known && known != rva) { printf("  %-34s found at 0x%x, but the database has 0x%llx\n", sec.c_str(), rva, (long long)known); missing++; continue; }
+        printf("  %-34s %s+0x%x%s%s\n", sec.c_str(), mod.c_str(), rva, ref.empty() || !pattern.empty() ? "" : " (by the code pointing at it)",
+               known ? " = the database's" : "");
         char line[160];
         sprintf_s(line, "[%s]  rva.%s = 0x%x", sec.c_str(), label.c_str(), rva);
         rvas.push_back(line);
@@ -151,9 +160,8 @@ int main(int argc, char **argv)
         return p;
     };
 
-    struct Result { std::string pattern; i64 offset; };
-    std::map<std::string, Result> results;
-    int made = 0, failed = 0, skipped = 0;
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> results;     // section -> key, value
+    int made = 0, failed = 0, skipped = 0, refs = 0;
     for (const std::string &sec : cfg.sections("code.")) {
         i64 rva = cfg.get_int(sec, "rva." + build, 0);
         std::string mod = cfg.get_str(sec, "module");
@@ -165,47 +173,73 @@ int main(int argc, char **argv)
         bool same = true;
         for (size_t i = 0; i < expect.size() && same; i++) same = expect[i] < 0 || img->bytes[(size_t)rva + i] == (u8)expect[i];
         if (!same) { printf("; %s: the bytes at its address are not the expected ones - left out\n", sec.c_str()); failed++; continue; }
+        std::vector<std::pair<std::string, std::string>> kv;
         MadePattern m = make_pattern(*img, (u32)rva);
-        if (!m.ok) { printf("; %s: %s\n", sec.c_str(), m.why.c_str()); failed++; continue; }
-        results[sec] = { m.text, m.offset };
-        printf("[%s]\npattern.%s = %s\n", sec.c_str(), layout.c_str(), m.text.c_str());
-        if (m.offset) printf("pattern_offset.%s = %lld\n", layout.c_str(), (long long)m.offset);
+        if (m.ok) {
+            kv.push_back({ "pattern", m.text });
+            if (m.offset) kv.push_back({ "pattern_offset", std::to_string(m.offset) });
+        } else {
+            MadeRef r = make_ref_pattern(*img, (u32)rva);
+            if (!r.ok) { printf("; %s: %s; %s\n", sec.c_str(), m.why.c_str(), r.why.c_str()); failed++; continue; }
+            kv.push_back({ "ref_pattern", r.text });
+            kv.push_back({ "ref_at", std::to_string(r.at) });
+            kv.push_back({ "ref_end", std::to_string(r.end) });
+            if (r.add) kv.push_back({ "ref_add", std::to_string(r.add) });
+            refs++;
+        }
+        printf("[%s]\n", sec.c_str());
+        for (auto &p : kv) printf("%s.%s = %s\n", p.first.c_str(), layout.c_str(), p.second.c_str());
+        results[sec] = kv;
         made++;
     }
-    printf("; %d patterns made, %d sites without one, %d without an address for %s\n", made, failed, skipped, build.c_str());
+    printf("; %d patterns made (%d of them by the code pointing at the site), %d sites without one, %d without an address for %s\n", made, refs,
+           failed, skipped, build.c_str());
     if (!write || results.empty()) return failed ? 1 : 0;
 
     // into the file: each section's old pattern lines for this layout go, the new ones follow its last rva line
     std::ifstream in(ini);
     std::vector<std::string> lines;
-    for (std::string l; std::getline(in, l);) lines.push_back(l);
+    for (std::string l; std::getline(in, l);) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        lines.push_back(l);
+    }
     in.close();
     std::vector<std::string> out;
     std::string cur;
-    const std::string pkey = "pattern." + layout, okey = "pattern_offset." + layout;
+    size_t removed = 0;
     auto starts = [](const std::string &l, const std::string &k) {
         std::string t = trim(l);
         return t.compare(0, k.size(), k) == 0 && t.size() > k.size() && (t[k.size()] == ' ' || t[k.size()] == '=');
+    };
+    auto is_rva = [](const std::string &l) { return trim(l).compare(0, 4, "rva.") == 0; };
+    auto ours = [&](const std::string &l) {           // a line this tool writes, for this layout
+        for (const char *k : { "pattern", "pattern_offset", "ref_pattern", "ref_at", "ref_end", "ref_add" })
+            if (starts(l, std::string(k) + "." + layout)) return true;
+        return false;
     };
     for (size_t i = 0; i < lines.size(); i++) {
         const std::string &l = lines[i];
         std::string t = trim(l);
         if (!t.empty() && t[0] == '[') cur = t.substr(1, t.find(']') - 1);
         auto r = results.find(cur);
-        if (r != results.end() && (starts(l, pkey) || starts(l, okey))) continue;
+        if (r != results.end() && ours(l)) { removed++; continue; }
         out.push_back(l);
-        if (r != results.end() && starts(l, "rva.")) {
+        if (r != results.end() && is_rva(l)) {
             // the last rva line of the section: the next line is not another rva line
             size_t k = i + 1;
-            while (k < lines.size() && (starts(lines[k], pkey) || starts(lines[k], okey))) k++;
-            if (k >= lines.size() || !starts(lines[k], "rva.")) {
-                out.push_back(pkey + " = " + r->second.pattern);
-                if (r->second.offset) out.push_back(okey + " = " + std::to_string(r->second.offset));
-            }
+            while (k < lines.size() && ours(lines[k])) k++;
+            if (k >= lines.size() || !is_rva(lines[k]))
+                for (auto &p : r->second) out.push_back(p.first + "." + layout + " = " + p.second);
         }
+    }
+    size_t written = 0;
+    for (auto &r : results) written += r.second.size();
+    if (out.size() != lines.size() + written - removed) {
+        fprintf(stderr, "; not written: %zu lines would change where %zu were made - check %s\n", out.size() - lines.size() + removed, written, ini.c_str());
+        return 1;
     }
     std::ofstream o(ini, std::ios::binary);
     for (const std::string &l : out) o << l << "\n";
-    printf("; written to %s\n", ini.c_str());
+    printf("; written to %s (%zu lines)\n", ini.c_str(), written);
     return failed ? 1 : 0;
 }
