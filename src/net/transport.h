@@ -50,6 +50,7 @@ public:
     ~UdpTransport() override;
     bool open(u16 port);                     // 0: any free port
     void close();
+    bool allow_broadcast();                  // sends to 255.255.255.255 too (finding games on the LAN)
     bool send(const Address &to, const u8 *data, size_t size) override;
     int receive(Address &from, u8 *buf, size_t cap) override;
     Address local_address() const override { return local_; }

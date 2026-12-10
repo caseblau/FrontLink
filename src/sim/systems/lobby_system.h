@@ -52,6 +52,10 @@ public:
     int receiving(Session &s) const;
 
     // ---- both
+    // this game's FrontLink version, told to the host (a client) or to everyone (the host)
+    void set_version(const std::string &v) { version_ = v.substr(0, 15); }
+    // a player's FrontLink version ("" : not known - a FrontLink older than 0.4, or not said yet)
+    std::string version_of(int slot) const;
     const LobbyMsg &state() const { return state_; }
     bool ready(int slot) const { return slot >= 0 && slot < 64 && (state_.ready >> slot & 1); }
 
@@ -59,8 +63,13 @@ private:
     void send_battle(Session &s, int slot);
     void try_launch(Session &s);
 
+    void send_versions(Session &s, int slot);      // kNoSlot: to everyone
+
     LobbyMsg state_;
     bool dirty_ = false, battle_program_ = false;
+    std::string version_;
+    std::map<int, std::string> versions_;
+    bool versions_dirty_ = false, hello_dirty_ = false;
     ILauncher *launcher_ = nullptr;
     // host
     std::vector<u8> desc_;

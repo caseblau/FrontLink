@@ -9,6 +9,7 @@
 // As in MiusPlayer, an action chosen while drawing runs in the next frame's input pass, never inside the render pipeline.
 #pragma once
 #include "../core/types.h"
+#include "../net/endpoint.h"
 #include "../net/steam.h"
 #include "../sim/lobby.h"
 #include <string>
@@ -41,7 +42,21 @@ struct UiPlayer {
     std::string name, tag;           // tag: "host, Germans, ready"
     bool you = false, connected = true, ready = false;
     int ping_ms = -1;
+    int slot = -1;
+    std::string version;             // his FrontLink's ("": older than 0.4, it does not say)
 };
+
+// a game on the JOIN GAME page's list: on this network (it answered a broadcast), or a host joined before
+struct UiGame {
+    std::string address;             // what JOIN joins
+    std::string name;                // "konid (LAN)", or the address when it did not answer
+    std::string summary;             // "skirmish, together, 2/8 players, 35 ms"
+    std::string why_not;             // why JOIN is off (another version, full, closed), as the tip says it
+    std::string button = "JOIN";     // or, when off, the reason in a word: UPDATE, OTHER BUILD, CLOSED, FULL
+    bool joinable = true;
+};
+// A row of that list from a host's answer (info: nullptr when it did not answer - joining is still tried)
+UiGame describe_game(const std::string &address, const HostInfo *info, int ping_ms, bool lan, u32 my_build);
 
 struct UiChatLine { std::string name, text; double at = 0; };
 
@@ -62,6 +77,10 @@ struct UiView {
     bool steam = false;
     std::vector<SteamHost> steam_hosts;
     std::string last_address;        // what was joined last time
+    std::vector<UiGame> games;       // JOIN GAME's list (the runtime asks while that page is open)
+    bool locked = false;             // host: new players are kept out
+    bool can_invite = false;         // host: Steam's invite dialog is there
+    std::string invite;              // host: the address to give players ("85.12.40.7:1943")
     // the battle
     bool esc_menu_open = false;
     int truce = 0;                   // 0: no ceasefire to offer, 1: nobody asked, 2: I asked, 3: they asked, 4: agreed
@@ -83,6 +102,12 @@ public:
     virtual void say(const std::string &text) = 0;
     virtual void toggle_truce() = 0;
     virtual void panel_docked(bool docked) = 0;            // remembered between runs
+    // host
+    virtual void kick(int slot) { (void)slot; }
+    virtual void ban(int slot) { (void)slot; }             // kicked, and kept out
+    virtual void set_locked(bool locked) { (void)locked; }
+    virtual void steam_invite() {}                         // Steam's dialog: a friend gets an invitation to this game
+    virtual void copy_text(const std::string &s) { (void)s; }
 };
 
 class Ui {
@@ -118,7 +143,8 @@ public:
                      kTypeInk = 0xff2b2926, kTip = 0xee3a3a3a;
 
 private:
-    enum Action { NoAction, Open, Close, GoHost, GoJoin, StartHost, HostMode, HostSides, Connect, JoinSteam,
+    enum Action { NoAction, Open, Close, GoHost, GoJoin, StartHost, HostMode, HostSides, Connect, JoinSteam, JoinGame,
+                  SelectPlayer, Kick, Ban, Lock, CopyInvite, SteamInvite, Send,
                   Leave, Ready, Versus, Mode, Truce, Dock, Focus };
     // the settings table: a panel with a title, section bars, rows of label cells and value boxes in two columns
     struct Table { float x = 0, y = 0, w = 0, k = 1, bottom = 0; };
@@ -155,6 +181,8 @@ private:
     Field pending_field_ = NoField;
     double block_until_ = 0, chat_closed_at_ = -10, now_ = 0, lobby_at_ = 0;
     float page_bottom_ = 0;           // where the open page's rows end (0: not measured)
+    int selected_ = -1;               // host: the player clicked in the lobby (KICK / BAN)
+    double copied_at_ = -10;
     bool measuring_ = false;
     bool docked_ = false, panel_hot_ = false, entry_hot_ = false, truce_hot_ = false, problem_seen_ = false;
     float panel_[4] = {}, truce_[4] = {};

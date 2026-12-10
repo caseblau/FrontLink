@@ -65,6 +65,45 @@ void box(IDraw &d, float x, float y, float w, float h, float k, bool hot, bool f
 }
 }  // namespace
 
+UiGame describe_game(const std::string &address, const HostInfo *info, int ping_ms, bool lan, u32 my_build)
+{
+    UiGame g;
+    g.address = address;
+    if (!info) {
+        g.name = address;
+        g.summary = "no answer: not hosting now, or an older FrontLink";
+        return g;
+    }
+    g.name = (info->name.empty() ? address : info->name) + (lan ? "  (this network)" : "  " + address);
+    const char *modes[3] = { "skirmish", "custom mission", "operation" };
+    g.summary = std::string(modes[info->mode % 3]) + (info->versus ? ", versus" : ", together") + ", " +
+                std::to_string(info->players) + "/" + std::to_string(info->max_players) + " players";
+    if (ping_ms >= 0) g.summary += ", " + std::to_string(ping_ms) + " ms";
+    if (info->in_battle) g.summary += ", in a battle";
+    if (info->password) g.summary += ", password";
+    if (info->protocol != kProtocolVersion) {
+        g.joinable = false;
+        g.button = "UPDATE";
+        g.why_not = info->protocol > kProtocolVersion
+                        ? "The host has a newer FrontLink" + (info->version.empty() ? std::string() : " (" + info->version + ")") +
+                              ": run FrontLinkSetup.exe to update"
+                        : "The host has an older FrontLink: the host needs to update";
+    } else if (my_build && info->build && info->build != my_build) {
+        g.joinable = false;
+        g.button = "OTHER BUILD";
+        g.why_not = "The host's game is a different build (a Steam beta branch?)";
+    } else if (info->locked) {
+        g.joinable = false;
+        g.button = "CLOSED";
+        g.why_not = "The host has closed this game to new players";
+    } else if (info->max_players && info->players >= info->max_players) {
+        g.joinable = false;
+        g.button = "FULL";
+        g.why_not = "The game is full";
+    }
+    return g;
+}
+
 void Ui::open(const UiView &v)
 {
     screen_ = v.role == UiView::None ? Main : Lobby;
@@ -110,15 +149,17 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
         focus_ = Port;
         message_ = v.error;
     }
-    if (focus_ == Chat && !(v.battle_program && v.connected)) focus_ = NoField;
+    if (focus_ == Chat && !((v.battle_program || screen_ == Lobby) && v.connected)) focus_ = NoField;
 
     for (int k : in.keys) {
         if (focus_ == Chat) {
             if (k == kEnter) {
                 if (!fields_[Chat].empty()) act.say(fields_[Chat]);
                 fields_[Chat].clear();
-                focus_ = NoField;
-                chat_closed_at_ = now;
+                if (screen_ != Lobby) {               // (in the lobby the line stays open for the next)
+                    focus_ = NoField;
+                    chat_closed_at_ = now;
+                }
             } else if (k == kEsc) {
                 fields_[Chat].clear();
                 focus_ = NoField;
@@ -143,6 +184,7 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
         case kEnter:
             if (screen_ == Main) run(StartHost, 0, v, act, now);
             else if (screen_ == Join) run(Connect, 0, v, act, now);
+            else if (screen_ == Lobby && v.connected) focus_ = Chat;
             else if (screen_ == None && v.battle_program && v.connected && now - chat_closed_at_ > 0.3) focus_ = Chat;
             break;
         case kTab:
@@ -213,10 +255,39 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
         message_.clear();
         break;
     }
+    case JoinGame:
+        if (arg >= v.games.size() || !v.games[(size_t)arg].joinable) break;
+        act.join(v.games[(size_t)arg].address, fields_[Password]);
+        screen_ = Lobby;
+        lobby_at_ = now;
+        focus_ = NoField;
+        message_.clear();
+        break;
+    case SelectPlayer: selected_ = selected_ == (int)arg ? -1 : (int)arg; break;
+    case Kick:
+    case Ban:
+        if (selected_ > 0) {
+            if (a == Kick) act.kick(selected_);
+            else act.ban(selected_);
+        }
+        selected_ = -1;
+        break;
+    case Lock: act.set_locked(!v.locked); break;
+    case CopyInvite:
+        act.copy_text(v.invite);
+        copied_at_ = now;
+        break;
+    case SteamInvite: act.steam_invite(); break;
+    case Send:
+        if (!fields_[Chat].empty()) act.say(fields_[Chat]);
+        fields_[Chat].clear();
+        focus_ = Chat;
+        break;
     case Leave:
         act.leave();
         screen_ = Main;
         focus_ = Port;
+        selected_ = -1;
         break;
     case Ready: act.set_ready(!v.me_ready); break;
     case Versus: act.set_versus(!v.versus); break;
@@ -485,6 +556,19 @@ void Ui::draw_menu(IDraw &d, float W, float H, const UiView &v, double now)
             value(d, t, 2, "JOIN", JoinSteam, h.id);
             t.y += row;
         }
+        group(d, t, "games");
+        if (v.games.empty()) {
+            cell(d, t, 3, "No game found on this network, and no host joined before. Join by address above.", kGroup);
+            t.y += row;
+        }
+        for (size_t i = 0; i < v.games.size() && i < 8; i++) {
+            const UiGame &g = v.games[i];
+            cell(d, t, 1, g.name, kText, true);
+            cell(d, t, 2, g.summary, g.joinable ? kText : kGroup);
+            value(d, t, 2, g.button, g.joinable ? JoinGame : NoAction, i, g.joinable ? kText : kBad);
+            if (last_hot_) tip_ = g.summary + (g.joinable ? ". Click to join (with the password above, if it needs one)" : ". " + g.why_not);
+            t.y += row;
+        }
     }
     if (!message_.empty()) { group(d, t, ""); cell(d, t, 3, message_, kBad); t.y += row; }
     if (measuring_) page_bottom_ = t.y;
@@ -493,7 +577,6 @@ void Ui::draw_menu(IDraw &d, float W, float H, const UiView &v, double now)
 
 void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
 {
-    (void)now;
     static const char *const kModes[3] = { "Skirmish", "Custom mission", "Operation" };
     Table t = table(d, W, H, std::string("MULTIPLAYER LOBBY - ") + kModes[(int)v.mode % 3]);
     float row = kRow * t.k;
@@ -507,14 +590,32 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
         const UiPlayer &p = v.players[i];
         d.rect(t.x + (kGroupR / 2 - 7) * t.k, t.y + (kRow / 2 - 7) * t.k, 14 * t.k, 14 * t.k,
                p.connected ? kPlayerColours[i % 5] : 0xff8a8276);
+        bool pick = host && p.slot > 0;
+        bool hot = pick && over(t.x + kLabel1 * t.k, t.y, (kBox1 - kLabel1) * t.k, row);
         cell(d, t, 1, p.name, p.you ? 0xffffffff : kText);
+        if (pick && (hot || selected_ == p.slot)) d.rect(t.x + kLabel1 * t.k, t.y + row - 3 * t.k, (kBox1 - 2 - kLabel1) * t.k, 2 * t.k, kBoxEdgeHot);
+        if (hot) {
+            tip_ = "Click: KICK or BAN " + p.name;
+            if (clicked_) { pending_ = SelectPlayer; pending_arg_ = (u64)p.slot; clicked_ = false; }
+        }
         const char *state = i == 0 ? (v.host_in_battle ? "in the battle" : "hosts") : p.ready ? "READY" : "not ready";
         value(d, t, 1, state, NoAction, 0, (i == 0 || p.ready) ? kGood : kBad);
-        cell(d, t, 2, p.tag);
+        std::string tag = p.tag;
+        if (p.connected) tag += (tag.empty() ? "" : ", ") + (p.version.empty() ? std::string("an older FrontLink") : "FrontLink " + p.version);
+        cell(d, t, 2, tag);
         value(d, t, 2, p.ping_ms >= 0 ? std::to_string(p.ping_ms) + " ms" : "-", NoAction);
         t.y += row;
     }
     if (host && v.players.size() <= 1) { cell(d, t, 3, "Waiting for players: they join by your address or as your Steam friends.", kGroup); t.y += row; }
+    for (const UiPlayer &p : v.players) {
+        if (!host || p.slot != selected_ || selected_ <= 0) continue;
+        group(d, t, "player");
+        cell(d, t, 1, p.name + ": out of this game");
+        value(d, t, 1, "KICK", Kick);
+        cell(d, t, 2, "out, and kept out");
+        value(d, t, 2, "BAN", Ban, 0, kBad);
+        t.y += row;
+    }
 
     section(d, t, "GAME", true, NoAction);
     cell(d, t, 1, "Game type");
@@ -525,7 +626,24 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
     if (last_hot_ && host) tip_ = "Together: every player on one side. Versus: players on both sides";
     t.y += row;
     if (!v.place.empty()) { group(d, t, "battle"); cell(d, t, 3, v.place); t.y += row; }
-    if (host && !v.where.empty()) { group(d, t, "address"); cell(d, t, 3, v.where); t.y += row; }
+    if (host) {
+        group(d, t, "access");
+        cell(d, t, 1, "New players");
+        value(d, t, 1, v.locked ? "Kept out" : "Welcome", Lock, 0, v.locked ? kBad : kText);
+        if (last_hot_) tip_ = "Click to close the game to new players, or open it again (a player who drops still comes back)";
+        cell(d, t, 2, v.can_invite ? "A Steam friend" : "");
+        if (v.can_invite) value(d, t, 2, "INVITE", SteamInvite);
+        t.y += row;
+    }
+    if (host && !v.where.empty()) {
+        group(d, t, "address");
+        cell(d, t, 4, v.where);
+        if (!v.invite.empty()) {
+            value(d, t, 2, now - copied_at_ < 2 ? "COPIED" : "COPY", CopyInvite);
+            if (last_hot_) tip_ = "Copies " + v.invite + ": paste it to the players";
+        }
+        t.y += row;
+    }
     if (!v.status.empty()) { group(d, t, "now"); cell(d, t, 3, v.status); t.y += row; }
     if (v.receiving >= 0) {
         char s[64];
@@ -539,6 +657,26 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
     cell(d, t, 3, host ? "Close this, set the battle up on the game's own screens and press its start: every player's game starts it."
                        : "The host sets the battle up; your game starts it when the host does.", kGroup);
     t.y += row;
+
+    if (v.connected) {
+        section(d, t, "CHAT", true, NoAction);
+        size_t first = v.chat.size() > 5 ? v.chat.size() - 5 : 0;
+        for (size_t i = first; i < v.chat.size(); i++) {
+            group(d, t, "");
+            cell(d, t, 3, v.chat[i].name + ": " + v.chat[i].text);
+            t.y += row;
+        }
+        group(d, t, "say");
+        float bx = t.x + kLabel1 * t.k, by = t.y + 2 * t.k, bw = (kBox2 - 2 - kLabel1) * t.k, bh = (kRow - 4) * t.k, px = 17.5f * t.k;
+        bool typing = focus_ == Chat, hot = over(bx, by, bw, bh);
+        box(d, bx, by, bw, bh, t.k, hot, typing);
+        const std::string &s = fields_[Chat];
+        if (s.empty() && !typing) d.text(bx + 8 * t.k, by + bh / 2 - px * 0.62f, px, false, 0xff8a8a80, "Enter, then type to the other players");
+        else d.text(bx + 8 * t.k, by + bh / 2 - px * 0.62f, px, false, kText, s + (typing && fmod(now, 1.0) < 0.5 ? "_" : ""));
+        if (hot && clicked_) { pending_ = Focus; pending_field_ = Chat; clicked_ = false; }
+        value(d, t, 2, "SEND", Send);
+        t.y += row;
+    }
 
     group(d, t, "session");
     cell(d, t, 1, host ? "End the game for every player" : "Leave the game");

@@ -84,6 +84,10 @@ public:
     virtual void announce(const std::string &what) = 0;       // "": not hosting any more
     virtual std::vector<SteamHost> hosts() = 0;               // friends in this game hosting a FrontLink game of ours
     virtual bool take_join_request(u64 &host) = 0;            // the player chose "Join game" on a friend in Steam
+    // the host: Steam's overlay dialog to invite friends; one who accepts is started (or, already playing, joins) as
+    // by "Join game". False: not there (an older Steam, the overlay off, not hosting)
+    virtual bool can_invite() { return false; }
+    virtual bool invite() { return false; }
 };
 
 // The rich-presence texts. Key "frontlink": "<protocol version> <what>", so a friend with another FrontLink version is

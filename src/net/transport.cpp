@@ -147,6 +147,12 @@ void UdpTransport::close()
     sock_ = (uintptr_t)INVALID_SOCKET;
 }
 
+bool UdpTransport::allow_broadcast()
+{
+    BOOL on = TRUE;
+    return (SOCKET)sock_ != INVALID_SOCKET && setsockopt((SOCKET)sock_, SOL_SOCKET, SO_BROADCAST, (const char *)&on, sizeof on) == 0;
+}
+
 bool UdpTransport::send(const Address &to, const u8 *data, size_t size)
 {
     if ((SOCKET)sock_ == INVALID_SOCKET || to.kind != Address::IPv4) return false;

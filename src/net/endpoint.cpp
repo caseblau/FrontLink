@@ -4,19 +4,24 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
+#include <algorithm>
 #include <cstring>
 
 #pragma comment(lib, "bcrypt.lib")
 
 namespace fl {
 
-enum PacketType : u8 { PK_CONNECT_REQUEST = 1, PK_CHALLENGE, PK_CHALLENGE_RESPONSE, PK_ACCEPT, PK_REJECT, PK_DATA, PK_DISCONNECT };
+enum PacketType : u8 { PK_CONNECT_REQUEST = 1, PK_CHALLENGE, PK_CHALLENGE_RESPONSE, PK_ACCEPT, PK_REJECT, PK_DATA, PK_DISCONNECT,
+                       PK_INFO_REQUEST, PK_INFO };
 
 static const size_t kHeader = 4 + 1;                 // crc + type
 static const size_t kDataHeader = kHeader + 8;       // + session id
 static const size_t kRequestSize = 256;
 static const double kRetry = 0.25;
 static const double kCookieLife = 10;
+static const int kInfoPerSecond = 64;
+static void seal(u8 *buf, size_t size);
+static bool unseal(const u8 *buf, size_t size);
 
 u64 random_u64()
 {
@@ -33,8 +38,82 @@ const char *reject_text(RejectReason r)
     case RejectReason::Full: return "the game is full";
     case RejectReason::Password: return "wrong password";
     case RejectReason::Banned: return "not allowed";
+    case RejectReason::Locked: return "the host has closed the game to new players";
     default: return "no reason";
     }
+}
+
+std::string reject_advice(RejectReason r, u16 host_protocol)
+{
+    switch (r) {
+    case RejectReason::Version:
+        if (host_protocol > kProtocolVersion)
+            return "The host has a newer FrontLink. Run FrontLinkSetup.exe to update, then join again.";
+        if (host_protocol && host_protocol < kProtocolVersion)
+            return "The host has an older FrontLink: the host needs to run FrontLinkSetup.exe to update.";
+        return "The host has a different FrontLink version: both of you need the latest (FrontLinkSetup.exe).";
+    case RejectReason::Build:
+        return "The host's game is a different build (a Steam beta branch?): both games need the same.";
+    case RejectReason::Full: return "The game is full.";
+    case RejectReason::Password: return "Wrong password.";
+    case RejectReason::Banned: return "The host does not let you join this game.";
+    case RejectReason::Locked: return "The host has closed this game to new players.";
+    default: return "The host turned you away.";
+    }
+}
+
+// ---------------------------------------------------------------- the info question and answer
+static void write_text(BitWriter &w, const std::string &s, size_t n)
+{
+    std::vector<char> b(n, 0);
+    memcpy(b.data(), s.data(), (std::min)(s.size(), n));
+    w.write_bytes(b.data(), n);
+}
+
+static std::string read_text(BitReader &r, size_t n)
+{
+    std::vector<char> b(n + 1, 0);
+    r.read_bytes(b.data(), n);
+    for (size_t i = 0; i < n && b[i]; i++) if ((unsigned char)b[i] < 32) b[i] = '?';
+    return b.data();
+}
+
+size_t write_info_request(u8 *buf, size_t cap, u64 nonce)
+{
+    if (cap < kInfoRequestSize) return 0;
+    memset(buf, 0, kInfoRequestSize);
+    BitWriter w(buf + 4, kInfoRequestSize - 4);
+    w.write_u8(PK_INFO_REQUEST);
+    w.write_u64(nonce);
+    w.write_u16(kProtocolVersion);
+    w.finish();
+    seal(buf, kInfoRequestSize);              // padded to full size on purpose
+    return kInfoRequestSize;
+}
+
+bool read_info(const u8 *data, size_t size, u64 &nonce, HostInfo &out)
+{
+    if (!unseal(data, size)) return false;
+    BitReader r(data + 4, size - 4);
+    if (r.read_u8() != PK_INFO) return false;
+    HostInfo h;
+    nonce = r.read_u64();
+    h.protocol = r.read_u16();
+    h.build = r.read_u32();
+    h.players = r.read_u8();
+    h.max_players = r.read_u8();
+    u8 flags = r.read_u8();
+    h.mode = r.read_u8();
+    h.name = read_text(r, 32);
+    h.place = read_text(r, 80);
+    h.version = read_text(r, 16);
+    if (r.overflowed() || h.mode > 2) return false;
+    h.password = flags & 1;
+    h.locked = (flags & 2) != 0;
+    h.in_battle = (flags & 4) != 0;
+    h.versus = (flags & 8) != 0;
+    out = h;
+    return true;
 }
 
 const char *client_state_text(ClientState s)
@@ -123,6 +202,58 @@ std::vector<int> NetServer::connected_slots() const
     return out;
 }
 
+void NetServer::set_game_info(u8 mode, bool versus, bool in_battle, const std::string &place)
+{
+    game_.mode = mode > 2 ? 0 : mode;
+    game_.versus = versus;
+    game_.in_battle = in_battle;
+    game_.place = place;
+}
+
+void NetServer::answer_info(const Address &from, u64 nonce)
+{
+    if ((int)now_ != (int)info_second_) { info_second_ = now_; info_answers_ = 0; }
+    if (++info_answers_ > kInfoPerSecond) return;
+    int players = 1;
+    for (const Peer &p : peers_) players += p.connected;
+    u8 out[200];
+    BitWriter w(out + 4, sizeof out - 4);
+    w.write_u8(PK_INFO);
+    w.write_u64(nonce);
+    w.write_u16(kProtocolVersion);
+    w.write_u32(cfg_.build_hash);
+    w.write_u8((u8)players);
+    w.write_u8((u8)max_slots());
+    w.write_u8((u8)((!cfg_.password.empty() ? 1 : 0) | (locked_ ? 2 : 0) | (game_.in_battle ? 4 : 0) | (game_.versus ? 8 : 0)));
+    w.write_u8(game_.mode);
+    write_text(w, cfg_.name, 32);
+    write_text(w, game_.place, 80);
+    write_text(w, cfg_.version, 16);
+    size_t len = 4 + w.finish();
+    seal(out, len);
+    send_raw(from, out, len);
+}
+
+bool NetServer::is_banned(const Address &a, u64 player_id) const
+{
+    for (u64 id : banned_ids_) if (id == player_id) return true;
+    for (const Address &b : banned_addrs_) {
+        if (a.kind != b.kind) continue;
+        if (a.kind == Address::IPv4 ? !memcmp(a.ip, b.ip, 4) : a.id == b.id) return true;
+    }
+    return false;
+}
+
+void NetServer::ban(int slot)
+{
+    const Peer *p = peer(slot);
+    if (!p) return;
+    banned_ids_.push_back(p->player_id);
+    banned_addrs_.push_back(p->addr);
+    FL_INFO("server: %s (%s) banned", p->name.c_str(), p->addr.str().c_str());
+    kick(slot);
+}
+
 void NetServer::update(double now)
 {
     now_ = now;
@@ -170,6 +301,12 @@ void NetServer::handle(const Address &from, const u8 *data, size_t size, double 
         send_raw(from, out, len);
         return;
     }
+    case PK_INFO_REQUEST: {
+        if (size < kInfoRequestSize) return;
+        u64 nonce = r.read_u64();
+        if (!r.overflowed()) answer_info(from, nonce);
+        return;
+    }
     case PK_CHALLENGE_RESPONSE: {
         if (size < kRequestSize) return;
         u64 salt = r.read_u64();
@@ -198,6 +335,7 @@ void NetServer::handle(const Address &from, const u8 *data, size_t size, double 
         if (version != kProtocolVersion) return reply_reject(RejectReason::Version);
         if (cfg_.build_hash && build != cfg_.build_hash) return reply_reject(RejectReason::Build);
         if (!cfg_.password.empty() && proof != password_proof(cfg_.password, ck)) return reply_reject(RejectReason::Password);
+        if (is_banned(from, player_id)) return reply_reject(RejectReason::Banned);
 
         // the same response again (the client resends until it hears Accept): answer again, change nothing
         int slot = -1;
@@ -209,6 +347,7 @@ void NetServer::handle(const Address &from, const u8 *data, size_t size, double 
         if (slot < 0)
             for (size_t i = 0; i < peers_.size(); i++)
                 if (peers_[i].used && peers_[i].player_id == player_id) { slot = (int)i + 1; resumed = true; break; }
+        if (slot < 0 && locked_) return reply_reject(RejectReason::Locked);     // (a returning player still comes back)
         if (slot < 0)
             for (size_t i = 0; i < peers_.size(); i++)
                 if (!peers_[i].used) { slot = (int)i + 1; break; }

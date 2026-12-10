@@ -220,8 +220,24 @@ namespace FrontLinkSetup
                     "The game is running from this folder (" + Processes.Describe(running) + "). Close it first.");
         }
 
-        public static string NotSupportedText(GameInfo g, ReleaseManifest m)
+        // Whether this release goes on this game. A build the release lists: yes. A build this installer does not know at
+        // all (Steam updated the game after the release): yes, with a note - the mod checks every one of its code sites
+        // against the game when it starts and runs only when they all match (else it stays out, the window title says so,
+        // and single player is untouched). A known build the release leaves out: no.
+        public static bool BuildAllowed(GameInfo g, ReleaseManifest m, out string note)
         {
+            note = null;
+            if (m.Supports(g.BuildLabel))
+                return true;
+            if (g.Build != null)
+                return false;
+            note = "Your game is a newer build than FrontLink " + m.Version + " was made for (base_shell 0x" + (g.ShellStamp ?? 0).ToString("x8") + ", base_main 0x" + (g.MainStamp ?? 0).ToString("x8") + "). It is installed"
+                 + " anyway: when the game starts, FrontLink checks the game's code, and runs only if it all still matches - if not,"
+                 + " it stays out of the game (the window title says so) until a newer FrontLink is out.";
+            return true;
+        }
+
+        public static string NotSupportedText(GameInfo g, ReleaseManifest m)        {
             return "This version of the mod (" + m.Version + ") does not support your game build yet: "
                  + g.BuildText() + ". Supported: " + (m.Builds.Count > 0 ? string.Join(", ", m.Builds.ToArray()) : "none")
                  + ". Wait for a newer version of the mod (or switch the game to a supported Steam branch).";
@@ -250,8 +266,11 @@ namespace FrontLinkSetup
                     "MiusPlayer is installed in this game, and FrontLink uses the same files. Let this installer remove it (the window asks;"
                     + " --switch on the command line), or remove it yourself (MiusPlayerLauncher.exe, Uninstall), then install FrontLink.");
             ReleaseManifest m = pkg.Manifest;
-            if (!m.Supports(g.BuildLabel))
+            string buildNote;
+            if (!BuildAllowed(g, m, out buildNote))
                 throw new InstallException(ExitCodes.BuildNotSupported, NotSupportedText(g, m));
+            if (buildNote != null)
+                log(buildNote);
 
             string flatPath = Path.Combine(g.Dir, @"root\programs.flatdata");
             if (!File.Exists(flatPath))

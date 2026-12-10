@@ -450,7 +450,7 @@ fields go as they are (MiusPlayer's rule); only its two description pointers and
 |---|---|---|
 | Transport | `net/steam.*` | `SteamTransport`: an `ITransport` over `ISteamMessages` (send, receive, accept, close). A host accepts anyone; a joining game takes datagrams from its host only. `MultiTransport` puts UDP and Steam under one session, routed by address kind. Rich-presence texts and `+fl_join=steam:<id>` |
 | Addresses | `net/transport.*` | `steam:<64-bit id>` is an address like `ip:port` |
-| Engine | `engine/steam_api.*` | The game's own `steam_api64.dll` (already started by the game): ISteamNetworkingMessages v002, friends' rich presence for hosts, Steam's "Join game" (callback 337) |
+| Engine | `engine/steam_api.*` | The game's own `steam_api64.dll` (already started by the game): ISteamNetworkingMessages v002, friends' rich presence for hosts, Steam's "Join game" (callback 337), and the host's invite dialog (`ActivateGameOverlayInviteDialogConnectString`, used only when the DLL has it) |
 
 What changes from MiusPlayer:
 - **One session for both.** A host listens on UDP and Steam at once; a joining game uses whichever its address says.
@@ -463,9 +463,10 @@ What changes from MiusPlayer:
 
 | Piece | File | Does |
 |---|---|---|
-| Messages | `sim/lobby.h` | `LobbyMsg` (mode, sides, who is ready, a battle running), `LobbyWishMsg`, `LaunchMsg` / `LaunchAckMsg`; `ExtrasPack` (an operation battle's ground files); safe names; the battle's identity from the game's command line |
+| Messages | `sim/lobby.h` | `LobbyMsg` (mode, sides, who is ready, a battle running), `LobbyWishMsg`, `LaunchMsg` / `LaunchAckMsg`, `HelloMsg` / `VersionsMsg` (every player's FrontLink version); `ExtrasPack` (an operation battle's ground files); safe names; the battle's identity from the game's command line |
+| Finding games | `net/probe.*`, `net/endpoint.*` | `HostProbe` asks hosts (an address, or broadcast on the LAN) with `PK_INFO_REQUEST`; `NetServer` answers `PK_INFO` (`HostInfo`: version, build, players, game type, password, closed), never bigger than the question, at most 64 a second. `NetServer` also bans (player id and address) and closes the game to new players (`RejectReason::Locked`; a dropped player still resumes) |
 | System | `sim/systems/lobby_system.*` | Host: the lobby's state to every player; a battle started in its menu goes to every player in the menu (description and ground files on the bulk channel) and is acknowledged; a player who joins while it runs gets it too. Joining game: turns the description round for versus, starts the battle through `ILauncher` |
-| Overlay logic | `ui/ui.*` | Pure: the menu entry; one MULTIPLAYER page drawn as the game's GAME SETTINGS / CONTROLS tables (sections HOST GAME and JOIN GAME, one open at a time; values changed by clicking them); Steam friends; the lobby in the same table; the player panel (F11 docks it), chat (Enter), the ceasefire button under the ESC menu. Draws through `IDraw`, acts through `IUiActions`; tested headless |
+| Overlay logic | `ui/ui.*` | Pure: the menu entry; one MULTIPLAYER page drawn as the game's GAME SETTINGS / CONTROLS tables (sections HOST GAME and JOIN GAME, one open at a time; values changed by clicking them); Steam friends; the lobby in the same table (players with their FrontLink versions; host: KICK / BAN, new players welcome or kept out, COPY the address, Steam INVITE; the lobby's chat); the JOIN GAME list of found games; the player panel (F11 docks it), chat (Enter), the ceasefire button under the ESC menu. Draws through `IDraw`, acts through `IUiActions`; tested headless |
 | Drawing | `ui/overlay_d3d.*` | `Overlay : IDraw` with D3D11 (the swap chain at `render.swap_chain`, else found by scanning) or D3D9; text by GDI into cached textures; the device's state saved and restored |
 | Game letters | `ui/game_font.*` | The game's typewriter font (its menu entries'), read once and read only from `data\common\loc_<lang>\packed_data\data_loc.flatdata` (AZP3 pack, entry `font_typer_big_fnt`, ATF1 + DXT5); the letters found by the blank columns between them. `IDraw::typed` draws with it, the UI font if it is missing or the text has letters it lacks |
 | Preview | `tools/ui_preview.cpp` | The same `Ui` drawn with GDI+ into PNG files, to check a layout without the game |

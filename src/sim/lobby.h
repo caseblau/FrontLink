@@ -82,6 +82,30 @@ struct LaunchAckMsg {                // client -> host, CH_EVENTS: the battle's 
     }
 };
 
+// Every player's FrontLink version, for the lobby to show (a player with an older one sent none: "")
+struct HelloMsg {                    // client -> host, CH_EVENTS: on connecting
+    std::string version;
+    template <class S> bool serialize(S &s) { FL_SER(s.string(version, 15)); return true; }
+};
+struct VersionsMsg {                 // host -> all, CH_EVENTS: when one changes, and to every player who joins
+    struct Entry {
+        u32 slot = 0;
+        std::string version;
+    };
+    std::vector<Entry> players;
+    template <class S> bool serialize(S &s)
+    {
+        u32 n = (u32)players.size();
+        FL_SER(s.uint(n, 0, 64));
+        if (S::reading) players.resize(n);
+        for (auto &p : players) {
+            FL_SER(s.uint(p.slot, 0, 63));
+            FL_SER(s.string(p.version, 15));
+        }
+        return true;
+    }
+};
+
 // An operation battle's ground damage files, packed into one transfer.
 struct ExtrasPack {
     struct File { std::string name; std::vector<u8> bytes; };

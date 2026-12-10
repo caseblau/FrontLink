@@ -3,6 +3,7 @@
 #include "../session.h"
 #include "../../core/log.h"
 #include "../../game/battle_file.h"
+#include <cctype>
 #include <cstring>
 
 namespace fl {
@@ -163,13 +164,28 @@ void LobbySystem::on_start(Session &s)
             early_[id] = data;
             while (early_.size() > 4) early_.erase(early_.begin());
         });
-    wish_dirty_ = s.is_client();
+    wish_dirty_ = hello_dirty_ = s.is_client();
 }
 
 void LobbySystem::on_player_joined(Session &s, int slot, bool)
 {
-    if (s.is_client()) { wish_dirty_ = true; return; }
+    if (s.is_client()) { wish_dirty_ = hello_dirty_ = true; return; }
     s.send_msg(slot, CH_EVENTS, MSG_LOBBY, state_);
+    send_versions(s, slot);
+}
+
+std::string LobbySystem::version_of(int slot) const
+{
+    auto it = versions_.find(slot);
+    return it == versions_.end() ? std::string() : it->second;
+}
+
+void LobbySystem::send_versions(Session &s, int slot)
+{
+    VersionsMsg m;
+    for (auto &v : versions_) m.players.push_back({ (u32)v.first, v.second });
+    if (slot == kNoSlot) s.broadcast_msg(CH_EVENTS, MSG_VERSIONS, m);
+    else s.send_msg(slot, CH_EVENTS, MSG_VERSIONS, m);
 }
 
 void LobbySystem::on_player_left(Session &s, int slot)
@@ -178,6 +194,7 @@ void LobbySystem::on_player_left(Session &s, int slot)
     in_menu_.erase(slot);
     waiting_.erase(slot);
     wish_seen_.erase(slot);
+    if (versions_.erase(slot)) versions_dirty_ = true;
     if (slot < 64 && (state_.ready >> slot & 1)) {
         state_.ready &= ~(1ull << slot);
         dirty_ = true;
@@ -221,6 +238,21 @@ bool LobbySystem::on_message(Session &s, int from, const ReceivedMessage &m)
             if (id && e != early_.end()) { files_[id] = std::move(e->second); early_.erase(e); }
         }
         try_launch(s);
+        return true;
+    }
+    case MSG_HELLO: {
+        HelloMsg h;
+        if (!s.is_host() || from <= 0 || from >= 64 || !decode(m.data, h)) return true;
+        std::string v;
+        for (char c : h.version) if (isalnum((unsigned char)c) || c == '.' || c == '-') v += c;     // a version, nothing else
+        if (versions_[from] != v) { versions_[from] = v; versions_dirty_ = true; }
+        return true;
+    }
+    case MSG_VERSIONS: {
+        VersionsMsg vm;
+        if (!s.is_client() || from != kHostSlot || !decode(m.data, vm)) return true;
+        versions_.clear();
+        for (auto &e : vm.players) versions_[(int)e.slot] = e.version;
         return true;
     }
     case MSG_LAUNCH_ACK: {
@@ -346,7 +378,22 @@ void LobbySystem::net_tick(Session &s, double now)
         dirty_ = false;
         s.broadcast_msg(CH_EVENTS, MSG_LOBBY, state_);
     }
+    if (s.is_host() && version_of(kHostSlot) != version_) {
+        versions_[kHostSlot] = version_;
+        versions_dirty_ = true;
+    }
+    if (s.is_host() && versions_dirty_) {
+        versions_dirty_ = false;
+        send_versions(s, kNoSlot);
+    }
+    if (s.is_host() && s.server()) s.server()->set_game_info((u8)state_.mode, state_.versus, state_.in_battle, state_.place);
     if (!s.is_client()) return;
+    if (hello_dirty_ && s.connected()) {
+        hello_dirty_ = false;
+        HelloMsg h;
+        h.version = version_;
+        s.send_msg(kHostSlot, CH_EVENTS, MSG_HELLO, h);
+    }
     if (wish_dirty_ && s.connected()) {
         wish_dirty_ = false;
         LobbyWishMsg w;

@@ -8,6 +8,9 @@
 //   Accept / Reject    host -> client   session id and slot, or why not
 //   Data               both             u64 session id, then the Connection payload
 //   Disconnect         both             u64 session id
+//   InfoRequest        anyone -> host   a nonce; padded to 256 bytes as ConnectRequest (the answer is shorter)
+//   Info               host -> asker    the nonce, then what the game is (HostInfo): the list of games on the LAN and of
+//                                       recent hosts, before joining. Older hosts do not answer it (and are listed so)
 //
 // The host's game is slot 0; joining players get slots 1..max. A player whose connection is lost keeps his slot for
 // resume_grace seconds and gets it back (with on_connect(slot, resumed = true)) when the same player id connects again,
@@ -24,8 +27,24 @@ static const u32 kProtocolId = 0x4B4E4C46;        // "FLNK"
 static const u16 kProtocolVersion = 2;     // 2: the clock says whom the host waits for; MSG_STATE_SAME
 static const u16 kDefaultPort = 1943;
 
-enum class RejectReason : u8 { None = 0, Version, Build, Full, Password, Banned };
+enum class RejectReason : u8 { None = 0, Version, Build, Full, Password, Banned, Locked };
 const char *reject_text(RejectReason r);
+// What a turned-away player is told: why, in words, and what to do about it. host_protocol: the host's network
+// version, as its answer said (0: it did not say)
+std::string reject_advice(RejectReason r, u16 host_protocol);
+
+// A host's answer to "what game is this?"
+struct HostInfo {
+    u16 protocol = 0;                   // its network version: joinable when it is ours
+    u32 build = 0;                      // its game build's hash
+    u8 players = 0, max_players = 0;    // the host counted in
+    bool password = false, locked = false, in_battle = false, versus = false;
+    u8 mode = 0;                        // LobbyMode
+    std::string name, place, version;   // the host's player name, what it set up, its FrontLink version ("0.4.0")
+};
+static const size_t kInfoRequestSize = 256;
+size_t write_info_request(u8 *buf, size_t cap, u64 nonce);       // cap >= kInfoRequestSize
+bool read_info(const u8 *data, size_t size, u64 &nonce, HostInfo &out);
 
 struct ServerConfig {
     int max_players = 8;                // including the host
@@ -33,6 +52,7 @@ struct ServerConfig {
     std::string password;               // empty: none
     u32 build_hash = 0;                 // the game build; a client with another one is turned away
     double resume_grace = 90;           // seconds a lost player's slot is kept
+    std::string version;                // FrontLink's, for the info answer
     ConnectionConfig conn;
 };
 
@@ -64,6 +84,14 @@ public:
     bool send(int slot, u8 channel, u16 type, const std::vector<u8> &data);
     bool receive(int &slot, ReceivedMessage &msg);
     void kick(int slot);
+    // kicked, and turned away from now on: his player id and his address (its IP, any port; a Steam id)
+    void ban(int slot);
+    size_t banned() const { return banned_ids_.size(); }
+    // locked: nobody new may join; a player whose slot is kept for him (resume_grace) still comes back
+    void set_locked(bool locked) { locked_ = locked; }
+    bool locked() const { return locked_; }
+    // the lobby's part of the info answer (mode, sides, a battle running, what is set up)
+    void set_game_info(u8 mode, bool versus, bool in_battle, const std::string &place);
     void shutdown();
 
     int max_slots() const { return (int)peers_.size() + 1; }
@@ -83,10 +111,19 @@ private:
 
     ITransport *transport_;
     ServerConfig cfg_;
+    void answer_info(const Address &from, u64 nonce);
+    bool is_banned(const Address &a, u64 player_id) const;
+
     std::vector<Peer> peers_;           // slot = index + 1
     SipKey secret_;
     double now_ = 0;
     int next_slot_scan_ = 0;
+    bool locked_ = false;
+    std::vector<u64> banned_ids_;
+    std::vector<Address> banned_addrs_;
+    HostInfo game_;                      // mode, versus, in_battle, place
+    double info_second_ = -1;
+    int info_answers_ = 0;               // this second's (at most kInfoPerSecond: no amplifier, no busy loop)
 };
 
 enum class ClientState { Disconnected, Requesting, Responding, Connected, Rejected, TimedOut };

@@ -36,7 +36,10 @@ build.bat asan     the tests again with AddressSanitizer (build\asan\frontlink_t
 
 Download `FrontLinkSetup.exe` from the repository's latest release and run it. That one file does everything:
 
-* finds the game in your Steam libraries (or lets you choose its folder) and checks its build is supported;
+* finds the game in your Steam libraries (or lets you choose its folder) and checks its build is supported. A game
+  build newer than the release knows (Steam updated the game) is installed anyway, with a note: when the game starts,
+  FrontLink checks every piece of the game's code it uses and runs only if they all still match - otherwise it stays
+  out of the game (the window title says so) and single player is unchanged;
 * downloads the latest release from this repository's GitHub Releases, checked against GitHub's SHA-256 and the
   release's own manifest;
 * installs `bin\rel\x64\basic_network.codelib`, `frontlink\frontlink.ini` and `frontlink\offsets\gtmf.ini`, and makes
@@ -66,8 +69,11 @@ then `tools\pack_release.ps1`.
 ## Use
 
 Start the game from Steam. MULTIPLAYER on the main menu (in the game's own typewriter letters) opens a page like the
-game's settings: HOST GAME (game type, sides, password, port) or JOIN GAME (an address, or a Steam friend who hosts).
-After hosting, the battle is set up on the game's own screens, and every player's game starts it. Settings are in
+game's settings: HOST GAME (game type, sides, password, port) or JOIN GAME (an address, a Steam friend who hosts, or a
+game from the list: games on your own network and hosts you joined before, with their game type, players, ping and
+whether your FrontLink fits theirs). In the lobby every player's FrontLink version shows; the host can COPY the address
+to give out, INVITE a Steam friend, close the game to new players, and click a player to KICK or BAN him; everyone can
+chat (Enter). After hosting, the battle is set up on the game's own screens, and every player's game starts it. Settings are in
 `<game>\frontlink\frontlink.ini`; logs go to `<game>\out\frontlink_*.log`.
 What comes next, and what is still untested in the real game: [docs/PLAN.md](docs/PLAN.md).
 

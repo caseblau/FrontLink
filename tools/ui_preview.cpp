@@ -183,6 +183,22 @@ int main(int argc, char **argv)
             v.steam = true;
             v.steam_hosts = { { 1, "Boris", "operation" }, { 2, "Wolf", "skirmish" } };
             v.last_address = "85.12.40.7:1943";
+            HostInfo lan;
+            lan.protocol = kProtocolVersion;
+            lan.players = 2;
+            lan.max_players = 8;
+            lan.password = true;
+            lan.name = "Sergei";
+            lan.version = "0.4.0";
+            HostInfo full = lan;
+            full.name = "Petro";
+            full.mode = 2;
+            full.versus = true;
+            full.players = 4;
+            full.max_players = 4;
+            full.password = false;
+            v.games = { describe_game("192.168.1.20:1943", &lan, 2, true, 0), describe_game("85.12.40.7:1943", &full, 48, false, 0),
+                        describe_game("31.7.200.4:1943", nullptr, -1, false, 0) };
             ui.open(v);
             NoActions act;
             Bitmap scratch(W, H, PixelFormat32bppARGB);
@@ -212,8 +228,11 @@ int main(int argc, char **argv)
             v.place = "Operation: Mius-Front, July 1943 (Germans against Soviets)";
             v.where = "Players join you at 85.12.40.7:1943, or as your Steam friends";
             v.status = "anna is ready";
-            v.players = { { "konid", "host, Germans", true, true, false, -1 }, { "anna", "Soviets", false, true, true, 62 },
-                          { "wolf", "Germans", false, true, false, 140 } };
+            v.players = { { "konid", "host, Germans", true, true, false, -1, 0, "0.4.0" }, { "anna", "Soviets", false, true, true, 62, 1, "0.4.0" },
+                          { "wolf", "Germans", false, true, false, 140, 2, "" } };
+            v.invite = "85.12.40.7:1943";
+            v.can_invite = true;
+            v.chat = { { "anna", "ready when you are", 99 }, { "wolf", "one minute, loading", 99.5 } };
             ui.open(v);
             shoot((out + "\\4_lobby.png").c_str(), W, H, &font, false, ui, v, in);
         }

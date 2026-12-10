@@ -31,6 +31,18 @@ static class T {
     g = Game(root, "evil", "mp_installed.json", "mp_backup"); W(g, "mp_installed.json", "{\"files\":[{\"path\":\"../user_save.txt\"}]}");
     code = 0; try { Installer.RemoveMiusPlayer(GameInfo.Read(g), log); } catch (InstallException e) { code = e.Code; }
     Check(code == ExitCodes.OtherMod && File.Exists(Path.Combine(root, "evil/user_save.txt")), "record pointing outside the folder: refused");
+    // the game's build: listed -> installed; unknown (Steam updated the game) -> installed, with a note; known but not
+    // listed -> refused
+    {
+        ReleaseManifest m = new ReleaseManifest(); m.Version = "9.9.9"; m.Builds.Add("public-1");
+        GameInfo gi = new GameInfo(); string note;
+        gi.Build = new KnownBuild("public-1", "test", 1, 1);
+        Check(Installer.BuildAllowed(gi, m, out note) && note == null, "build: a listed build is installed");
+        gi.Build = null; gi.ShellStamp = 0x6b19c8eb; gi.MainStamp = 0x6b19c8d2;
+        Check(Installer.BuildAllowed(gi, m, out note) && note != null && note.Contains("6b19c8eb"), "build: a newer, unknown build is installed, with a note");
+        gi.Build = new KnownBuild("public-0", "test", 2, 2);
+        Check(!Installer.BuildAllowed(gi, m, out note), "build: a known build the release leaves out is refused");
+    }
     // FrontLink's own uninstall still works after the refactor
     g = Game(root, "fl", "frontlink_installed.json", "frontlink_backup");
     Installer.Uninstall(GameInfo.Read(g), log);

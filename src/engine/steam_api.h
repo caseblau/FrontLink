@@ -32,6 +32,8 @@ public:
     void announce(const std::string &what) override;
     std::vector<SteamHost> hosts() override;
     bool take_join_request(u64 &host) override;
+    bool can_invite() override;
+    bool invite() override;
 
     // from the callbacks (Steam's callback thread is the game's frame thread; locked anyway)
     void on_session_request(const void *param);

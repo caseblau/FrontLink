@@ -67,6 +67,7 @@ struct SteamApi::Fn {
     bool (*friend_game)(void *, u64, void *);
     u64 (*steam_id)(void *);
     u32 (*app_id)(void *);
+    void (*invite_dialog)(void *, const char *);          // optional: an older steam_api64.dll lacks it
 };
 
 bool SteamApi::load(const std::string &program)
@@ -109,6 +110,7 @@ bool SteamApi::load(const std::string &program)
     FL_GET(steam_id, "SteamAPI_ISteamUser_GetSteamID");
     FL_GET(app_id, "SteamAPI_ISteamUtils_GetAppID");
 #undef FL_GET
+    *(void **)&fn_->invite_dialog = (void *)GetProcAddress(dll, "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialogConnectString");
     if (!ok) { delete fn_; fn_ = nullptr; return false; }
     friends_ = acc_friends();
     user_ = acc_user();
@@ -238,6 +240,16 @@ void SteamApi::on_join_requested(const void *param)
         join_request_ = host;
         FL_INFO("steam: join %llu, chosen in Steam", (unsigned long long)host);
     }
+}
+
+bool SteamApi::can_invite() { return ready_ && fn_->invite_dialog && !announced_.empty() && announced_ != "-"; }
+
+bool SteamApi::invite()
+{
+    if (!can_invite()) return false;
+    fn_->invite_dialog(friends_, connect_text(program_, me_).c_str());
+    FL_INFO("steam: invite dialog opened");
+    return true;
 }
 
 std::string SteamApi::my_name()

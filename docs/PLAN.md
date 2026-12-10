@@ -189,6 +189,19 @@ Second part of this round:
     table (PLAYERS, GAME, its buttons in a last row). The letters are drawn 1.25x their size in the texture, as the game
     draws them. A value is
     changed by clicking it, as in the game. `build\ui_preview.exe <game> <out>` draws the screens to PNG files.
+16. **Joining made easier** (from what other multiplayer mods offer). A host answers a small info question (InfoRequest
+    / Info, `net/probe.*`): name, FrontLink version, network version, game build, players, game type, sides, password,
+    closed, in a battle. JOIN GAME lists the games on this network (asked by broadcast on ports 1943-1946) and the last 8
+    hosts joined by address (`users\frontlink_recent_hosts.txt`), every 2 s while the page is open, with their ping; a
+    game whose FrontLink or build does not fit says why (UPDATE, OTHER BUILD, FULL, CLOSED) before anyone tries. Old hosts
+    don't answer and are still joinable. The answer is no bigger than the question (256 bytes) and at most 64 a second,
+    so it can't amplify an attack. A refusal says what to do in plain words (`reject_advice`). In the lobby: every
+    player's FrontLink version (MSG_HELLO / MSG_VERSIONS; old games show "an older FrontLink"); the host can kick, ban
+    (by player id and address, for this session), close the game to new players (a dropped player still comes back),
+    copy the address and open Steam's invite dialog; the lobby has its chat. All old packets and messages are unchanged,
+    so 0.3 games still play with these.
+    Not done yet: friends-only / public games (needs Steam lobbies), hosting from a saved game, a turn timer, a port
+    check for the host.
 
 Still to do from the review:
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs

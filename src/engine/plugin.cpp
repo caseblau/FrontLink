@@ -66,6 +66,7 @@
 #include "../sim/systems/shot_system.h"
 #include "../sim/systems/state_system.h"
 #include "../sim/systems/transform_system.h"
+#include "../net/probe.h"
 #include "../ui/input.h"
 #include "../ui/overlay_d3d.h"
 #include "../ui/ui.h"
@@ -98,8 +99,15 @@ public:
     void say(const std::string &text) override;
     void toggle_truce() override;
     void panel_docked(bool docked) override;
+    void kick(int slot) override;
+    void ban(int slot) override;
+    void set_locked(bool locked) override;
+    void steam_invite() override;
+    void copy_text(const std::string &s) override;
 
 private:
+    void remember_host(const std::string &address);
+    void find_games(double now);              // JOIN GAME's list: this network's games and recent hosts, asked
     bool battle() const { return !strcmp(program_, "tacgame"); }
     bool open_session();
     void close_session();
@@ -149,6 +157,10 @@ private:
     int hidden_frames_ = 0, frames_ = 0, fps_ = 0, fps_frames_ = 0;
     double fps_at_ = 0, exit_at_ = -1;
     std::string error_, last_address_;
+    std::vector<std::string> recent_;         // hosts joined by address, newest first (users\frontlink_recent_hosts.txt)
+    std::unique_ptr<UdpTransport> probe_udp_;
+    std::unique_ptr<HostProbe> probe_;
+    double probe_at_ = -10;
     std::vector<double> chat_times_;
     u64 pending_steam_join_ = 0;
     u32 op_epoch_saved_ = 0;
@@ -259,6 +271,15 @@ void Runtime::start(ObjMan *om)
     {
         std::vector<u8> text;
         if (read_file(std::string(root_) + "\\users\\frontlink_last_host.txt", text, 256)) last_address_.assign(text.begin(), text.end());
+        if (read_file(std::string(root_) + "\\users\\frontlink_recent_hosts.txt", text, 4096)) {
+            std::string all(text.begin(), text.end()), line;
+            for (char c : all + "\n") {
+                if (c != '\n' && c != '\r') { line += c; continue; }
+                if (!line.empty() && recent_.size() < 8) recent_.push_back(line);
+                line.clear();
+            }
+        }
+        if (recent_.empty() && !last_address_.empty()) recent_.push_back(last_address_);
         if (read_file(std::string(root_) + "\\users\\frontlink_panel.txt", text, 64)) ui_.set_docked(std::string(text.begin(), text.end()) == "docked");
     }
     u64 steam_host = 0;
@@ -293,6 +314,7 @@ bool Runtime::open_session()
     sc.server.max_players = (int)cfg_.get_int("session", "max_players", 8);
     sc.server.resume_grace = cfg_.get_float("session", "resume_grace", 90);
     sc.server.build_hash = fnv32(db_.build().data(), db_.build().size());
+    sc.server.version = FL_VERSION;
     sc.client.name = cfg_.get_str("player", "name", "player");
     sc.client.password = sc.server.password;
     sc.client.build_hash = sc.server.build_hash;
@@ -370,6 +392,7 @@ bool Runtime::open_session()
     session_->add_system<DriftSystem>();
     session_->set_versus(cfg_.get_bool("session", "versus"));
     lobby_->set_launcher(launcher_.get());
+    lobby_->set_version(FL_VERSION);
     lobby_->set_in_battle_program(battle());
     session_->start(now_seconds());
     chat_times_.clear();
@@ -535,10 +558,77 @@ void Runtime::join(const std::string &address, const std::string &password)
     // (after this program's own session: a wrong address must not look like "connecting" for minutes here, but a battle
     // program started later waits for the host's to come up)
     SetEnvironmentVariableA("FL_SESSION_FIRST_CONNECT_PATIENCE", "240");
-    if (address.compare(0, 6, "steam:")) {
-        last_address_ = address;
-        write_file(std::string(root_) + "\\users\\frontlink_last_host.txt", std::vector<u8>(address.begin(), address.end()));
+    if (address.compare(0, 6, "steam:")) remember_host(address);
+}
+
+void Runtime::remember_host(const std::string &address)
+{
+    last_address_ = address;
+    write_file(std::string(root_) + "\\users\\frontlink_last_host.txt", std::vector<u8>(address.begin(), address.end()));
+    for (size_t i = recent_.size(); i-- > 0;) if (recent_[i] == address) recent_.erase(recent_.begin() + i);
+    recent_.insert(recent_.begin(), address);
+    if (recent_.size() > 8) recent_.resize(8);
+    std::string all;
+    for (auto &a : recent_) all += a + "\n";
+    write_file(std::string(root_) + "\\users\\frontlink_recent_hosts.txt", std::vector<u8>(all.begin(), all.end()));
+}
+
+void Runtime::find_games(double now)
+{
+    if (ui_.screen() != Ui::Join || battle()) {
+        probe_.reset();
+        probe_udp_.reset();
+        return;
     }
+    if (!probe_) {
+        probe_udp_.reset(new UdpTransport());
+        if (!probe_udp_->open(0)) { probe_udp_.reset(); return; }
+        if (!probe_udp_->allow_broadcast()) FL_WARN("lobby: no broadcast - games on this network are not looked for");
+        probe_.reset(new HostProbe(probe_udp_.get()));
+        probe_at_ = -10;
+    }
+    probe_->update(now);
+    if (now - probe_at_ < 2) return;
+    probe_at_ = now;
+    probe_->forget_older(now, 7);
+    probe_->ask_lan(kDefaultPort, 4, now);
+    for (auto &r : recent_) {
+        Address a;
+        // (numbers only: a name would be looked up here, every 2 s, on the game's frame)
+        bool numeric = r.find_first_not_of("0123456789.:") == std::string::npos;
+        if (numeric && Address::parse(r.c_str(), kDefaultPort, a)) probe_->ask(a, now);
+    }
+}
+
+void Runtime::kick(int slot)
+{
+    if (session_ && session_->server()) {
+        FL_INFO("lobby: %s kicked", session_->player_name(slot).c_str());
+        session_->server()->kick(slot);
+    }
+}
+
+void Runtime::ban(int slot) { if (session_ && session_->server()) session_->server()->ban(slot); }
+
+void Runtime::set_locked(bool locked)
+{
+    if (!session_ || !session_->server()) return;
+    session_->server()->set_locked(locked);
+    FL_INFO("lobby: %s", locked ? "closed to new players" : "open to new players");
+}
+
+void Runtime::steam_invite() { if (steam_) steam_->invite(); }
+
+void Runtime::copy_text(const std::string &s)
+{
+    if (s.empty() || !OpenClipboard(nullptr)) return;
+    EmptyClipboard();
+    if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, s.size() + 1)) {
+        memcpy(GlobalLock(g), s.c_str(), s.size() + 1);
+        GlobalUnlock(g);
+        if (!SetClipboardData(CF_TEXT, g)) GlobalFree(g);
+    }
+    CloseClipboard();
 }
 
 void Runtime::leave()
@@ -606,6 +696,23 @@ void Runtime::build_view(double now)
     v.steam = steam_ != nullptr;
     if (steam_ && ui_.screen() == Ui::Join) v.steam_hosts = steam_->hosts();
     v.last_address = last_address_;
+    if (probe_) {
+        u32 build = fnv32(db_.build().data(), db_.build().size());
+        std::vector<bool> used(probe_->found().size(), false);
+        for (auto &r : recent_) {            // the hosts joined before, answering or not
+            const HostProbe::Found *f = nullptr;
+            Address a;
+            if (r.find_first_not_of("0123456789.:") == std::string::npos && Address::parse(r.c_str(), kDefaultPort, a))
+                for (size_t i = 0; i < probe_->found().size(); i++)
+                    if (probe_->found()[i].addr == a) { f = &probe_->found()[i]; used[i] = true; }
+            v.games.push_back(describe_game(r, f ? &f->info : nullptr, f ? f->ping_ms : -1, f && f->lan, build));
+        }
+        for (size_t i = 0; i < probe_->found().size(); i++)       // and this network's others
+            if (!used[i]) {
+                const HostProbe::Found &f = probe_->found()[i];
+                v.games.push_back(describe_game(f.addr.str(), &f.info, f.ping_ms, f.lan, build));
+            }
+    }
     v.error = error_;
     v.fps = fps_;
     if (!battle()) v.status = update_.notice();      // (until something of a session has more to say)
@@ -636,6 +743,8 @@ void Runtime::build_view(double now)
         p.connected = (e.flags & 1) != 0;
         p.ready = lobby_ && lobby_->ready(e.slot);
         p.ping_ms = e.slot == kHostSlot ? -1 : e.ping_ms;
+        p.slot = e.slot;
+        if (lobby_) p.version = lobby_->version_of(e.slot);
         p.tag = e.slot == kHostSlot ? "host" : "";
         if (e.side) p.tag += std::string(p.tag.empty() ? "" : ", ") + side_name(e.side);
         if (p.you) p.tag += std::string(p.tag.empty() ? "" : ", ") + "you";
@@ -655,9 +764,12 @@ void Runtime::build_view(double now)
     if (auto *clock = s.system<ClockSystem>()) if (!clock->waiting_text().empty()) v.status = clock->waiting_text();
     v.net_detail = net_detail_lines(s);
     if (s.is_host()) {
-        std::string ip = local_ip();
-        v.where = "Players join at " + (ip.empty() ? std::string("this PC's address") : ip) + ":" +
-                  std::to_string(cfg_.get_int("session", "port", kDefaultPort)) + (steam_ ? ", or as your Steam friends" : "");
+        std::string ip = local_ip(), port = std::to_string(cfg_.get_int("session", "port", kDefaultPort));
+        v.where = "Players join at " + (ip.empty() ? std::string("this PC's address") : ip) + ":" + port +
+                  (steam_ ? ", or as your Steam friends" : "");
+        if (!ip.empty()) v.invite = ip + ":" + port;
+        if (s.server()) v.locked = s.server()->locked();
+        v.can_invite = steam_ && steam_->can_invite();
     }
     if (menu_) {
         v.esc_menu_open = menu_->esc_menu_open() == 1;
@@ -716,17 +828,9 @@ void Runtime::frame()
         ClientState cs = session_->client()->state();
         if (cs == ClientState::Rejected || (cs == ClientState::TimedOut && !session_->connected() && !battle() &&
                                             lobby_ && lobby_->state().epoch == 0 && ui_.screen() != Ui::None)) {
-            static const char *const kWhy[] = { "", "The host runs another FrontLink version.", "The host's game is another build.",
-                                                "The game is full.", "Wrong password.", "The host does not let you in." };
-            int r = (int)session_->client()->reject_reason();
-            error_ = cs == ClientState::Rejected ? kWhy[r >= 0 && r < 6 ? r : 0] : "No answer from the host - check the address, and that its UDP port is open.";
-            u16 hv = session_->client()->host_protocol();
-            if (cs == ClientState::Rejected && session_->client()->reject_reason() == RejectReason::Version && hv) {
-                char why[200];
-                sprintf_s(why, "The host runs another FrontLink version (network %u; this game %u) - %s should update with FrontLinkSetup.exe.",
-                          hv, kProtocolVersion, hv > kProtocolVersion ? "you" : "the host");
-                error_ = why;
-            }
+            error_ = cs == ClientState::Rejected
+                         ? reject_advice(session_->client()->reject_reason(), session_->client()->host_protocol())
+                         : "No answer from the host - check the address, and that its UDP port is open.";
             close_session();
             handoff_clear();
         }
@@ -750,6 +854,7 @@ void Runtime::frame()
     fps_frames_++;
     if (now - fps_at_ >= 1) { fps_ = fps_frames_; fps_frames_ = 0; fps_at_ = now; }
 
+    find_games(now);
     UiInput in;
     input_.poll(in, w_, h_);
     build_view(now);

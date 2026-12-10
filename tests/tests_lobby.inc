@@ -133,6 +133,11 @@ struct RecordDraw : IDraw {
         for (auto &t : texts) if (t.s == s) return &t;
         return nullptr;
     }
+    bool has(const std::string &part) const
+    {
+        for (auto &t : texts) if (t.s.find(part) != std::string::npos) return true;
+        return false;
+    }
 };
 
 struct RecordActions : IUiActions {
@@ -146,6 +151,11 @@ struct RecordActions : IUiActions {
     void say(const std::string &t) override { calls.push_back("say " + t); }
     void toggle_truce() override { calls.push_back("truce"); }
     void panel_docked(bool d) override { calls.push_back(d ? "docked" : "shown"); }
+    void kick(int s) override { calls.push_back("kick " + std::to_string(s)); }
+    void ban(int s) override { calls.push_back("ban " + std::to_string(s)); }
+    void set_locked(bool l) override { calls.push_back(l ? "locked 1" : "locked 0"); }
+    void steam_invite() override { calls.push_back("invite"); }
+    void copy_text(const std::string &s) override { calls.push_back("copy " + s); }
     std::string last() const { return calls.empty() ? "" : calls.back(); }
 };
 
