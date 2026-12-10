@@ -7,6 +7,13 @@
 // matches only there (patterns.h) goes in as pattern.<layout> (and pattern_offset.<layout> when it starts before the
 // site). An unknown later build then finds every site whose code did not change by itself. Without --write the lines
 // are printed and the file is left alone. Nothing in the game folder is written.
+//
+//   make_patterns <game folder> --check [<new build label>] [--layout <name>] [--ini offsets\gtmf.ini]
+//
+// The other way: on a build gtmf.ini may not know, finds every code site by its pattern (as FrontLink would in the
+// game; the layout: --layout, else [database] fallback_layout) and says which are found once, with the expected bytes
+// there. With a label, it prints a [build.<label>] section (the modules' stamps) and the rva.<label> lines of the sites
+// found, ready to check and paste.
 #include "../src/core/config.h"
 #include "../src/engine/patterns.h"
 #include <cstdio>
@@ -38,10 +45,76 @@ static std::string per_build(const Config &cfg, const std::string &sec, const st
     return v ? *v : std::string();
 }
 
+static int check(const std::string &root, const std::string &label, std::string layout, const std::string &ini)
+{
+    Config cfg;
+    if (!cfg.load_file(ini.c_str())) { fprintf(stderr, "cannot read %s\n", ini.c_str()); return 1; }
+    if (layout.empty()) layout = cfg.get_str("database", "fallback_layout");
+    std::map<std::string, std::unique_ptr<ModuleImage>> modules;
+    auto image = [&](const std::string &file) -> ModuleImage * {
+        auto it = modules.find(file);
+        if (it != modules.end()) return it->second.get();
+        std::unique_ptr<ModuleImage> img(new ModuleImage());
+        std::string why;
+        if (!load_image_file(root + "\\bin\\rel\\x64\\" + file, *img, &why) && !load_image_file(root + "\\" + file, *img, &why)) {
+            fprintf(stderr, "  %s: %s\n", file.c_str(), why.c_str());
+            img.reset();
+        }
+        ModuleImage *p = img.get();
+        modules[file] = std::move(img);
+        return p;
+    };
+    int found = 0, missing = 0, none = 0;
+    std::vector<std::string> rvas;
+    for (const std::string &sec : cfg.sections("code.")) {
+        std::string mod = cfg.get_str(sec, "module");
+        std::vector<int> pattern = parse_pattern(per_build(cfg, sec, "pattern", "", layout));
+        if (pattern.empty()) { printf("  %-34s no pattern for layout %s\n", sec.c_str(), layout.c_str()); none++; continue; }
+        ModuleImage *img = image(mod);
+        if (!img) { printf("  %-34s %s not found\n", sec.c_str(), mod.c_str()); missing++; continue; }
+        i64 offset = _strtoi64(per_build(cfg, sec, "pattern_offset", "", layout).c_str(), nullptr, 0);
+        std::vector<int> expect = parse_pattern(per_build(cfg, sec, "expect", "", layout));
+        std::vector<u32> hits = scan_image(*img, pattern, 2);
+        if (hits.size() != 1) {
+            printf("  %-34s %s\n", sec.c_str(), hits.empty() ? "NOT FOUND" : "MATCHES MORE THAN ONCE");
+            missing++;
+            continue;
+        }
+        u32 rva = (u32)((i64)hits[0] + offset);
+        bool same = (size_t)rva + expect.size() <= img->bytes.size();
+        for (size_t i = 0; i < expect.size() && same; i++) same = expect[i] < 0 || img->bytes[rva + i] == (u8)expect[i];
+        if (!same) { printf("  %-34s found at 0x%x, but not the expected code there\n", sec.c_str(), rva); missing++; continue; }
+        printf("  %-34s %s+0x%x\n", sec.c_str(), mod.c_str(), rva);
+        char line[160];
+        sprintf_s(line, "[%s]  rva.%s = 0x%x", sec.c_str(), label.c_str(), rva);
+        rvas.push_back(line);
+        found++;
+    }
+    printf("; layout %s: %d sites found once, %d not, %d without a pattern\n", layout.c_str(), found, missing, none);
+    if (!label.empty()) {
+        printf("\n[build.%s]\nlayout = %s\n", label.c_str(), layout.c_str());
+        for (auto &kv : modules)
+            if (kv.second) printf("%-20s = %s\n", kv.first.c_str(), hex8(kv.second->stamp).c_str());
+        printf("\n; rva lines (each into its section):\n");
+        for (const std::string &l : rvas) printf("%s\n", l.c_str());
+    }
+    return missing || none ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc >= 3 && !strcmp(argv[2], "--check")) {
+        std::string label, layout, ini = "offsets\\gtmf.ini";
+        for (int i = 3; i < argc; i++) {
+            if (!strcmp(argv[i], "--layout") && i + 1 < argc) layout = argv[++i];
+            else if (!strcmp(argv[i], "--ini") && i + 1 < argc) ini = argv[++i];
+            else label = argv[i];
+        }
+        return check(argv[1], label, layout, ini);
+    }
     if (argc < 3) {
-        fprintf(stderr, "usage: make_patterns <game folder> <build label> [--ini offsets\\gtmf.ini] [--write]\n");
+        fprintf(stderr, "usage: make_patterns <game folder> <build label> [--ini offsets\\gtmf.ini] [--write]\n"
+                        "       make_patterns <game folder> --check [<new build label>] [--layout <name>] [--ini offsets\\gtmf.ini]\n");
         return 2;
     }
     std::string root = argv[1], build = argv[2], ini = "offsets\\gtmf.ini";
