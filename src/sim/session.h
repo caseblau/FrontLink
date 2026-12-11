@@ -76,7 +76,8 @@ public:
     Connection *connection(int slot);
     size_t send_budget(int slot);
     std::string player_name(int slot) const;
-    u8 player_wanted_side(int slot) const;
+    u32 player_wanted_side(int slot) const;         // the side a player asks for (lobby), 0: none; shown in the roster
+    void set_player_wanted_side(int slot, u32 side);
 
     Authority &authority() { return auth_; }
     IWorld *world() { return world_; }
@@ -102,6 +103,7 @@ private:
     double now_ = 0, next_tick_ = 0, lost_at_ = -1, started_at_ = 0;
     bool started_ = false, ever_connected_ = false;
     std::map<u16, MsgCount> counts_;
+    std::map<int, u32> wanted_side_;
 };
 
 }  // namespace fl

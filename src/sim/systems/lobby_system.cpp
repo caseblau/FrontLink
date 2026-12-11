@@ -9,6 +9,24 @@
 namespace fl {
 
 // ---------------------------------------------------------------- lobby.h helpers
+bool turn_for_side(bool versus, u32 user, u32 enemy, u32 wish)
+{
+    if (!wish || !user || !enemy || user == enemy || (wish != user && wish != enemy)) return false;
+    return versus ? wish == user : wish == enemy;
+}
+
+u32 parse_side(const std::string &word)
+{
+    std::string w;
+    for (char c : word) if (!isspace((unsigned char)c)) w += (char)tolower((unsigned char)c);
+    if (w == "germans" || w == "german" || w == "ger") return kSideGermans;
+    if (w == "soviets" || w == "soviet" || w == "ussr") return kSideSoviets;
+    return 0;
+}
+
+const char *side_word(u32 side) { return side == kSideGermans ? "germans" : side == kSideSoviets ? "soviets" : ""; }
+const char *side_title(u32 side) { return side == kSideGermans ? "Germans" : side == kSideSoviets ? "Soviets" : "As set up"; }
+
 const char *mode_word(LobbyMode m)
 {
     switch (m) {
@@ -164,12 +182,12 @@ void LobbySystem::on_start(Session &s)
             early_[id] = data;
             while (early_.size() > 4) early_.erase(early_.begin());
         });
-    wish_dirty_ = hello_dirty_ = s.is_client();
+    wish_dirty_ = hello_dirty_ = side_dirty_ = s.is_client();
 }
 
 void LobbySystem::on_player_joined(Session &s, int slot, bool)
 {
-    if (s.is_client()) { wish_dirty_ = hello_dirty_ = true; return; }
+    if (s.is_client()) { wish_dirty_ = hello_dirty_ = side_dirty_ = true; return; }
     s.send_msg(slot, CH_EVENTS, MSG_LOBBY, state_);
     send_versions(s, slot);
 }
@@ -194,6 +212,7 @@ void LobbySystem::on_player_left(Session &s, int slot)
     in_menu_.erase(slot);
     waiting_.erase(slot);
     wish_seen_.erase(slot);
+    side_wish_.erase(slot);
     if (versions_.erase(slot)) versions_dirty_ = true;
     if (slot < 64 && (state_.ready >> slot & 1)) {
         state_.ready &= ~(1ull << slot);
@@ -238,6 +257,17 @@ bool LobbySystem::on_message(Session &s, int from, const ReceivedMessage &m)
             if (id && e != early_.end()) { files_[id] = std::move(e->second); early_.erase(e); }
         }
         try_launch(s);
+        return true;
+    }
+    case MSG_LOBBY_SIDE: {
+        LobbySideMsg w;
+        if (!s.is_host() || from <= 0 || from >= 64 || !decode(m.data, w)) return true;
+        u32 side = w.side == kSideGermans || w.side == kSideSoviets ? w.side : 0;
+        u32 was = side_wish(from);
+        if (side) side_wish_[from] = side;
+        else side_wish_.erase(from);
+        s.set_player_wanted_side(from, side);
+        if (side != was) FL_INFO("lobby: %s asks to play %s", s.player_name(from).c_str(), side ? side_title(side) : "the side as set up");
         return true;
     }
     case MSG_HELLO: {
@@ -328,6 +358,25 @@ void LobbySystem::send_battle(Session &s, int slot)
 
 std::vector<int> LobbySystem::waiting_for() const { return std::vector<int>(waiting_.begin(), waiting_.end()); }
 
+void LobbySystem::set_side(Session &s, u32 side)
+{
+    if (side != kSideGermans && side != kSideSoviets) side = 0;
+    if (my_side_ == side) return;
+    my_side_ = side;
+    side_dirty_ = s.is_client();
+}
+
+u32 LobbySystem::side_wish(int slot) const
+{
+    if (slot != kNoSlot) {
+        auto it = side_wish_.find(slot);
+        return it == side_wish_.end() ? 0 : it->second;
+    }
+    return side_wish_.empty() ? 0 : side_wish_.begin()->second;     // the first player's (by slot) decides
+}
+
+int LobbySystem::side_asker() const { return side_wish_.empty() ? kNoSlot : side_wish_.begin()->first; }
+
 void LobbySystem::set_ready(Session &s, bool ready)
 {
     if (!s.is_client() || my_ready_ == ready) return;
@@ -400,6 +449,12 @@ void LobbySystem::net_tick(Session &s, double now)
         w.ready = my_ready_;
         w.in_battle = battle_program_;
         s.send_msg(kHostSlot, CH_EVENTS, MSG_LOBBY_WISH, w);
+    }
+    if (side_dirty_ && s.connected()) {
+        side_dirty_ = false;
+        LobbySideMsg m;
+        m.side = my_side_;
+        s.send_msg(kHostSlot, CH_EVENTS, MSG_LOBBY_SIDE, m);
     }
     if (launch_at_ >= 0 && now >= launch_at_) {
         launch_at_ = -1;

@@ -248,6 +248,7 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
         act.choose_battle(v.mode);
         close(now);
         break;
+    case NextSide: act.next_side(); break;
     case GoHost:
         screen_ = Main;
         focus_ = Port;
@@ -415,7 +416,7 @@ void Ui::cell(IDraw &d, const Table &t, int col, const std::string &label, u32 c
     if (label.empty()) return;
     std::string s = label;
     float room = (b - a - 12) * t.k;
-    while (s.size() > 4 && d.text_width(px, false, s) > room) s = s.substr(0, s.size() - 4) + "...";
+    while (s.size() > 4 && d.text_width(px, false, s) > room) s = utf8_cut(s, s.size() - 4) + "...";
     d.text(t.x + (a + 5) * t.k, t.y + h / 2 - px * 0.62f, px, false, colour, s);
 }
 
@@ -693,6 +694,18 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
     if (last_hot_ && host) tip_ = "Together: every player on one side. Versus: players on both sides";
     t.y += row;
     if (!v.place.empty()) { group(d, t, "battle"); cell(d, t, 3, v.place); t.y += row; }
+    if (!v.my_side.empty() || !v.side_note.empty()) {
+        group(d, t, "your side");
+        if (!v.my_side.empty()) {
+            cell(d, t, 1, "You play");
+            value(d, t, 1, v.my_side, NextSide);
+            if (last_hot_) tip_ = "Click to choose: the side the host's battle gives you, the Germans or the Soviets";
+            cell(d, t, 2, v.side_note, kGroup, true);
+        } else {
+            cell(d, t, 3, v.side_note, kGroup);
+        }
+        t.y += row;
+    }
     if (host) {
         group(d, t, "access");
         cell(d, t, 1, "New players");

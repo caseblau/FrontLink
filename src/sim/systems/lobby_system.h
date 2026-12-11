@@ -3,6 +3,7 @@
 #pragma once
 #include "../lobby.h"
 #include "../system.h"
+#include "../authority.h"
 #include <map>
 #include <set>
 
@@ -44,8 +45,15 @@ public:
     std::vector<int> waiting_for() const;          // players sent the battle who have not said they start it
     int refused() const { return refused_; }
 
+    // the side the first player who asked for one wants in a skirmish (slot kNoSlot), or this player's (0: none); and
+    // who asked (kNoSlot: nobody). See turn_for_side (lobby.h).
+    u32 side_wish(int slot = kNoSlot) const;
+    int side_asker() const;
+
     // ---- client
     void set_ready(Session &s, bool ready);
+    void set_side(Session &s, u32 side);           // the side this player asks for (0: as the host sets it up)
+    u32 side() const { return my_side_; }
     bool launched() const { return launched_; }
     const std::string &error() const { return error_; }
     // percent of the battle's files here (-1: none coming)
@@ -79,8 +87,11 @@ private:
     std::set<int> in_menu_, waiting_;
     std::map<int, bool> wish_seen_;
     int refused_ = 0;
+    std::map<int, u32> side_wish_;                 // slot -> the side the player asks for
     // client
     bool my_ready_ = false, wish_dirty_ = false;
+    u32 my_side_ = 0;
+    bool side_dirty_ = false;
     bool have_launch_ = false, launched_ = false, acked_ = false;
     LaunchMsg launch_;
     std::map<u32, std::vector<u8>> files_, early_;

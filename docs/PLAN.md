@@ -244,10 +244,16 @@ Second part of this round:
     says "Enter: chat". Keys were read as ASCII only, so a player on a Cyrillic (any non-Latin) keyboard layout could
     not type: now the key's character on his own layout (`ToUnicodeEx`), the clipboard as Unicode, the overlay draws
     UTF-8, Backspace takes a whole letter, a long line is cut between letters. Addresses, ports and passwords stay ASCII.
-22. **A player picking his side in a skirmish** (reported: "no options for player to skirmish, it needs to pick its
-    side"). Today the host's Skirmish screen decides: in co-op both play the host's side, in versus the player the
-    other one. To do: the player's choice in the lobby, or MiusPlayer's CHOOSE MY FORCE (the player sets up his own
-    force on his game's Skirmish screen and it goes to the host as a battle file).
+22. **0.5.2: a player picks his side in a skirmish** (reported: "no options for player to skirmish, it needs to pick its
+    side"). The host's Skirmish screen used to decide alone: together both played the host's side, versus the player
+    the other one. Now the player's lobby has YOUR SIDE (as set up / Germans / Soviets; `[player] side` sets it from
+    the start). It goes to the host (`MSG_LOBBY_SIDE`, older hosts ignore it) and shows by his name in every lobby.
+    When the host's battle starts and it does not give him that side, the host's game turns its own battle round
+    (`BattleFile::mirror`, as MiusPlayer's SWAP SIDES) before its battle program reads it and sends the players that
+    one: versus, the player gets his side and the host the other; together, everyone plays it. The first player (by
+    slot) who asked decides. Nothing is written into the game's memory or the profile. Tested (`test_lobby_sides`);
+    turning the host's own battle round needs the real game. Still open: MiusPlayer's CHOOSE MY FORCE (the player
+    sets up his own force on his game's Skirmish screen).
 
 Still to do from the review:
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs

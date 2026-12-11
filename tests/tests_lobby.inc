@@ -24,6 +24,64 @@ static Session *lobby_session(ITransport *t, IWorld *w, Role role, u64 player, I
     return s;
 }
 
+// A player picking his side in a skirmish: the wish goes to the host and into the roster; the host turns its battle round
+// when the wish asks for it, and a versus player's copy, turned again on his side, is the side he asked for.
+static void test_lobby_sides()
+{
+    printf("lobby: a player picks his side in a skirmish\n");
+    const u32 G = kSideGermans, S = kSideSoviets;
+    // the battle set up as Germans (user) against Soviets
+    CHECK(!turn_for_side(false, G, S, 0) && !turn_for_side(false, G, S, G) && turn_for_side(false, G, S, S));   // together
+    CHECK(!turn_for_side(true, G, S, S) && turn_for_side(true, G, S, G));                                      // versus
+    CHECK(!turn_for_side(true, G, S, 0x1234) && !turn_for_side(true, G, G, G) && !turn_for_side(true, 0, S, G));
+    CHECK(parse_side(" Soviets") == S && parse_side("GERMANS") == G && parse_side("ussr") == S && parse_side("") == 0 && parse_side("x") == 0);
+    CHECK(std::string(side_title(0)) == "As set up" && std::string(side_word(G)) == "germans");
+
+    // turned on the host, turned again by a versus player: the host plays the Soviets, the player the Germans he asked for
+    std::vector<u8> desc = make_battle_file({ { 0x20, { G, kTagUser } }, { 0x40, { S, kTagEnemy } } },
+                                            { "i_techn:tec_00000020", "i_human:hum_00000041" });
+    std::vector<u8> host_copy = desc, player_copy;
+    CHECK(BattleFile::mirror(host_copy));
+    player_copy = host_copy;
+    CHECK(BattleFile::mirror(player_copy));
+    BattleFile hb, pb;
+    CHECK(hb.parse(host_copy) && hb.user_side == S && pb.parse(player_copy) && pb.user_side == G && player_copy == desc);
+
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.04;
+    lc.loss = 0.05;
+    MockWorld hw(true), w1(false);
+    RecordLauncher l1;
+    std::unique_ptr<Session> host(lobby_session(net.make(1, lc), &hw, Role::Host, 0, nullptr, false));
+    std::unique_ptr<Session> c1(lobby_session(net.make(2, lc), &w1, Role::Client, 611, &l1, false));
+    auto run_both = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 1.0 / 60) {
+            g_now += 1.0 / 60;
+            host->update(g_now);
+            c1->update(g_now);
+        }
+    };
+    LobbySystem *hl = host->system<LobbySystem>(), *ll = c1->system<LobbySystem>();
+    ll->set_side(*c1, G);                                   // (before connecting: sent once connected)
+    run_both(2);
+    int slot = c1->local_slot();
+    CHECK(hl->side_wish() == G && hl->side_asker() == slot && hl->side_wish(slot) == G && host->player_wanted_side(slot) == G);
+    bool in_roster = false;
+    for (auto &e : c1->system<ChatSystem>()->roster().players) in_roster = in_roster || (e.slot == slot && e.side == G);
+    CHECK(in_roster);                                       // every player's lobby shows it by his name
+    ll->set_side(*c1, 0x99);                                // not a side: as set up
+    run_both(1);
+    CHECK(hl->side_wish() == 0 && hl->side_asker() == kNoSlot && host->player_wanted_side(slot) == 0);
+    ll->set_side(*c1, S);
+    run_both(1);
+    CHECK(hl->side_wish() == S);
+    c1.reset();                                             // he leaves: his wish goes with him
+    for (double t = 0; t < 40; t += 1.0 / 30) { g_now += 1.0 / 30; host->update(g_now); }
+    CHECK(hl->side_wish() == 0 && host->player_wanted_side(slot) == 0);
+}
+
 static void test_lobby()
 {
     printf("lobby: battle files, the battle started in every game, a late joiner, versus\n");
@@ -159,6 +217,7 @@ struct RecordActions : IUiActions {
     void report(const std::string &note) override { calls.push_back("report " + note); }
     void report_answer(bool send, bool always) override { calls.push_back(std::string("answer ") + (always ? "always" : send ? "send" : "no")); }
     void choose_battle(LobbyMode m) override { calls.push_back(std::string("choose ") + mode_word(m)); }
+    void next_side() override { calls.push_back("side"); }
     std::string last() const { return calls.empty() ? "" : calls.back(); }
 };
 
@@ -241,6 +300,25 @@ static void test_overlay_ui()
     d.v.players = { { "host", "host, Germans", true, true, false, -1 }, { "anna", "Soviets", false, true, true, 80 } };
     d.idle();
     CHECK(d.last.find("MULTIPLAYER LOBBY - Skirmish") && d.last.find("anna") && d.last.find("READY"));
+    d.v.side_note = "anna asks to play Soviets: everyone plays it";
+    d.idle();
+    CHECK(d.last.has("anna asks to play Soviets") && !d.last.find("You play"));       // the host sees it; no choice of his own
+    d.v.side_note.clear();
+    {   // the player's lobby: his side, clicked through
+        UiDriver p;
+        p.v.role = UiView::Client;
+        p.v.connected = true;
+        p.v.players = { { "host", "host", false, true, false, 40 }, { "anna", "you", true, true, false, -1 } };
+        p.v.my_side = "As set up";
+        p.v.side_note = "the side the host's battle gives you";
+        p.key(0x78);
+        CHECK(p.ui.screen() == Ui::Lobby && p.last.find("You play") && p.last.has("the host's battle gives you"));
+        CHECK(p.click("As set up") && p.act.last() == "side");
+        p.v.my_side.clear();                                // not a skirmish: no choice
+        p.v.side_note.clear();
+        p.idle();
+        CHECK(!p.last.find("You play"));
+    }
     CHECK(d.click("Together (co-op)") && d.act.last() == "versus");
     CHECK(d.click("Skirmish") && d.act.last() == "mode mission");
     CHECK(d.click("SET UP THE BATTLE") && d.ui.screen() == Ui::None);

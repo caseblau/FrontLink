@@ -3912,6 +3912,7 @@ int main()
     test_stats_session();
     test_steam();
     test_lobby();
+    test_lobby_sides();
     test_overlay_ui();
     test_opsave();
     test_operation_turn();

@@ -109,6 +109,7 @@ public:
     void report(const std::string &note) override;
     void report_answer(bool send, bool always) override;
     void choose_battle(LobbyMode mode) override;
+    void next_side() override;
 
 private:
     void follow_setup();                      // the host's setup screens -> the lobby (sim/battle_setup.h)
@@ -430,6 +431,7 @@ bool Runtime::open_session()
     lobby_->set_launcher(launcher_.get());
     lobby_->set_version(FL_VERSION);
     lobby_->set_in_battle_program(battle());
+    lobby_->set_side(*session_, parse_side(cfg_.get_str("player", "side")));
     session_->start(now_seconds());
     chat_times_.clear();
     bind_operation();
@@ -558,6 +560,25 @@ void Runtime::on_program_start(const char *cl)
     }
     std::string of = battle_of_command_line(line), profile = items.size() > 2 ? items[2] : profile_id(root_);
     ExtrasPack extras = collect_extras(root_, profile, of);
+    // a player asked for the side this battle does not give him: it is turned round before this game's battle program
+    // reads it (the players get this one: versus, turned again on their side)
+    if (lobby_->state().mode == LobbyMode::Skirmish && lobby_->side_wish()) {
+        BattleFile set;
+        u32 want = lobby_->side_wish();
+        bool versus = lobby_->state().versus;
+        if (set.parse(desc) && turn_for_side(versus, set.user_side, set.enemy_side, want)) {
+            std::vector<u8> turned = desc;
+            if (BattleFile::mirror(turned) && write_file(std::string(root_) + "\\" + items[0], turned)) {
+                desc.swap(turned);
+                FL_INFO("lobby: %s asked to play %s - the battle is turned round: the host plays %s", 
+                        session_->player_name(lobby_->side_asker()).c_str(), side_title(want),
+                        side_title(versus ? set.user_side == want ? set.enemy_side : set.user_side : want));
+            } else {
+                FL_WARN("lobby: the battle could not be turned round for the side %s asked for - it is played as set up",
+                        session_->player_name(lobby_->side_asker()).c_str());
+            }
+        }
+    }
     {
         BattleFile bf;
         std::string said = bf.parse(desc) ? battle_line(bf.user_side, bf.enemy_side) : battle_line(0, 0);
@@ -767,6 +788,18 @@ void Runtime::leave()
 
 void Runtime::set_ready(bool ready) { if (session_ && lobby_) lobby_->set_ready(*session_, ready); }
 
+// The side this player asks for in a skirmish: kept for the rest of this game run (the environment goes on to the
+// battle program and back to the menus with it; [player] side in frontlink.ini sets it from the start).
+void Runtime::next_side()
+{
+    if (!session_ || !lobby_ || !session_->is_client()) return;
+    u32 now = lobby_->side(), next = now == 0 ? kSideGermans : now == kSideGermans ? kSideSoviets : 0;
+    lobby_->set_side(*session_, next);
+    cfg_.set("player", "side", side_word(next));
+    SetEnvironmentVariableA("FL_PLAYER_SIDE", side_word(next));
+    FL_INFO("lobby: this player asks to play %s", next ? side_title(next) : "the side as set up");
+}
+
 void Runtime::set_versus(bool versus)
 {
     if (!session_ || !lobby_) return;
@@ -906,6 +939,19 @@ void Runtime::build_view(double now)
         v.place = ls.place;
         v.me_ready = lobby_->ready(s.local_slot());
         v.receiving = lobby_->receiving(s);
+        if (ls.mode == LobbyMode::Skirmish && !battle()) {
+            if (s.is_client()) {
+                u32 mine = lobby_->side();
+                v.my_side = side_title(mine);
+                v.side_note = !mine ? "the side the host's battle gives you"
+                            : ls.versus ? std::string("the host plays the other side") : std::string("everyone plays it: together");
+            } else if (lobby_->side_asker() != kNoSlot) {
+                u32 want = lobby_->side_wish();
+                v.side_note = s.player_name(lobby_->side_asker()) + " asks to play " + side_title(want) +
+                              (ls.versus ? ": you play the other side" : ": everyone plays it") +
+                              " (your battle is turned round as it starts, if need be)";
+            }
+        }
         if (!lobby_->error().empty()) v.error = lobby_->error();
     }
     auto *chat = s.system<ChatSystem>();

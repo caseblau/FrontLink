@@ -38,6 +38,7 @@ void Session::start(double now)
         };
         server_->on_disconnect = [this](int slot, const char *why) {
             FL_INFO("session: player %d gone (%s)", slot, why);
+            wanted_side_.erase(slot);
             for (auto &s : systems_) s->on_player_left(*this, slot);
         };
     } else if (cfg_.role == Role::Client) {
@@ -123,10 +124,18 @@ std::string Session::player_name(int slot) const
     return slot == auth_.local_slot ? cfg_.client.name : "player " + std::to_string(slot);
 }
 
-u8 Session::player_wanted_side(int slot) const
+u32 Session::player_wanted_side(int slot) const
 {
+    auto it = wanted_side_.find(slot);
+    if (it != wanted_side_.end()) return it->second;
     if (server_) if (const Peer *p = server_->peer(slot)) return p->wanted_side;
     return 0;
+}
+
+void Session::set_player_wanted_side(int slot, u32 side)
+{
+    if (side) wanted_side_[slot] = side;
+    else wanted_side_.erase(slot);
 }
 
 void Session::set_phase(Phase p)

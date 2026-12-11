@@ -254,7 +254,9 @@ int main(int argc, char **argv)
             v.role = UiView::Client;
             v.connected = true;
             v.place = "Host is setting up a skirmish: Germans against Soviets, size 3 of 4, 06:00";
-            v.players = { { "konid", "host", false, true, false, 62, 0, "0.5.0" }, { "anna", "", true, true, false, -1, 1, "0.5.0" } };
+            v.players = { { "konid", "host", false, true, false, 62, 0, "0.5.0" }, { "anna", "Soviets, you", true, true, false, -1, 1, "0.5.0" } };
+            v.my_side = "Soviets";
+            v.side_note = "everyone plays it: together";
             ui.open(v);
             shoot((out + "\\6_player_lobby.png").c_str(), W, H, &font, false, ui, v, in);
         }

@@ -94,6 +94,9 @@ struct UiView {
     // setting the battle up (sim/battle_setup.h)
     bool can_choose = false;         // host: CHOOSE THE BATTLE can open the game's screen for the game type
     std::string setup_banner;        // host on one of those screens: "Setting up a skirmish for the lobby"
+    // a player's side in a skirmish (sim/lobby.h turn_for_side)
+    std::string my_side;             // player: "As set up", "Germans", "Soviets" ("": no choice here - not a skirmish)
+    std::string side_note;           // what the choice does now (host and player)
 };
 
 class IUiActions {
@@ -120,6 +123,7 @@ public:
     virtual void report_answer(bool send, bool always) { (void)send; (void)always; }
     // host: the game's own screen for that game type opens (Skirmish, Missions, Operations)
     virtual void choose_battle(LobbyMode mode) { (void)mode; }
+    virtual void next_side() {}                            // player: As set up -> Germans -> Soviets -> As set up
 };
 
 class Ui {
@@ -158,7 +162,7 @@ public:
 private:
     enum Action { NoAction, Open, Close, GoHost, GoJoin, StartHost, HostMode, HostSides, Connect, JoinSteam, JoinGame,
                   SelectPlayer, Kick, Ban, Lock, CopyInvite, SteamInvite, Send, OpenReport, AskSend, AskAlways, AskNo,
-                  Leave, Ready, Versus, Mode, Truce, Dock, Focus, ChooseBattle };
+                  Leave, Ready, Versus, Mode, Truce, Dock, Focus, ChooseBattle, NextSide };
     // the settings table: a panel with a title, section bars, rows of label cells and value boxes in two columns
     struct Table { float x = 0, y = 0, w = 0, k = 1, bottom = 0; };
     Table table(IDraw &d, float W, float H, const std::string &title);

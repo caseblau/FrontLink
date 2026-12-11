@@ -55,6 +55,22 @@ struct LobbyWishMsg {                // client -> host, CH_EVENTS: on connecting
     }
 };
 
+struct LobbySideMsg {                // client -> host, CH_EVENTS: on connecting and when it changes
+    u32 side = 0;                    // the side's code (kSideGermans, kSideSoviets); 0: as the host sets the battle up
+    template <class S> bool serialize(S &s) { FL_SER(s.u32_(side)); return true; }
+};
+
+// A player picking his side in a skirmish (the first two-player test: "no options for player to skirmish, it needs to
+// pick its side"). The host's Skirmish screen sets the battle up for the host's side; a joining game plays it as it is
+// (together) or turned round (versus, BattleFile::mirror). When the player asks for the side that does not give him,
+// the host's game turns its own battle round as it starts - before its battle program reads it - and sends the players
+// that one: versus, the player gets the side he asked for and the host the other; together, everyone plays it.
+// user / enemy: the battle's sides as set up; wish: the side asked for (0: none). True: turn it round.
+bool turn_for_side(bool versus, u32 user, u32 enemy, u32 wish);
+u32 parse_side(const std::string &word);           // "germans" / "soviets" (any case) -> the side's code; else 0
+const char *side_word(u32 side);                   // "germans", "soviets"; "" for anything else
+const char *side_title(u32 side);                  // "Germans", "Soviets"; "As set up" for anything else
+
 struct LaunchMsg {                   // host -> a client in the menu, CH_EVENTS; the files it names come on CH_BULK
     u32 epoch = 0;
     bool versus = false;
