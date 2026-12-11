@@ -116,6 +116,7 @@ bool GameDb::try_patterns()
     for (const std::string &sec : cfg_.sections("code.")) {
         std::string mod = cfg_.get_str(sec, "module");
         if (!GetModuleHandleA(mod.c_str())) continue;            // not in this program, or not yet: checked when used
+        if (cfg_.get_bool(sec, "optional")) continue;             // a convenience: its feature is off where it does not match
         checked++;
         CodeSite site = code(sec.substr(5).c_str());
         if (!site.address) {

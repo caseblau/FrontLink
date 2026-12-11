@@ -108,8 +108,10 @@ public:
     void copy_text(const std::string &s) override;
     void report(const std::string &note) override;
     void report_answer(bool send, bool always) override;
+    void choose_battle(LobbyMode mode) override;
 
 private:
+    void follow_setup();                      // the host's setup screens -> the lobby (sim/battle_setup.h)
     void setup_reporter();
     void save_report(Report &r);              // out\frontlink_reports\, and to the report server when there is one
     ReportSystem::Share report_share() const;
@@ -142,6 +144,7 @@ private:
     std::string report_status_, upload_shown_;
     double report_status_at_ = -100;
     u32 offline_reports_ = 0;
+    SetupHub hub_;
     std::unique_ptr<GameLauncher> launcher_;
     std::unique_ptr<EngineMenu> menu_;
     std::unique_ptr<EngineOperation> operation_;
@@ -301,6 +304,13 @@ void Runtime::start(ObjMan *om)
     if (!battle() && parse_join(GetCommandLineA(), steam_host)) pending_steam_join_ = steam_host;   // Steam started us to join
 
     open_session();
+    // a menu program started after a battle: the lobby comes back at the main menu (FL_FROM_BATTLE: set by the battle)
+    if (battle()) {
+        if (session_) SetEnvironmentVariableA("FL_FROM_BATTLE", "1");
+    } else {
+        if (!env("FL_FROM_BATTLE").empty() && session_) hub_.after_battle();
+        SetEnvironmentVariableA("FL_FROM_BATTLE", nullptr);
+    }
     menu_.reset(new EngineMenu(db_, *world_, hooks_, battle() && session_));
     if (!battle()) {
         hook_program_start(hooks_, [this](const char *cl) { on_program_start(cl); });
@@ -539,6 +549,12 @@ void Runtime::on_program_start(const char *cl)
     }
     std::string of = battle_of_command_line(line), profile = items.size() > 2 ? items[2] : profile_id(root_);
     ExtrasPack extras = collect_extras(root_, profile, of);
+    {
+        BattleFile bf;
+        std::string said = bf.parse(desc) ? battle_line(bf.user_side, bf.enemy_side) : battle_line(0, 0);
+        lobby_->set_place(*session_, said);
+        hub_.battle_starting(said);
+    }
     lobby_->start_battle(*session_, desc, extras, of);
     // (inside the game's start of a program: only the network and the lobby work now - no operation saves or reloads)
     auto *ops = session_->system<OperationSystem>();
@@ -759,6 +775,32 @@ void Runtime::set_mode(LobbyMode mode)
 
 void Runtime::say(const std::string &text) { if (session_) session_->system<ChatSystem>()->say(*session_, text); }
 
+void Runtime::choose_battle(LobbyMode mode)
+{
+    if (!session_ || !session_->is_host() || !menu_ || battle()) return;
+    std::string why;
+    if (menu_->open_setup(mode, why)) error_.clear();
+    else {
+        error_ = why;
+        FL_INFO("lobby: CHOOSE THE BATTLE - %s", why.c_str());
+        ui_.open(view_);                        // (it closed for the screen): the reason shows in the lobby
+    }
+}
+
+// Each frame in the menu program: the screen the host is on becomes the lobby's game type and what every player's lobby
+// says; leaving it for the main menu (or coming back from a battle) brings the lobby up.
+void Runtime::follow_setup()
+{
+    if (battle() || !session_ || !lobby_ || !menu_) return;
+    SetupHub::Out o = hub_.update(menu_->state(), session_->is_host(), ui_.screen() != Ui::None, lobby_->state().mode);
+    if (o.set_mode) {
+        FL_INFO("lobby: the host is on the game's %s screen - the game type follows", mode_word(o.mode));
+        set_mode(o.mode);
+    }
+    if (o.set_place) lobby_->set_place(*session_, o.place);
+    if (o.open_lobby) ui_.open(view_);
+}
+
 void Runtime::toggle_truce()
 {
     if (auto *eg = session_ ? session_->system<EndgameSystem>() : nullptr) eg->word(!eg->my_word());
@@ -794,6 +836,13 @@ void Runtime::build_view(double now)
     UiView v;
     v.battle_program = battle();
     v.on_main_menu = !battle() && menu_ && menu_->on_main_menu();
+    if (!battle() && session_ && session_->is_host() && menu_) {
+        static const char *const kWhat[3] = { "Setting up a skirmish for the lobby", "Choosing a custom mission for the lobby",
+                                              "Choosing an operation for the lobby" };
+        v.can_choose = menu_->can_open_setup();
+        LobbyMode m;
+        if (hub_.setting_up() && setup_mode(hub_.screen(), m)) v.setup_banner = kWhat[(int)m % 3];
+    }
     v.steam = steam_ != nullptr;
     if (steam_ && ui_.screen() == Ui::Join) v.steam_hosts = steam_->hosts();
     v.last_address = last_address_;
@@ -970,6 +1019,7 @@ void Runtime::frame()
     if (now - fps_at_ >= 1) { fps_ = fps_frames_; fps_frames_ = 0; fps_at_ = now; }
 
     find_games(now);
+    follow_setup();
     UiInput in;
     input_.poll(in, w_, h_);
     build_view(now);

@@ -38,7 +38,14 @@ EngineMenu::EngineMenu(const GameDb &db, EngineWorld &world, HookManager &hooks,
     screen_ = opt("opmenu.screen");
     game_mode_ = opt("opmenu.game_mode");
     controller_ = opt("opmenu.controller");
+    setup_ = opt("opmenu.skirmish_setup");
+    spec_ = opt("opmenu.skirmish_spec");
+    skirmish_event_ = opt("opmenu.skirmish_event") != 0;
     show_menu_ = db.code("game_menu").address;
+    if (!battle) {
+        screen_switch_ = db.code("menu_screen_switch").address;
+        skirmish_ = db.code("menu_skirmish").address;
+    }
 }
 
 EngineMenu::~EngineMenu() { g_box = 0; }
@@ -102,6 +109,62 @@ bool EngineMenu::on_main_menu() const
     u8 *c = (u8 *)opgame_controller();
     if (!c || !screen_ || !game_mode_) return false;
     return *(u32 *)(c + screen_) == 0 && *(u32 *)(c + game_mode_) == 0;
+}
+
+MenuState EngineMenu::state() const
+{
+    MenuState m;
+    u8 *c = (u8 *)opgame_controller();
+    if (!c || !screen_ || !game_mode_) return m;
+    m.screen = *(int *)(c + screen_);
+    m.game_mode = *(int *)(c + game_mode_);
+    if (m.screen != 0x11 || m.game_mode != 0) return m;
+    // the Skirmish screen: year, season, hour, weather, sides, battle type, battle size (as the profile's ccombat.cfgpack
+    // stores them); the sides it plays with are its setup's (+0x308 / +0x30c), as MiusPlayer read them
+    if (setup_ && readable(c + setup_, 0x20)) {
+        int hour = *(int *)(c + setup_ + 8), size = *(int *)(c + setup_ + 0x1c);
+        if (hour >= 0 && hour <= 23) m.hour = hour;
+        if (size >= 0 && size <= 3) m.size = size;
+    }
+    if (spec_ && readable(c + spec_, 8)) {
+        u8 *spec = *(u8 **)(c + spec_);
+        if (readable(spec, 0x310)) {
+            m.own_side = *(u32 *)(spec + 0x308);
+            m.enemy_side = *(u32 *)(spec + 0x30c);
+        }
+    }
+    return m;
+}
+
+bool EngineMenu::can_open_setup() const { return !battle_ && screen_switch_ && skirmish_ && screen_ && game_mode_; }
+
+bool EngineMenu::open_setup(LobbyMode mode, std::string &why)
+{
+    static const char *const kScreen[3] = { "SKIRMISH", "MISSIONS", "OPERATIONS" };
+    const char *name = kScreen[(int)mode % 3];
+    u8 *c = (u8 *)opgame_controller();
+    if (!can_open_setup() || !c) {
+        why = std::string("This game build cannot open it from here: open ") + name + " from the main menu yourself.";
+        return false;
+    }
+    MenuState m = state();
+    SetupScreen s = setup_screen(m);
+    LobbyMode on;
+    if (setup_mode(s, on) && on == mode && s != SetupScreen::OperationMap) return true;      // there already
+    if (s != SetupScreen::MainMenu) {
+        why = std::string("Go back to the game's main menu first, or open ") + name + " yourself.";
+        return false;
+    }
+    if (mode == LobbyMode::Skirmish) {
+        // "do_mm_skirmish": called while the Skirmish screen is up it would start the battle - it is not up (above)
+        static const u8 no_event[16] = {};
+        ((void (*)(void *, u64, u64, u64))skirmish_)(c, 0, skirmish_event_ ? (u64)no_event : 0, 0);
+    } else {
+        // the screen switch the main menu's OPERATIONS and MISSIONS entries jump to: (controller, screen, 0)
+        ((void (*)(void *, u32, u32))screen_switch_)(c, mode == LobbyMode::Operation ? 2 : 3, 0);
+    }
+    FL_INFO("menu: the lobby opened the game's %s screen (now screen %d)", name, *(int *)(c + screen_));
+    return true;
 }
 
 void *EngineMenu::render_object() const

@@ -158,6 +158,7 @@ struct RecordActions : IUiActions {
     void copy_text(const std::string &s) override { calls.push_back("copy " + s); }
     void report(const std::string &note) override { calls.push_back("report " + note); }
     void report_answer(bool send, bool always) override { calls.push_back(std::string("answer ") + (always ? "always" : send ? "send" : "no")); }
+    void choose_battle(LobbyMode m) override { calls.push_back(std::string("choose ") + mode_word(m)); }
     std::string last() const { return calls.empty() ? "" : calls.back(); }
 };
 

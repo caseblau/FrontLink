@@ -10,6 +10,7 @@
 #include "../src/engine/crash_dump.h"
 #include "../src/engine/update_check.h"
 #include "../src/game/battle_file.h"
+#include "../src/sim/battle_setup.h"
 #include "../src/sim/orders.h"
 #include "../src/sim/systems/order_system.h"
 #include "../src/sim/systems/number_system.h"
@@ -3730,6 +3731,7 @@ static void test_stats_session()
 #include "tests_lobby.inc"
 #include "tests_join.inc"
 #include "tests_report.inc"
+#include "tests_setup.inc"
 #include "tests_ops.inc"
 #include "tests_fixes.inc"
 #include "tests_patterns.inc"
@@ -3797,6 +3799,7 @@ int main()
     test_update_notice();
     test_join_features();
     test_reports();
+    test_battle_setup();
     test_burst_loss();
     test_delivery_notices();
     test_rest_after_loss();

@@ -128,7 +128,7 @@ void Ui::type_into(Field f, const std::string &chars)
 }
 
 bool Ui::blocks_input() const { return screen_ != None || focus_ == Chat || focus_ == Report || entry_hot_ || now_ < block_until_; }
-bool Ui::blocks_clicks() const { return panel_hot_ || truce_hot_ || ask_hot_; }
+bool Ui::blocks_clicks() const { return panel_hot_ || truce_hot_ || ask_hot_ || banner_hot_; }
 
 void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
 {
@@ -229,6 +229,10 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
     switch (a) {
     case Open: open(v); break;
     case Close: close(now); break;
+    case ChooseBattle:
+        act.choose_battle(v.mode);
+        close(now);
+        break;
     case GoHost:
         screen_ = Main;
         focus_ = Port;
@@ -495,9 +499,10 @@ void Ui::tip(IDraw &d, float W, float H, const std::string &s)
 void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
 {
     s_ = H / 1080.0f;
-    panel_hot_ = entry_hot_ = truce_hot_ = false;
+    panel_hot_ = entry_hot_ = truce_hot_ = banner_hot_ = false;
     tip_.clear();
     if (!v.battle_program && v.on_main_menu && screen_ == None) draw_entry(d, W, H);
+    if (!v.battle_program && !v.setup_banner.empty() && screen_ == None) draw_setup_banner(d, W, H, v);
     if (screen_ != None) {
         measure_page(d, W, H, v, now);
         if (screen_ == Lobby) draw_lobby(d, W, H, v, now);
@@ -528,6 +533,23 @@ void Ui::draw_entry(IDraw &d, float W, float H)
         tip_ = "Play with others: host a game, or join one";
         if (clicked_) { pending_ = Open; clicked_ = false; }
     }
+}
+
+// Over the game's Skirmish / Missions / Operations screen while the host sets the lobby's battle up: what happens when
+// the battle is started there, and the way back to the lobby (F9 does it too).
+void Ui::draw_setup_banner(IDraw &d, float W, float H, const UiView &v)
+{
+    (void)H;
+    float s = s_, px = 16 * s, pad = 10 * s, bh = 34 * s, gap = 14 * s;
+    std::string text = v.setup_banner + ": start the battle here and every player's game starts it";
+    float tw = d.text_width(px, false, text), bw = 96 * s, w = pad + tw + gap + bw + pad;
+    float x = W / 2 - w / 2, y = 10 * s;
+    d.rect(x, y, w, bh + 2 * pad - 8 * s, kTip);
+    d.rect(x, y + bh + 2 * pad - 10 * s, w, 2 * s, kBoxEdge);
+    d.text(x + pad, y + (bh + 2 * pad - 8 * s) / 2 - px * 0.62f, px, false, kText, text);
+    banner_hot_ = over(x, y, w, bh + 2 * pad - 8 * s);
+    button(d, x + pad + tw + gap, y + (bh + 2 * pad - 8 * s - bh) / 2, bw, bh, "LOBBY", Open, 0, 17);
+    if (over(x + pad + tw + gap, y, bw, bh + 2 * pad)) tip_ = "Back to the lobby (F9)";
 }
 
 // MULTIPLAYER: two sections, as the game's CONTROLS page - HOST GAME (its settings, then start) and JOIN GAME
@@ -682,8 +704,10 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
         t.y += row;
     }
     group(d, t, "");
-    cell(d, t, 3, host ? "Close this, set the battle up on the game's own screens and press its start: every player's game starts it."
-                       : "The host sets the battle up; your game starts it when the host does.", kGroup);
+    cell(d, t, 3, !host ? "The host sets the battle up; your game starts it when the host does."
+                  : v.can_choose ? "CHOOSE THE BATTLE opens the game's screen for this game type: start the battle there and every player's game starts it."
+                                 : "Close this, set the battle up on the game's own screens and press its start: every player's game starts it.",
+         kGroup);
     t.y += row;
 
     if (v.connected) {
@@ -715,7 +739,13 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
     group(d, t, "session");
     cell(d, t, 1, host ? "End the game for every player" : "Leave the game");
     value(d, t, 1, "LEAVE", Leave);
-    if (host) {
+    if (host && v.can_choose) {
+        static const char *const kScreens[3] = { "The game's Skirmish screen", "The game's Missions screen", "The game's Operations screen" };
+        cell(d, t, 2, kScreens[(int)v.mode % 3]);
+        value(d, t, 2, "CHOOSE THE BATTLE", ChooseBattle);
+        if (last_hot_) tip_ = "Opens it; the lobby comes back when you leave it, and every player sees what you set up";
+    }
+    else if (host) {
         cell(d, t, 2, "On to the game's own screens");
         value(d, t, 2, "SET UP THE BATTLE", Close);
     }

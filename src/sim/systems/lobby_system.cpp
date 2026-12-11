@@ -286,7 +286,7 @@ void LobbySystem::set_versus(Session &s, bool v)
 
 void LobbySystem::set_place(Session &s, const std::string &place)
 {
-    if (!s.is_host() || state_.place == place) return;
+    if (!s.is_host() || state_.place == place.substr(0, 80)) return;
     state_.place = place.substr(0, 80);
     dirty_ = true;
 }

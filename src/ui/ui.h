@@ -91,6 +91,9 @@ struct UiView {
     // problem reports (sim/report.h)
     std::string report_ask;          // a player reported a problem and the host asks for this game's log: who reported
     std::string report_status;       // what became of a report ("Report saved ...", "Your log went to the host")
+    // setting the battle up (sim/battle_setup.h)
+    bool can_choose = false;         // host: CHOOSE THE BATTLE can open the game's screen for the game type
+    std::string setup_banner;        // host on one of those screens: "Setting up a skirmish for the lobby"
 };
 
 class IUiActions {
@@ -115,6 +118,8 @@ public:
     virtual void report(const std::string &note) { (void)note; }
     // the host asked for this game's log: send it or not (always: from now on without asking)
     virtual void report_answer(bool send, bool always) { (void)send; (void)always; }
+    // host: the game's own screen for that game type opens (Skirmish, Missions, Operations)
+    virtual void choose_battle(LobbyMode mode) { (void)mode; }
 };
 
 class Ui {
@@ -153,7 +158,7 @@ public:
 private:
     enum Action { NoAction, Open, Close, GoHost, GoJoin, StartHost, HostMode, HostSides, Connect, JoinSteam, JoinGame,
                   SelectPlayer, Kick, Ban, Lock, CopyInvite, SteamInvite, Send, OpenReport, AskSend, AskAlways, AskNo,
-                  Leave, Ready, Versus, Mode, Truce, Dock, Focus };
+                  Leave, Ready, Versus, Mode, Truce, Dock, Focus, ChooseBattle };
     // the settings table: a panel with a title, section bars, rows of label cells and value boxes in two columns
     struct Table { float x = 0, y = 0, w = 0, k = 1, bottom = 0; };
     Table table(IDraw &d, float W, float H, const std::string &title);
@@ -178,6 +183,7 @@ private:
     void draw_truce(IDraw &d, float W, float H, const UiView &v);
     void draw_report(IDraw &d, float W, float H, const UiView &v, double now);     // the F8 line, the host's question, the outcome
     void draw_entry(IDraw &d, float W, float H);
+    void draw_setup_banner(IDraw &d, float W, float H, const UiView &v);   // over the game's setup screen: LOBBY
 
     Screen screen_ = None;
     Field focus_ = NoField;
@@ -194,7 +200,8 @@ private:
     int selected_ = -1;               // host: the player clicked in the lobby (KICK / BAN)
     double copied_at_ = -10;
     bool measuring_ = false;
-    bool docked_ = false, panel_hot_ = false, entry_hot_ = false, truce_hot_ = false, problem_seen_ = false, ask_hot_ = false;
+    bool docked_ = false, panel_hot_ = false, entry_hot_ = false, truce_hot_ = false, problem_seen_ = false, ask_hot_ = false,
+         banner_hot_ = false;
     float panel_[4] = {}, truce_[4] = {};
     std::vector<SteamHost> shown_hosts_;
     LobbyMode host_mode_ = LobbyMode::Skirmish;

@@ -11,7 +11,7 @@
 //     working after an update with no edit at all. An RVA is only trusted when the bytes there match `expect`.
 //   * An unknown build runs by itself when every code site in its loaded modules matches its pattern exactly once, with
 //     the expected bytes there (`fallback_layout` for the fields; auto_unknown_build = 0 in frontlink.ini: never).
-//     Patterns come from tools/make_patterns.
+//     Patterns come from tools/make_patterns. A site marked `optional = 1` is left out of that: its feature is just off.
 //   * allow_unknown_build = 1 in frontlink.ini lets an unknown build run everything that pattern-scans successfully, with
 //     the layout named by `fallback_layout` - for porting, not for players.
 #pragma once

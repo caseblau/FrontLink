@@ -233,8 +233,30 @@ int main(int argc, char **argv)
             v.invite = "85.12.40.7:1943";
             v.can_invite = true;
             v.chat = { { "anna", "ready when you are", 99 }, { "wolf", "one minute, loading", 99.5 } };
+            v.can_choose = true;
             ui.open(v);
             shoot((out + "\\4_lobby.png").c_str(), W, H, &font, false, ui, v, in);
+        }
+        // 5. the host on the game's Skirmish screen, opened by CHOOSE THE BATTLE: the banner over it
+        {
+            Ui ui;
+            UiView v;
+            v.role = UiView::Host;
+            v.connected = true;
+            v.players = { { "konid", "host", true, true, false, -1, 0, "0.5.0" }, { "anna", "", false, true, false, 62, 1, "0.5.0" } };
+            v.setup_banner = "Setting up a skirmish for the lobby";
+            shoot((out + "\\5_setup_banner.png").c_str(), W, H, &font, false, ui, v, in);
+        }
+        // 6. a player's lobby meanwhile
+        {
+            Ui ui;
+            UiView v;
+            v.role = UiView::Client;
+            v.connected = true;
+            v.place = "Host is setting up a skirmish: Germans against Soviets, size 3 of 4, 06:00";
+            v.players = { { "konid", "host", false, true, false, 62, 0, "0.5.0" }, { "anna", "", true, true, false, -1, 1, "0.5.0" } };
+            ui.open(v);
+            shoot((out + "\\6_player_lobby.png").c_str(), W, H, &font, false, ui, v, in);
         }
     }
     GdiplusShutdown(tok);

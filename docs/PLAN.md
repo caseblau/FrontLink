@@ -212,6 +212,15 @@ Second part of this round:
     units off over time, the moment of the report marked. FrontLinkSetup's Collect logs adds the newest report.
     To do: deploy `tools/report_server/` (needs the developer's free Cloudflare account) and set `upload_url` in the
     released `frontlink.ini`.
+18. **The lobby as the place the battle is set up from.** CHOOSE THE BATTLE opens the game's Skirmish / Missions /
+    Operations screen for the lobby's game type (MiusPlayer's open_stock_screen: the Skirmish entry and the screen
+    switch, now `optional` code sites); a banner over it leads back (LOBBY, F9). Every player's lobby says what the host
+    is setting up; the game type follows the screen the host is on; the lobby comes back when the host leaves the screen,
+    and in every game after a battle. Untested in the real game: opening the screens from the overlay, the Skirmish
+    screen's hour / size / sides read live (`opmenu.skirmish_setup`, `skirmish_spec`).
+    Next: choices made in the lobby itself (season, sides, battle size, point limit), written into the game's Skirmish
+    screen - each needs its field found and tried in the game first; the Missions and Operations lists read for the
+    players (mission and operation names).
 
 Still to do from the review:
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs
