@@ -2,7 +2,8 @@
 //
 // MiusPlayer compiled every address, field offset and vtable slot into BV(a, b, c, d) macros, one value per known build;
 // on any other build the whole mod switched itself off, and every Steam update meant a new release. Here:
-//   * Builds are recognised by the link stamps listed in the database ([build.<label>] sections).
+//   * Builds are recognised by the link stamps listed in the database ([build.<label>] sections): base_shell and
+//     base_main, and every other listed module that the program has loaded (match_build).
 //   * Field offsets and slot numbers live in [layout.<name>] sections that list the builds they hold for, so a new build
 //     with an unchanged layout is one line in a text file.
 //   * A layout may inherit from another (`base = 2026`), so a build that moved three fields lists three fields.
@@ -16,6 +17,7 @@
 //     the layout named by `fallback_layout` - for porting, not for players.
 #pragma once
 #include "../core/config.h"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -67,5 +69,12 @@ private:
 };
 
 u32 module_stamp(const void *base);
+
+// The [build.<label>] section that names the running game: base_shell and base_main (when it lists them) loaded with its
+// stamps, and every other module it lists that is loaded now with its stamp too (a program loads only some of the game's modules: the menu
+// program has no battle modules, and they come and go). stamp_of(module, stamp): false when the module is not loaded.
+// "" when none; `skipped` gets the label's modules that were not loaded, `nearest` why the closest build did not match.
+using StampOf = std::function<bool(const std::string &module, u32 &stamp)>;
+std::string match_build(const Config &cfg, const StampOf &stamp_of, std::string *skipped = nullptr, std::string *nearest = nullptr);
 
 }  // namespace fl

@@ -673,6 +673,40 @@ static void test_gamedb()
     CHECK(db2.field("unit.pos") == 0x1c0 && db2.field("squad.size") == 0x580);   // inherited, and overridden
     CHECK(db2.code("entry").address == entry);                                     // expect.child wins over expect
     CHECK(!db2.code("entry_parent_bytes").address);                                // the base layout's expect applies too
+
+    // which build: a program loads only some of the game's modules (the menu program no battle modules) - those not
+    // loaded are not held against it; base_shell and base_main always say which build it is. (Up to 0.5.0 every listed
+    // module had to be loaded: the real game was never recognised, and ran as an unknown build with the beta's layout.)
+    Config builds;
+    builds.load_string("[build.new]\nlayout = 2026\nbase_shell.codelib = 6b01a91e\nbase_main.codelib = 6b01a90b\n"
+                       "adv_game.codelib = 6b01a9e6\nadv_opgame.codelib = 6b01a9c5\n"
+                       "[build.beta]\nlayout = 2026n\nbase_shell.codelib = 6b03951a\nbase_main.codelib = 6b039504\n"
+                       "adv_game.codelib = 6b0395db\nadv_opgame.codelib = 6b0395bb\n");
+    std::map<std::string, u32> loaded;
+    StampOf stamp_of = [&](const std::string &m, u32 &s) {
+        auto it = loaded.find(m);
+        if (it == loaded.end()) return false;
+        s = it->second;
+        return true;
+    };
+    std::string skipped, nearest;
+    loaded = { { "base_shell.codelib", 0x6b01a91e }, { "base_main.codelib", 0x6b01a90b }, { "adv_opgame.codelib", 0x6b01a9c5 } };
+    CHECK(match_build(builds, stamp_of, &skipped, &nearest) == "new" && skipped == "adv_game.codelib");    // the menu program
+    loaded = { { "base_shell.codelib", 0x6b01a91e }, { "base_main.codelib", 0x6b01a90b }, { "adv_game.codelib", 0x6b01a9e6 } };
+    CHECK(match_build(builds, stamp_of) == "new");                                                         // a battle
+    loaded = { { "base_shell.codelib", 0x6b03951a }, { "base_main.codelib", 0x6b039504 }, { "adv_game.codelib", 0x6b0395db },
+               { "adv_opgame.codelib", 0x6b0395bb } };
+    CHECK(match_build(builds, stamp_of) == "beta");
+    loaded = { { "base_shell.codelib", 0x6b01a91e }, { "base_main.codelib", 0x6b01a90b }, { "adv_game.codelib", 0x6b1af111 } };
+    nearest.clear();
+    CHECK(match_build(builds, stamp_of, nullptr, &nearest).empty());                    // one module of it changed
+    CHECK(nearest.find("adv_game.codelib is 6b1af111, not 6b01a9e6") != std::string::npos);
+    loaded = { { "base_shell.codelib", 0x6b1af0fe }, { "base_main.codelib", 0x6b1af0e2 } };
+    CHECK(match_build(builds, stamp_of).empty());                                       // a new build
+    loaded = { { "adv_game.codelib", 0x6b01a9e6 } };
+    CHECK(match_build(builds, stamp_of).empty());                                       // base_shell missing: never taken
+    loaded.clear();
+    CHECK(match_build(builds, stamp_of).empty());
 }
 
 // ---------------------------------------------------------------- orders

@@ -221,6 +221,13 @@ Second part of this round:
     Next: choices made in the lobby itself (season, sides, battle size, point limit), written into the game's Skirmish
     screen - each needs its field found and tried in the game first; the Missions and Operations lists read for the
     players (mission and operation names).
+19. **Fixed in 0.5.1: the game build was never recognised in the real game.** A build matched only when every module
+    listed for it was loaded, and no program loads all fourteen (the menu program has no battle modules). Every game
+    ran as an unknown build by its patterns, with the fallback layout (2026n, the beta's) on the 2026 default branch:
+    wrong offsets for whether a unit is drawn, soldiers' animation, heading and seat, the player's squads - and with no
+    RVAs, the animation manager, end of battle, ground, map objects, fires, trenches, statistics and Withdraw were off.
+    The first two-player test's reports (units vanishing and reappearing, odd movement, desync) all came from this.
+    Now base_shell / base_main decide, and the other listed modules count where loaded (`match_build`, tested).
 
 Still to do from the review:
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs

@@ -65,33 +65,71 @@ bool GameDb::load(const char *path)
     return true;
 }
 
+std::string match_build(const Config &cfg, const StampOf &stamp_of, std::string *skipped, std::string *nearest)
+{
+    for (const std::string &sec : cfg.sections("build.")) {
+        const auto *e = cfg.entries(sec);
+        if (!e || e->empty()) continue;
+        bool ok = true;
+        int checked = 0;
+        std::string not_loaded, why;
+        for (const auto &kv : *e) {
+            if (kv.first == "layout") continue;
+            u32 want = (u32)strtoul(kv.second.c_str(), nullptr, 16), have = 0;
+            if (!stamp_of(kv.first, have)) {
+                // the game's own two are always loaded, and they say which build it is
+                if (kv.first == "base_shell.codelib" || kv.first == "base_main.codelib") {
+                    ok = false;
+                    why = sec.substr(6) + ": " + kv.first + " not loaded";
+                    break;
+                }
+                not_loaded += (not_loaded.empty() ? "" : ", ") + kv.first;
+                continue;
+            }
+            if (have != want) {
+                ok = false;
+                char t[160];
+                sprintf_s(t, "%s: %s is %08x, not %08x", sec.substr(6).c_str(), kv.first.c_str(), have, want);
+                why = t;
+                break;
+            }
+            checked++;
+        }
+        if (ok && checked == 0) ok = false;               // nothing of it loaded: not this one
+        if (!ok) {
+            // the nearest: a build whose base_shell matched (a module of it changed)
+            if (nearest && why.find("base_shell.codelib") == std::string::npos && why.find("not loaded") == std::string::npos) *nearest = why;
+            continue;
+        }
+        if (skipped) *skipped = not_loaded;
+        return sec.substr(6);
+    }
+    return "";
+}
+
 bool GameDb::detect(bool allow_unknown, bool by_patterns)
 {
     known_ = false;
     by_patterns_ = false;
     build_.clear();
     layout_.clear();
-    for (const std::string &sec : cfg_.sections("build.")) {
-        const auto *e = cfg_.entries(sec);
-        if (!e || e->empty()) continue;
-        bool all = true;
-        for (const auto &kv : *e) {         // every module listed must be loaded with that stamp
-            if (kv.first == "layout") continue;
-            HMODULE m = GetModuleHandleA(kv.first.c_str());
-            if (!m || module_stamp(m) != (u32)strtoul(kv.second.c_str(), nullptr, 16)) { all = false; break; }
-        }
-        if (!all) continue;
-        build_ = sec.substr(6);
-        layout_ = cfg_.get_str(sec, "layout");
+    StampOf loaded = [](const std::string &module, u32 &stamp) {
+        HMODULE m = GetModuleHandleA(module.c_str());
+        if (!m) return false;
+        stamp = module_stamp(m);
+        return true;
+    };
+    std::string skipped, nearest;
+    build_ = match_build(cfg_, loaded, &skipped, &nearest);
+    if (!build_.empty()) {
+        layout_ = cfg_.get_str("build." + build_, "layout");
         known_ = true;
-        break;
-    }
-    if (known_) {
-        FL_INFO("gamedb: game build %s, layout %s", build_.c_str(), layout_.c_str());
+        FL_INFO("gamedb: game build %s, layout %s%s%s", build_.c_str(), layout_.c_str(),
+                skipped.empty() ? "" : " (not loaded in this program, not checked: ", skipped.empty() ? "" : (skipped + ")").c_str());
         return true;
     }
-    FL_WARN("gamedb: unknown game build (base_shell %08x, base_main %08x)", module_stamp(GetModuleHandleA("base_shell.codelib")),
-            module_stamp(GetModuleHandleA("base_main.codelib")));
+    FL_WARN("gamedb: unknown game build (base_shell %08x, base_main %08x)%s%s", module_stamp(GetModuleHandleA("base_shell.codelib")),
+            module_stamp(GetModuleHandleA("base_main.codelib")), nearest.empty() ? "" : " - ", nearest.c_str());
     if (allow_unknown) {
         unknown_allowed_ = true;
         build_ = "unknown";
