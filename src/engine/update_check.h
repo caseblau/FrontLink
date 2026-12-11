@@ -6,6 +6,7 @@
 #include <ctime>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace fl {
 
@@ -20,6 +21,19 @@ bool cached_tag(const std::string &text, time_t now, std::string &tag, double ma
 // notice of a newer FrontLink); the same again does not add twice. restore: the title without it (title: the current).
 std::string unsupported_title(const std::string &title, const std::string &notice, bool restore = false,
                               const std::string &why = "this game build is not supported yet");
+
+// A problem report to the developer's report server ([report] upload_url, https only): POSTed in a thread of its own;
+// status() says how it went ("" while it is on its way).
+class ReportUpload {
+public:
+    void start(const std::string &url, const std::string &version, std::vector<unsigned char> zip);
+    std::string status() const;              // "sent (id ...)", "failed: ..." or ""
+    bool busy() const;
+
+private:
+    struct Shared;
+    std::shared_ptr<Shared> shared_;
+};
 
 class UpdateCheck {
 public:

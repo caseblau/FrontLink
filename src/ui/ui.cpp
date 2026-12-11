@@ -8,7 +8,7 @@
 namespace fl {
 
 namespace {
-const int kBack = 0x08, kTab = 0x09, kEnter = 0x0d, kEsc = 0x1b, kDelete = 0x2e, kF9 = 0x78, kF11 = 0x7a;
+const int kBack = 0x08, kTab = 0x09, kEnter = 0x0d, kEsc = 0x1b, kDelete = 0x2e, kF8 = 0x77, kF9 = 0x78, kF11 = 0x7a;
 const double kChatShow = 15;
 const u32 kPlayerColours[5] = { 0xff4fc35a, 0xffa877f2, 0xffff9c40, 0xff45cfe2, 0xffffd84a };
 
@@ -52,6 +52,7 @@ size_t limit(Ui::Field f)
     case Ui::Port: return 5;
     case Ui::Address: return 64;
     case Ui::Password: return 32;
+    case Ui::Report: return 280;
     default: return 112;
     }
 }
@@ -126,8 +127,8 @@ void Ui::type_into(Field f, const std::string &chars)
         if (allowed(f, c) && s.size() < limit(f)) s += f == Address ? (char)tolower((unsigned char)c) : c;
 }
 
-bool Ui::blocks_input() const { return screen_ != None || focus_ == Chat || entry_hot_ || now_ < block_until_; }
-bool Ui::blocks_clicks() const { return panel_hot_ || truce_hot_; }
+bool Ui::blocks_input() const { return screen_ != None || focus_ == Chat || focus_ == Report || entry_hot_ || now_ < block_until_; }
+bool Ui::blocks_clicks() const { return panel_hot_ || truce_hot_ || ask_hot_; }
 
 void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
 {
@@ -152,6 +153,24 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
     if (focus_ == Chat && !((v.battle_program || screen_ == Lobby) && v.connected)) focus_ = NoField;
 
     for (int k : in.keys) {
+        if (focus_ == Report) {               // the problem line: Enter reports, Esc (or F8 again) cancels
+            if (k == kEnter) {
+                act.report(fields_[Report]);
+                fields_[Report].clear();
+                focus_ = report_back_;
+                chat_closed_at_ = now;
+            } else if (k == kEsc || k == kF8) {
+                fields_[Report].clear();
+                focus_ = report_back_;
+                chat_closed_at_ = now;
+            } else if (k == kBack && !fields_[Report].empty()) fields_[Report].pop_back();
+            continue;
+        }
+        if (k == kF8) {
+            report_back_ = focus_ == Chat ? NoField : focus_;
+            focus_ = Report;
+            continue;
+        }
         if (focus_ == Chat) {
             if (k == kEnter) {
                 if (!fields_[Chat].empty()) act.say(fields_[Chat]);
@@ -278,6 +297,13 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
         copied_at_ = now;
         break;
     case SteamInvite: act.steam_invite(); break;
+    case OpenReport:
+        report_back_ = focus_;
+        focus_ = Report;
+        break;
+    case AskSend: act.report_answer(true, false); break;
+    case AskAlways: act.report_answer(true, true); break;
+    case AskNo: act.report_answer(false, false); break;
     case Send:
         if (!fields_[Chat].empty()) act.say(fields_[Chat]);
         fields_[Chat].clear();
@@ -482,6 +508,8 @@ void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
         draw_chat(d, W, H, v, now);
         if (!v.interface_hidden || v.esc_menu_open) draw_truce(d, W, H, v);
     }
+    ask_hot_ = false;
+    draw_report(d, W, H, v, now);
     if (!tip_.empty()) tip(d, W, H, tip_);
     clicked_ = false;
 }
@@ -678,6 +706,12 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
         t.y += row;
     }
 
+    group(d, t, "problem");
+    cell(d, t, 4, "Something went wrong? Say what, and every player's log of the last minutes goes into one report");
+    value(d, t, 2, "REPORT", OpenReport);
+    if (last_hot_) tip_ = "F8 does it too, in a battle as well";
+    t.y += row;
+
     group(d, t, "session");
     cell(d, t, 1, host ? "End the game for every player" : "Leave the game");
     value(d, t, 1, "LEAVE", Leave);
@@ -772,6 +806,41 @@ void Ui::draw_chat(IDraw &d, float, float H, const UiView &v, double now)
         std::string t = "Say: " + fields_[Chat] + (fmod(now, 0.8) < 0.4 ? "_" : "");
         d.rect(x - 6 * s_, y, (std::max)(420 * s_, d.text_width(16 * s_, false, t) + 12 * s_), row - 2 * s_, 0xe0181410);
         d.text(x, y + 3 * s_, 16 * s_, false, 0xffa8f0a0, t);
+    }
+}
+
+void Ui::draw_report(IDraw &d, float W, float H, const UiView &v, double now)
+{
+    float x = 24 * s_, row = 28 * s_, px = 16 * s_;
+    if (focus_ == Report) {
+        // over the chat's place in a battle, above the player panel in the menus
+        float y = H * (v.battle_program ? 0.62f : 0.5f);
+        std::string head = "Report a problem: what went wrong? (Enter sends every player's log, Esc cancels)";
+        std::string line = fields_[Report] + (fmod(now, 0.8) < 0.4 ? "_" : "");
+        float w = (std::max)(640 * s_, (std::max)(d.text_width(px, false, head), d.text_width(px, false, line)) + 16 * s_);
+        d.rect(x - 8 * s_, y - row, w, row * 2 + 4 * s_, 0xe8181410);
+        d.text(x, y - row + 5 * s_, px, false, 0xffffd88a, head);
+        d.text(x, y + 4 * s_, px, false, 0xfff2e6c8, line);
+    }
+    if (!v.report_ask.empty()) {
+        // the host's question: near the top, in the middle, over whatever is on screen
+        float w = 760 * s_, h = 104 * s_, bx = (W - w) / 2, by = H * 0.08f, bw = 150 * s_, bh = 34 * s_;
+        ask_hot_ = over(bx, by, w, h);
+        d.rect(bx, by, w, h, 0xf0242620);
+        d.rect(bx, by, w, 2 * s_, kBoxEdgeHot);
+        std::string q = v.report_ask + " reports a problem and asks for your FrontLink log of the last minutes";
+        d.text(bx + 16 * s_, by + 12 * s_, px, false, kText, q);
+        d.text(bx + 16 * s_, by + 34 * s_, 14 * s_, false, kGroup, "Cleaned first: no passwords, IP addresses or Steam ids. It helps the developer fix it.");
+        float y2 = by + h - bh - 12 * s_;
+        button(d, bx + 16 * s_, y2, bw, bh, "SEND", AskSend, 0, 18);
+        button(d, bx + 28 * s_ + bw, y2, bw, bh, "ALWAYS", AskAlways, 0, 18);
+        if (over(bx + 28 * s_ + bw, y2, bw, bh)) tip_ = "Send it, and from now on without asking";
+        button(d, bx + 40 * s_ + 2 * bw, y2, bw, bh, "NO", AskNo, 0, 18);
+    }
+    if (!v.report_status.empty() && focus_ != Report) {
+        float y = H * 0.04f, w = d.text_width(px, false, v.report_status) + 20 * s_;
+        d.rect(x - 10 * s_, y, w, row, 0xe0181410);
+        d.text(x, y + 5 * s_, px, false, 0xffffe9a0, v.report_status);
     }
 }
 

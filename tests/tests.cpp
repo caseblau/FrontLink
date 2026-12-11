@@ -36,6 +36,11 @@
 #include "../src/net/connection.h"
 #include "../src/net/endpoint.h"
 #include "../src/net/probe.h"
+#include "../src/core/clock.h"
+#include "../src/core/recorder.h"
+#include "../src/core/zip.h"
+#include "../src/sim/report.h"
+#include "../src/sim/systems/report_system.h"
 #include "../src/net/quant.h"
 #include "../src/net/steam.h"
 #include "../src/sim/systems/lobby_system.h"
@@ -3724,6 +3729,7 @@ static void test_stats_session()
 #include "tests_steam.inc"
 #include "tests_lobby.inc"
 #include "tests_join.inc"
+#include "tests_report.inc"
 #include "tests_ops.inc"
 #include "tests_fixes.inc"
 #include "tests_patterns.inc"
@@ -3790,6 +3796,7 @@ int main()
     test_hold_back_unseen();
     test_update_notice();
     test_join_features();
+    test_reports();
     test_burst_loss();
     test_delivery_notices();
     test_rest_after_loss();

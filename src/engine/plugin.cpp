@@ -66,6 +66,8 @@
 #include "../sim/systems/shot_system.h"
 #include "../sim/systems/state_system.h"
 #include "../sim/systems/transform_system.h"
+#include "../sim/systems/report_system.h"
+#include "../core/recorder.h"
 #include "../net/probe.h"
 #include "../ui/input.h"
 #include "../ui/overlay_d3d.h"
@@ -104,8 +106,13 @@ public:
     void set_locked(bool locked) override;
     void steam_invite() override;
     void copy_text(const std::string &s) override;
+    void report(const std::string &note) override;
+    void report_answer(bool send, bool always) override;
 
 private:
+    void setup_reporter();
+    void save_report(Report &r);              // out\frontlink_reports\, and to the report server when there is one
+    ReportSystem::Share report_share() const;
     void remember_host(const std::string &address);
     void find_games(double now);              // JOIN GAME's list: this network's games and recent hosts, asked
     bool battle() const { return !strcmp(program_, "tacgame"); }
@@ -130,6 +137,11 @@ private:
     std::unique_ptr<MultiTransport> both_;
     std::unique_ptr<Session> session_;
     LobbySystem *lobby_ = nullptr;
+    ReportSystem *reporter_ = nullptr;
+    ReportUpload upload_;
+    std::string report_status_, upload_shown_;
+    double report_status_at_ = -100;
+    u32 offline_reports_ = 0;
     std::unique_ptr<GameLauncher> launcher_;
     std::unique_ptr<EngineMenu> menu_;
     std::unique_ptr<EngineOperation> operation_;
@@ -209,6 +221,9 @@ void Runtime::start(ObjMan *om)
     std::string base = std::string(root_) + "\\frontlink\\";
     if (!cfg_.load_file((base + "frontlink.ini").c_str())) FL_WARN("no frontlink\\frontlink.ini - defaults");
     if (cfg_.get_bool("log", "debug")) log_set_level(LogLevel::Debug);
+    // the problem recorder: every log line of the last minutes, in memory, for a report (core/recorder.h)
+    recorder_limits(cfg_.get_float("report", "minutes", 10) * 60 + 30, 6u << 20);
+    log_set_recording(cfg_.get_bool("report", "record", true));
     // Safe mode: the game crashed twice in a row at the same place in FrontLink's code. This start FrontLink stays out
     // (the player can still play), the next one it tries again. [log] crash_guard = 0: never.
     {
@@ -390,6 +405,8 @@ bool Runtime::open_session()
     session_->add_system<StatsSystem>();
     session_->add_system<EndgameSystem>();
     session_->add_system<DriftSystem>();
+    reporter_ = session_->add_system<ReportSystem>();
+    setup_reporter();
     session_->set_versus(cfg_.get_bool("session", "versus"));
     lobby_->set_launcher(launcher_.get());
     lobby_->set_version(FL_VERSION);
@@ -427,6 +444,7 @@ void Runtime::close_session()
         session_.reset();
     }
     lobby_ = nullptr;
+    reporter_ = nullptr;
     if (operation_) operation_->bind(nullptr);
     sim_.reset();
     both_.reset();
@@ -619,6 +637,89 @@ void Runtime::set_locked(bool locked)
 
 void Runtime::steam_invite() { if (steam_) steam_->invite(); }
 
+// ---------------------------------------------------------------- problem reports
+
+ReportSystem::Share Runtime::report_share() const
+{
+    std::vector<u8> text;
+    std::string s = lower(cfg_.get_str("report", "share", "ask"));
+    if (read_file(std::string(root_) + "\\users\\frontlink_report_share.txt", text, 16)) s = lower(trim(std::string(text.begin(), text.end())));
+    return s == "yes" || s == "always" ? ReportSystem::Share::Yes : s == "no" || s == "never" ? ReportSystem::Share::No : ReportSystem::Share::Ask;
+}
+
+void Runtime::setup_reporter()
+{
+    reporter_->share = report_share();
+    reporter_->version = FL_VERSION;
+    reporter_->game_build = db_.build();
+    reporter_->mode = cfg_.get_str("session", "mode", "skirmish");
+    reporter_->seconds = cfg_.get_float("report", "minutes", 10) * 60;
+    reporter_->on_report = [this](Report &r) { save_report(r); };
+}
+
+void Runtime::save_report(Report &r)
+{
+    std::vector<u8> zip = report_zip(r);
+    std::string dir = std::string(root_) + "\\out\\frontlink_reports";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char name[96];
+    sprintf_s(name, "frontlink_report_%04d%02d%02d_%02d%02d%02d_%u.zip", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, r.id);
+    std::string path = dir + "\\" + name;
+    bool saved = write_file(path, zip);
+    FL_INFO("report %u: %s %s (%u KB)", r.id, saved ? "saved as" : "could not be written to", path.c_str(), (unsigned)(zip.size() / 1024));
+    std::string url = cfg_.get_str("report", "upload_url");
+    if (!url.empty() && cfg_.get_bool("report", "upload", true)) {
+        upload_.start(url, FL_VERSION, zip);
+        report_status_ = "Sending the report to the developer...";
+    } else {
+        report_status_ = saved ? std::string("Report saved: out\\frontlink_reports\\") + name + " - attach it to an issue on GitHub (caseblau/FrontLink)"
+                               : "The report could not be saved in out\\frontlink_reports";
+    }
+    report_status_at_ = now_seconds();
+}
+
+void Runtime::report(const std::string &note)
+{
+    if (session_ && reporter_) {
+        reporter_->report(*session_, note);
+        return;
+    }
+    // no game running: this game's own recording alone
+    Report r;
+    r.id = ++offline_reports_;
+    r.note = note;
+    r.by = cfg_.get_str("player", "name", "player");
+    SYSTEMTIME t;
+    GetSystemTime(&t);
+    char c[32];
+    sprintf_s(c, "%04d-%02d-%02d %02d:%02d:%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    r.created = c;
+    r.host_time = now_seconds();
+    r.game_build = db_.build();
+    r.frontlink = FL_VERSION;
+    r.mode = "no multiplayer game";
+    ReportPart p;
+    p.who = r.by;
+    p.version = FL_VERSION;
+    p.status = "sent";
+    p.text = clean_log(recorder_take(now_seconds(), cfg_.get_float("report", "minutes", 10) * 60, 1536u << 10));
+    r.parts.push_back(p);
+    FL_WARN("report %u: \"%s\" (no multiplayer game: this game's recording alone)", r.id, note.c_str());
+    save_report(r);
+}
+
+void Runtime::report_answer(bool send, bool always)
+{
+    if (always) {
+        std::string yes = "yes";
+        write_file(std::string(root_) + "\\users\\frontlink_report_share.txt", std::vector<u8>(yes.begin(), yes.end()));
+        if (reporter_) reporter_->share = ReportSystem::Share::Yes;
+    }
+    if (session_ && reporter_) reporter_->answer(*session_, send);
+}
+
 void Runtime::copy_text(const std::string &s)
 {
     if (s.empty() || !OpenClipboard(nullptr)) return;
@@ -715,6 +816,20 @@ void Runtime::build_view(double now)
     }
     v.error = error_;
     v.fps = fps_;
+    // problem reports: the host's question, then what became of a report (this game's, the session's, the upload's)
+    std::string up = upload_.status();
+    if (!up.empty() && up != upload_shown_) {
+        upload_shown_ = up;
+        report_status_ = up.compare(0, 4, "sent") ? "The report could not be sent (" + up + ") - it is saved in out\\frontlink_reports"
+                                                   : "Report " + up + " to the developer - thank you";
+        report_status_at_ = now;
+    }
+    if (reporter_) {
+        reporter_->fps = (float)fps_;
+        v.report_ask = reporter_->pending_from();
+        v.report_status = reporter_->status(now);
+    }
+    if (now - report_status_at_ < 15) v.report_status = report_status_;
     if (!battle()) v.status = update_.notice();      // (until something of a session has more to say)
     if (!session_) { view_ = v; return; }
     Session &s = *session_;
@@ -870,7 +985,8 @@ void Runtime::frame()
 void Runtime::render()
 {
     if (!enabled_ || !menu_) return;
-    bool visible = ui_.screen() != Ui::None || view_.role != UiView::None || view_.on_main_menu;
+    bool visible = ui_.screen() != Ui::None || view_.role != UiView::None || view_.on_main_menu || ui_.report_open() ||
+                   !view_.report_status.empty() || !view_.report_ask.empty();
     if (!visible) {
         if (++hidden_frames_ == 600) overlay_.release();        // nothing shown for a while: no D3D objects held
         return;

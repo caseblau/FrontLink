@@ -202,6 +202,16 @@ Second part of this round:
     so 0.3 games still play with these.
     Not done yet: friends-only / public games (needs Steam lobbies), hosting from a saved game, a turn timer, a port
     check for the host.
+17. **Problem reports with every side of the same minutes** (from how Factorio, OpenTTD, Overwatch and in-game bug
+    reporters handle "it was unstable"). A recorder in every game keeps the last 10 minutes of log lines in memory,
+    detail included, with a sample of the line every second. F8 or REPORT and a short note: the host's game gathers every
+    player's recording (asked SEND / ALWAYS / NO; the reporter's own without asking), each on the host's clock by its
+    measured offset, cleaned on its own PC (`clean_log`), into one zip in `out\frontlink_reports\`. With
+    `[report] upload_url` the host uploads it in the background (`ReportUpload`, WinHTTP, https only).
+    `tools/report_view.html` shows it: the games side by side, ping / loss / units drawn behind / frame rate / upload /
+    units off over time, the moment of the report marked. FrontLinkSetup's Collect logs adds the newest report.
+    To do: deploy `tools/report_server/` (needs the developer's free Cloudflare account) and set `upload_url` in the
+    released `frontlink.ini`.
 
 Still to do from the review:
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs

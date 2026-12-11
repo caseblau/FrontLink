@@ -5,6 +5,7 @@
 #include "system.h"
 #include "../net/endpoint.h"
 #include "../net/serialize.h"
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -83,6 +84,9 @@ public:
     NetServer *server() { return server_.get(); }
     NetClient *client() { return client_.get(); }
     double now() const { return now_; }
+    // messages sent and received by type since the last take (the problem recorder's per-second line)
+    struct MsgCount { u32 out = 0, in = 0; };
+    std::map<u16, MsgCount> take_counts() { std::map<u16, MsgCount> c; c.swap(counts_); return c; }
 
 private:
     void dispatch(int from, const ReceivedMessage &m);
@@ -97,6 +101,7 @@ private:
     std::vector<std::unique_ptr<ISystem>> systems_;
     double now_ = 0, next_tick_ = 0, lost_at_ = -1, started_at_ = 0;
     bool started_ = false, ever_connected_ = false;
+    std::map<u16, MsgCount> counts_;
 };
 
 }  // namespace fl

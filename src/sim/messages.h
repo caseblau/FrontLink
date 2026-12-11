@@ -30,6 +30,9 @@ enum MsgType : u16 {
     MSG_STATE_SAME = 16,        // owner -> others, CH_STATE: these units still read as the version sent (state.h)
     MSG_HELLO = 17,             // client -> host, CH_EVENTS: its FrontLink version (lobby.h); older hosts ignore it
     MSG_VERSIONS = 18,          // host -> all, CH_EVENTS: every player's FrontLink version, for the lobby
+    MSG_REPORT_REQUEST = 19,    // client -> host, CH_EVENTS: a player reports a problem (report.h)
+    MSG_REPORT_ASK = 20,        // host -> all, CH_EVENTS: send your recording for report N
+    MSG_REPORT_ANSWER = 21,     // client -> host, CH_EVENTS: sent (the file follows on CH_BULK) or declined
 
     MSG_CLOCK = 32,             // host -> all, CH_LATEST: the battle clock
     MSG_PLAYER_WISH = 33,       // client -> host, CH_LATEST: ready / pause / speed the player asks for

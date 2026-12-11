@@ -81,6 +81,7 @@ std::vector<int> Session::remote_slots() const
 
 bool Session::send(int slot, u8 channel, u16 type, const std::vector<u8> &data)
 {
+    counts_[type].out++;
     if (server_) return server_->send(slot, channel, type, data);
     if (client_ && slot == kHostSlot) return client_->send(channel, type, data);
     return false;
@@ -96,6 +97,7 @@ Connection *Session::connection(int slot)
 u32 Session::send_tracked(int slot, u8 channel, u16 type, const std::vector<u8> &data)
 {
     Connection *c = connection(slot);
+    counts_[type].out++;
     return c ? c->send_tracked(channel, type, data.data(), data.size()) : 0;
 }
 
@@ -138,6 +140,7 @@ void Session::set_phase(Phase p)
 
 void Session::dispatch(int from, const ReceivedMessage &m)
 {
+    counts_[m.type].in++;
     for (auto &s : systems_)
         if (s->on_message(*this, from, m)) return;
     FL_DEBUG("session: message type %u from %d handled by no system", m.type, from);

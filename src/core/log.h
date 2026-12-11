@@ -9,6 +9,7 @@ void log_open_file(const char *path);
 void log_close(void);
 void log_set_console(bool on);
 void log_set_level(LogLevel min);
+void log_set_recording(bool on);        // every line into the recorder (core/recorder.h); on by default
 void logf(LogLevel level, const char *fmt, ...);
 
 }  // namespace fl

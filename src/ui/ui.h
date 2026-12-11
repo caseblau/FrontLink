@@ -88,6 +88,9 @@ struct UiView {
     std::vector<UiChatLine> chat;
     std::string problem;             // features the game build switched off, shown once in the panel
     std::vector<std::string> net_detail;   // the line in numbers (net_detail_lines): shown while the panel is hovered
+    // problem reports (sim/report.h)
+    std::string report_ask;          // a player reported a problem and the host asks for this game's log: who reported
+    std::string report_status;       // what became of a report ("Report saved ...", "Your log went to the host")
 };
 
 class IUiActions {
@@ -108,6 +111,10 @@ public:
     virtual void set_locked(bool locked) { (void)locked; }
     virtual void steam_invite() {}                         // Steam's dialog: a friend gets an invitation to this game
     virtual void copy_text(const std::string &s) { (void)s; }
+    // anyone: report a problem (F8, or REPORT in the lobby): every game's recent log is gathered
+    virtual void report(const std::string &note) { (void)note; }
+    // the host asked for this game's log: send it or not (always: from now on without asking)
+    virtual void report_answer(bool send, bool always) { (void)send; (void)always; }
 };
 
 class Ui {
@@ -115,7 +122,7 @@ public:
     // Main and Join are one page (MULTIPLAYER) with the HOST GAME or the JOIN GAME section open, as the game's
     // CONTROLS page opens one section at a time
     enum Screen { None, Main, Join, Lobby };
-    enum Field { NoField, Port, Password, Address, Chat };
+    enum Field { NoField, Port, Password, Address, Chat, Report };
 
     // input, and the action chosen in the last render
     void frame(const UiInput &in, double now, const UiView &v, IUiActions &act);
@@ -124,6 +131,7 @@ public:
     bool blocks_input() const;       // keys and mouse are the overlay's
     bool blocks_clicks() const;      // the mouse is on one of its panels: clicks are its, the wheel is the game's
     bool chat_open() const { return focus_ == Chat; }
+    bool report_open() const { return focus_ == Report; }
     Screen screen() const { return screen_; }
     void open(const UiView &v);
     void close(double now);
@@ -144,7 +152,7 @@ public:
 
 private:
     enum Action { NoAction, Open, Close, GoHost, GoJoin, StartHost, HostMode, HostSides, Connect, JoinSteam, JoinGame,
-                  SelectPlayer, Kick, Ban, Lock, CopyInvite, SteamInvite, Send,
+                  SelectPlayer, Kick, Ban, Lock, CopyInvite, SteamInvite, Send, OpenReport, AskSend, AskAlways, AskNo,
                   Leave, Ready, Versus, Mode, Truce, Dock, Focus };
     // the settings table: a panel with a title, section bars, rows of label cells and value boxes in two columns
     struct Table { float x = 0, y = 0, w = 0, k = 1, bottom = 0; };
@@ -168,23 +176,25 @@ private:
     void draw_panel(IDraw &d, float W, float H, const UiView &v, double now);
     void draw_chat(IDraw &d, float W, float H, const UiView &v, double now);
     void draw_truce(IDraw &d, float W, float H, const UiView &v);
+    void draw_report(IDraw &d, float W, float H, const UiView &v, double now);     // the F8 line, the host's question, the outcome
     void draw_entry(IDraw &d, float W, float H);
 
     Screen screen_ = None;
     Field focus_ = NoField;
-    std::string fields_[5];
+    std::string fields_[6];
     std::string message_;
     float mx_ = -1, my_ = -1, s_ = 1;
     bool down_ = false, was_down_ = false, clicked_ = false, focused_ = true;
     Action pending_ = NoAction;
     u64 pending_arg_ = 0;
     Field pending_field_ = NoField;
+    Field report_back_ = NoField;     // where typing goes when the problem line closes
     double block_until_ = 0, chat_closed_at_ = -10, now_ = 0, lobby_at_ = 0;
     float page_bottom_ = 0;           // where the open page's rows end (0: not measured)
     int selected_ = -1;               // host: the player clicked in the lobby (KICK / BAN)
     double copied_at_ = -10;
     bool measuring_ = false;
-    bool docked_ = false, panel_hot_ = false, entry_hot_ = false, truce_hot_ = false, problem_seen_ = false;
+    bool docked_ = false, panel_hot_ = false, entry_hot_ = false, truce_hot_ = false, problem_seen_ = false, ask_hot_ = false;
     float panel_[4] = {}, truce_[4] = {};
     std::vector<SteamHost> shown_hosts_;
     LobbyMode host_mode_ = LobbyMode::Skirmish;

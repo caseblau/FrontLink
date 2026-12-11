@@ -78,6 +78,10 @@ namespace FrontLinkSetup
                 foreach (var f in Newest(outDir, "frontlink_crash_*.dmp", Dumps))
                     try { zip.CreateEntryFromFile(f.FullName, "crash/" + f.Name); put.Add("crash dump " + f.Name); }
                     catch (IOException e) { sum.AppendLine("could not read " + f.Name + ": " + e.Message); }
+                // the newest problem report (F8 in the game): already cleaned by the games that made it
+                foreach (var f in Newest(Path.Combine(outDir, "frontlink_reports"), "frontlink_report_*.zip", 1))
+                    try { zip.CreateEntryFromFile(f.FullName, "reports/" + f.Name); put.Add("problem report " + f.Name); }
+                    catch (IOException e) { sum.AppendLine("could not read " + f.Name + ": " + e.Message); }
                 foreach (string rel in new[] { @"out\frontlink_last_crash.txt", @"out\frontlink_last_crash_reported.txt", @"out\frontlink_crash_streak.txt", @"out\frontlink_crash_streak_used.txt", @"frontlink\frontlink.ini", "frontlink_installed.json" })
                 {
                     string p = Path.Combine(g.Dir, rel);

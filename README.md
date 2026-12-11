@@ -53,7 +53,15 @@ again with its launcher.
 Command line: `FrontLinkSetup.exe [--game <dir>] [--zip <FrontLink-X.Y.Z.zip>] (--install | --update | --uninstall | --status) [--switch]`
 (`--switch`: remove MiusPlayer first). `installer\build_installer.bat` builds it and runs its tests.
 
-**Reporting a problem:** in FrontLinkSetup, **Collect logs** (or `FrontLinkSetup.exe --collect-logs`) puts a zip on
+**Reporting a problem in a game:** press **F8** (in a battle too) or **REPORT** in the lobby and say in a line what went
+wrong. Every player's FrontLink log of the last minutes is gathered at the host into one report,
+`out\frontlink_reports\frontlink_report_<time>.zip` on the host's PC, with the line's numbers every second (ping, loss,
+frame rate, how far behind the host each player was). Each player is asked first (SEND / ALWAYS / NO, `[report] share`),
+unless they reported it themselves; every log is cleaned on its own PC first (no passwords, public IP addresses or Steam
+ids). With a report server (`[report] upload_url`, see `tools/report_server/`) the report goes straight to the developer;
+otherwise attach the zip to an issue. `tools/report_view.html` shows a report: every game side by side on the host's clock.
+
+**Reporting a problem with the install:** in FrontLinkSetup, **Collect logs** (or `FrontLinkSetup.exe --collect-logs`) puts a zip on
 the desktop with FrontLink's newest logs, the newest crash dump and crash line, `frontlink.ini` and a summary of the
 versions and game build. Passwords and public IP addresses are blanked out; nothing is sent anywhere. Attach the zip
 to the bug report.
@@ -73,7 +81,7 @@ game's settings: HOST GAME (game type, sides, password, port) or JOIN GAME (an a
 game from the list: games on your own network and hosts you joined before, with their game type, players, ping and
 whether your FrontLink fits theirs). In the lobby every player's FrontLink version shows; the host can COPY the address
 to give out, INVITE a Steam friend, close the game to new players, and click a player to KICK or BAN him; everyone can
-chat (Enter). After hosting, the battle is set up on the game's own screens, and every player's game starts it. Settings are in
+chat (Enter), and anyone can report a problem (F8). After hosting, the battle is set up on the game's own screens, and every player's game starts it. Settings are in
 `<game>\frontlink\frontlink.ini`; logs go to `<game>\out\frontlink_*.log`.
 What comes next, and what is still untested in the real game: [docs/PLAN.md](docs/PLAN.md).
 

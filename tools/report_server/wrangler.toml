@@ -1,0 +1,7 @@
+name = "frontlink-reports"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "REPORTS"
+bucket_name = "frontlink-reports"

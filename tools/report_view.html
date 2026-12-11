@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FrontLink report viewer</title>
+<!-- Opens a FrontLink problem report (frontlink_report_*.zip): every game's log on the host's clock, side by side, with
+     the line's numbers over time. Everything happens in this page; nothing is sent anywhere. -->
+<style>
+  :root { --bg:#1d1f1a; --panel:#26281f; --edge:#4a4d36; --text:#e4e4dc; --dim:#9a9c8c; --warn:#ffcf70; --err:#ff8a70; --mark:#b9bf6c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 "Segoe UI", system-ui, sans-serif; }
+  header { padding: 14px 18px; border-bottom: 1px solid var(--edge); display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  #drop { border: 1px dashed var(--edge); padding: 8px 14px; border-radius: 4px; color: var(--dim); cursor: pointer; }
+  #drop.over { border-color: var(--mark); color: var(--text); }
+  main { padding: 12px 18px; }
+  .card { background: var(--panel); border: 1px solid var(--edge); border-radius: 4px; padding: 10px 12px; margin-bottom: 12px; }
+  .note { font-size: 15px; color: #fff; }
+  table.parts { border-collapse: collapse; margin-top: 6px; }
+  table.parts td, table.parts th { padding: 2px 12px 2px 0; text-align: left; }
+  table.parts th { color: var(--dim); font-weight: normal; }
+  .bad { color: var(--err); } .ok { color: #8fd18a; }
+  .controls { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .controls input[type=text] { background: #15160f; color: var(--text); border: 1px solid var(--edge); padding: 4px 6px; width: 260px; }
+  .controls input[type=number] { background: #15160f; color: var(--text); border: 1px solid var(--edge); padding: 4px 6px; width: 70px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 10px; }
+  canvas { width: 100%; height: 150px; background: #15160f; border: 1px solid var(--edge); }
+  .legend span { margin-right: 14px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+  #timeline { overflow: auto; max-height: 70vh; border: 1px solid var(--edge); }
+  #timeline table { border-collapse: collapse; width: 100%; font: 12px/1.35 Consolas, monospace; }
+  #timeline th { position: sticky; top: 0; background: #33352b; text-align: left; padding: 4px 6px; z-index: 1; }
+  #timeline td { vertical-align: top; padding: 1px 6px; border-bottom: 1px solid #2c2e25; white-space: pre-wrap; word-break: break-word; }
+  #timeline td.t { color: var(--dim); white-space: nowrap; width: 80px; }
+  tr.mark td { background: #3d4126; color: #fff; font-weight: bold; }
+  .WARN { color: var(--warn); } .ERROR { color: var(--err); } .debug { color: #b8c4cc; }
+  .hint { color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>FrontLink report viewer</h1>
+  <label id="drop">Drop a frontlink_report_*.zip here, or click to choose<input id="file" type="file" accept=".zip" hidden></label>
+  <span class="hint">Times are seconds from the moment of the report, on the host's clock.</span>
+</header>
+<main id="main"><p class="hint">No report open.</p></main>
+<script>
+"use strict";
+const COLOURS = ["#8fd18a", "#7fb6ff", "#ffb070", "#d79bff", "#ff8a8a", "#e4e47a", "#70e0d0", "#c0c0c0"];
+
+// ---- the zip: stored entries (FrontLink's), deflated ones too (a report someone zipped again)
+async function readZip(buf) {
+  const v = new DataView(buf), out = {};
+  let end = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw new Error("not a zip file");
+  let at = v.getUint32(end + 16, true);
+  const count = v.getUint16(end + 10, true);
+  for (let n = 0; n < count; n++) {
+    if (v.getUint32(at, true) !== 0x02014b50) throw new Error("damaged zip directory");
+    const method = v.getUint16(at + 10, true), csize = v.getUint32(at + 20, true);
+    const nameLen = v.getUint16(at + 28, true), extra = v.getUint16(at + 30, true), comment = v.getUint16(at + 32, true);
+    const local = v.getUint32(at + 42, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, at + 46, nameLen));
+    const dataAt = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    let bytes = new Uint8Array(buf, dataAt, csize);
+    if (method === 8) bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    else if (method !== 0) throw new Error("unsupported compression in " + name);
+    out[name.split("/").pop()] = new TextDecoder().decode(bytes);
+    at += 46 + nameLen + extra + comment;
+  }
+  return out;
+}
+
+// ---- a log: "  1234.567 level text"; lines without a time belong to the line before
+function parseLog(text, offset, part) {
+  const lines = [];
+  for (const raw of text.split("\n")) {
+    const m = /^\s*(\d+\.\d+) (debug|info |WARN |ERROR) (.*)$/.exec(raw);
+    if (m) lines.push({ t: parseFloat(m[1]) + offset, level: m[2].trim(), text: m[3], part });
+    else if (raw.trim() && lines.length) lines[lines.length - 1].text += "\n" + raw;
+  }
+  return lines;
+}
+
+// the numbers of a "sample:" line (report_system.cpp): the worst connection's
+function sampleNumbers(text) {
+  const all = (re) => [...text.matchAll(re)].map(m => parseFloat(m[1]));
+  const max = (a) => a.length ? Math.max(...a) : null;
+  const fps = /fps (\d+)/.exec(text), drawn = /drawn (\d+) ms behind/.exec(text), off = /units off (\d+)/.exec(text);
+  return { rtt: max(all(/(\d+) ms \(lowest/g)), loss: max(all(/loss ([\d.]+)%/g)), fps: fps ? +fps[1] : null,
+           behind: drawn ? +drawn[1] : null, off: off ? +off[1] : null, up: max(all(/up ([\d.]+) KB\/s/g)) };
+}
+
+function esc(s) { return s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
+
+function chart(title, key, unit, series, t0, from, to) {
+  const wrap = document.createElement("div");
+  wrap.innerHTML = `<div>${title}</div>`;
+  const c = document.createElement("canvas");
+  wrap.appendChild(c);
+  requestAnimationFrame(() => {
+    const W = c.clientWidth * devicePixelRatio, H = c.clientHeight * devicePixelRatio;
+    c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    let hi = 0;
+    for (const s of series) for (const p of s.points) if (p[key] != null && p.t - t0 >= from && p.t - t0 <= to) hi = Math.max(hi, p[key]);
+    hi = hi > 0 ? hi * 1.15 : 1;
+    const x = (t) => (t - t0 - from) / (to - from) * W, y = (v) => H - 14 * devicePixelRatio - v / hi * (H - 24 * devicePixelRatio);
+    g.fillStyle = "#9a9c8c"; g.font = `${11 * devicePixelRatio}px Segoe UI`;
+    g.fillText(`${hi.toFixed(hi < 10 ? 1 : 0)} ${unit}`, 4, 12 * devicePixelRatio);
+    g.fillText(`${from}s`, 4, H - 3); g.fillText(`${to}s`, W - 40 * devicePixelRatio, H - 3);
+    g.strokeStyle = "#b9bf6c"; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(x(t0), 0); g.lineTo(x(t0), H); g.stroke(); g.setLineDash([]);
+    for (const s of series) {
+      g.strokeStyle = s.colour; g.lineWidth = 1.5 * devicePixelRatio; g.beginPath();
+      let first = true;
+      for (const p of s.points) {
+        if (p[key] == null || p.t - t0 < from || p.t - t0 > to) continue;
+        if (first) { g.moveTo(x(p.t), y(p[key])); first = false; } else g.lineTo(x(p.t), y(p[key]));
+      }
+      g.stroke();
+    }
+  });
+  return wrap;
+}
+
+function show(files) {
+  const rep = JSON.parse(files["report.json"]);
+  const parts = rep.parts.map((p, i) => ({ ...p, index: i, colour: COLOURS[i % COLOURS.length] }));
+  const sent = parts.filter(p => p.file && files[p.file] != null);
+  let all = [];
+  for (const p of sent) all = all.concat(parseLog(files[p.file], p.offset, p.index));
+  all.sort((a, b) => a.t - b.t);
+  const t0 = rep.host_time;
+  const series = sent.map(p => ({ colour: p.colour, points: all.filter(l => l.part === p.index && l.text.startsWith("sample:")).map(l => ({ t: l.t, ...sampleNumbers(l.text) })) }));
+
+  const main = document.getElementById("main");
+  main.innerHTML = `
+    <div class="card">
+      <div class="note">${esc(rep.note || "(no note)")}</div>
+      <div class="hint">Report ${rep.id} by ${esc(rep.by)}, ${esc(rep.created)} UTC - host FrontLink ${esc(rep.frontlink)}, game build ${esc(rep.game_build || "?")}, ${esc(rep.mode || "")}</div>
+      <table class="parts"><tr><th></th><th>game</th><th>FrontLink</th><th>log</th><th>clock to the host's</th></tr>
+      ${parts.map(p => `<tr><td><i style="display:inline-block;width:10px;height:10px;background:${p.colour}"></i></td>
+        <td>${esc(p.who)}${p.slot === 0 ? " (host)" : ""}</td><td>${esc(p.version || "?")}</td>
+        <td class="${p.status === "sent" ? "ok" : "bad"}">${esc(p.status)}</td><td>${p.status === "sent" ? (p.offset >= 0 ? "+" : "") + p.offset.toFixed(3) + " s" : ""}</td></tr>`).join("")}
+      </table>
+    </div>
+    <div class="card controls">
+      <label>From <input id="from" type="number" value="-120"> s</label>
+      <label>to <input id="to" type="number" value="15"> s</label>
+      <label>Find <input id="find" type="text" placeholder="text in a line"></label>
+      <label><input id="samples" type="checkbox"> the per-second samples</label>
+      <label><input id="debug" type="checkbox" checked> detail lines</label>
+      <label><input id="onlywarn" type="checkbox"> warnings and errors only</label>
+    </div>
+    <div class="card"><div class="legend">${sent.map(p => `<span><i style="background:${p.colour}"></i>${esc(p.who)}</span>`).join("")}</div>
+      <div class="charts" id="charts"></div></div>
+    <div id="timeline"></div>`;
+
+  function render() {
+    const from = +document.getElementById("from").value, to = +document.getElementById("to").value;
+    const find = document.getElementById("find").value.toLowerCase();
+    const samples = document.getElementById("samples").checked, debug = document.getElementById("debug").checked;
+    const onlyWarn = document.getElementById("onlywarn").checked;
+    const charts = document.getElementById("charts");
+    charts.innerHTML = "";
+    charts.append(chart("Round trip (worst connection)", "rtt", "ms", series, t0, from, to), chart("Packet loss", "loss", "%", series, t0, from, to),
+                  chart("Units drawn behind the host", "behind", "ms", series, t0, from, to), chart("Frames per second", "fps", "fps", series, t0, from, to),
+                  chart("Upload", "up", "KB/s", series, t0, from, to), chart("Units off (drift checks, total)", "off", "", series, t0, from, to));
+    const cols = sent.map(p => p.index);
+    let html = `<table><tr><th>time</th>${sent.map(p => `<th style="color:${p.colour}">${esc(p.who)}</th>`).join("")}</tr>`;
+    let marked = false, rows = 0;
+    for (const l of all) {
+      const rel = l.t - t0;
+      if (rel < from || rel > to) continue;
+      if (!samples && l.text.startsWith("sample:")) continue;
+      if (!debug && l.level === "debug") continue;
+      if (onlyWarn && l.level !== "WARN" && l.level !== "ERROR") continue;
+      if (find && !l.text.toLowerCase().includes(find)) continue;
+      if (!marked && rel >= 0) { html += `<tr class="mark"><td class="t">0.000</td><td colspan="${cols.length}">reported: ${esc(rep.note || "")}</td></tr>`; marked = true; }
+      html += `<tr><td class="t">${rel.toFixed(3)}</td>` + cols.map(c => c === l.part ? `<td class="${l.level}">${esc(l.text)}</td>` : "<td></td>").join("") + "</tr>";
+      if (++rows > 20000) { html += `<tr><td colspan="${cols.length + 1}" class="hint">more than 20000 lines - narrow the time or find something</td></tr>`; break; }
+    }
+    if (!marked) html += `<tr class="mark"><td class="t">0.000</td><td colspan="${cols.length}">reported: ${esc(rep.note || "")}</td></tr>`;
+    document.getElementById("timeline").innerHTML = html + "</table>";
+  }
+  for (const id of ["from", "to", "find", "samples", "debug", "onlywarn"]) document.getElementById(id).addEventListener("input", render);
+  render();
+}
+
+async function openReport(file) {
+  try { show(await readZip(await file.arrayBuffer())); }
+  catch (e) { document.getElementById("main").innerHTML = `<p class="bad">Could not open ${esc(file.name)}: ${esc(e.message)}</p>`; }
+}
+const drop = document.getElementById("drop");
+document.getElementById("file").addEventListener("change", e => e.target.files[0] && openReport(e.target.files[0]));
+addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+addEventListener("dragleave", () => drop.classList.remove("over"));
+addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) openReport(e.dataTransfer.files[0]); });
+</script>
+</body>
+</html>

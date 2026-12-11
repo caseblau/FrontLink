@@ -156,6 +156,8 @@ struct RecordActions : IUiActions {
     void set_locked(bool l) override { calls.push_back(l ? "locked 1" : "locked 0"); }
     void steam_invite() override { calls.push_back("invite"); }
     void copy_text(const std::string &s) override { calls.push_back("copy " + s); }
+    void report(const std::string &note) override { calls.push_back("report " + note); }
+    void report_answer(bool send, bool always) override { calls.push_back(std::string("answer ") + (always ? "always" : send ? "send" : "no")); }
     std::string last() const { return calls.empty() ? "" : calls.back(); }
 };
 

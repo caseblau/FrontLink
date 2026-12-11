@@ -9,9 +9,93 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <tuple>
 #include <vector>
 
 namespace fl {
+
+struct ReportUpload::Shared {
+    std::mutex m;
+    std::string status;
+    std::atomic<bool> busy{ false };
+};
+
+static std::string post_zip(const std::string &url, const std::string &version, const std::vector<unsigned char> &zip)
+{
+    std::wstring wurl(url.begin(), url.end());
+    URL_COMPONENTS u = {};
+    u.dwStructSize = sizeof u;
+    wchar_t host[256] = {}, path[1024] = {};
+    u.lpszHostName = host;
+    u.dwHostNameLength = 255;
+    u.lpszUrlPath = path;
+    u.dwUrlPathLength = 1023;
+    if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &u) || u.nScheme != INTERNET_SCHEME_HTTPS) return "failed: the upload address is not an https address";
+    HINTERNET s = WinHttpOpen(L"FrontLink", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) s = WinHttpOpen(L"FrontLink", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) return "failed: no internet access";
+    WinHttpSetTimeouts(s, 10000, 10000, 60000, 60000);
+    std::string result = "failed: no answer from the report server";
+    HINTERNET c = WinHttpConnect(s, host, u.nPort, 0);
+    HINTERNET r = c ? WinHttpOpenRequest(c, L"POST", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
+    std::wstring headers = L"Content-Type: application/zip\r\nX-FrontLink-Version: " + std::wstring(version.begin(), version.end()) + L"\r\n";
+    if (r && WinHttpSendRequest(r, headers.c_str(), (DWORD)-1L, (LPVOID)zip.data(), (DWORD)zip.size(), (DWORD)zip.size(), 0) &&
+        WinHttpReceiveResponse(r, nullptr)) {
+        DWORD status = 0, len = sizeof status;
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &len, WINHTTP_NO_HEADER_INDEX);
+        std::string body;
+        char buf[512];
+        DWORD got = 0;
+        while (WinHttpReadData(r, buf, sizeof buf, &got) && got > 0 && body.size() < 4096) body.append(buf, got);
+        std::string id;
+        for (char ch : body) if (isalnum((unsigned char)ch) || ch == '-' || ch == '_') id += ch;
+        if (id.size() > 40) id.resize(40);
+        result = status >= 200 && status < 300 ? "sent" + (id.empty() ? std::string() : " (" + id + ")")
+                                               : "failed: the report server answered " + std::to_string(status);
+    }
+    if (r) WinHttpCloseHandle(r);
+    if (c) WinHttpCloseHandle(c);
+    WinHttpCloseHandle(s);
+    return result;
+}
+
+void ReportUpload::start(const std::string &url, const std::string &version, std::vector<unsigned char> zip)
+{
+    if (!shared_) shared_ = std::make_shared<Shared>();
+    if (shared_->busy) return;
+    shared_->busy = true;
+    {
+        std::lock_guard<std::mutex> g(shared_->m);
+        shared_->status.clear();
+    }
+    auto *job = new std::tuple<std::shared_ptr<Shared>, std::string, std::string, std::vector<unsigned char>>(shared_, url, version, std::move(zip));
+    HANDLE t = CreateThread(nullptr, 0, [](LPVOID p) -> DWORD {
+        auto *job = (std::tuple<std::shared_ptr<Shared>, std::string, std::string, std::vector<unsigned char>> *)p;
+        std::string r = post_zip(std::get<1>(*job), std::get<2>(*job), std::get<3>(*job));
+        FL_INFO("report: upload %s", r.c_str());
+        {
+            std::lock_guard<std::mutex> g(std::get<0>(*job)->m);
+            std::get<0>(*job)->status = r;
+        }
+        std::get<0>(*job)->busy = false;
+        delete job;
+        return 0;
+    }, job, 0, nullptr);
+    if (t) CloseHandle(t);
+    else {
+        delete job;
+        shared_->busy = false;
+    }
+}
+
+std::string ReportUpload::status() const
+{
+    if (!shared_) return "";
+    std::lock_guard<std::mutex> g(shared_->m);
+    return shared_->status;
+}
+
+bool ReportUpload::busy() const { return shared_ && shared_->busy; }
 
 static std::vector<int> version_numbers(std::string v)
 {
