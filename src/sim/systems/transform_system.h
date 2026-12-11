@@ -8,6 +8,11 @@
 //     sent, but a moving one at least every 200 ms and a standing one every 2 s.
 //   * ~14-25 bytes a unit instead of 38 + id, and indexes into a manifest instead of 5-byte keys.
 //   * Symmetric: whichever game owns a unit (host, or a client in versus deployment) sends it; the host relays.
+//   * Co-op deployment: the host decides every unit, but placing units on the deployment screen is no order (the game
+//     just puts them there). A unit a player moves on his own screen (more than place_distance from where the host had
+//     it) is his placement: his game keeps it and sends it, and the host takes it from a player who commands that unit,
+//     puts it there and passes it on. When deployment ends the host keeps it there a while (keep_deploy_seconds).
+#include <set>
 #pragma once
 #include "../system.h"
 #include "../messages.h"
@@ -62,6 +67,9 @@ public:
     bool hold_back_unseen = true;         // versus: see shown_to
     float keep_deploy_distance = 0.5f;    // metres; or turned more than ~6 degrees
     u64 deploy_put_back() const { return deploy_put_back_; }
+    float place_distance = 1.0f;          // co-op deployment: metres a unit must be moved here to count as placed
+    size_t placed_here() const { return placed_.size(); }       // client: units this player placed (co-op deployment)
+    u64 placements_taken() const { return placements_taken_; }  // host: players' placements put in place
 
 private:
     struct PeerState {
@@ -92,6 +100,10 @@ private:
     u64 resent_lost_ = 0;
     Phase phase_ = Phase::Menu;
     std::unordered_map<u32, Transform> deployed_;     // host: index -> where the joining game last had its unit
+    // client, co-op deployment: where the host last had each unit (what was written here), and the units placed here
+    std::unordered_map<u32, Transform> written_;
+    std::set<EntityKey> placed_;
+    u64 placements_taken_ = 0;
     double keep_until_ = -1;
 };
 

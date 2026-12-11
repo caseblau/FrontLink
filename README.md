@@ -81,7 +81,7 @@ game's settings: HOST GAME (game type, sides, password, port) or JOIN GAME (an a
 game from the list: games on your own network and hosts you joined before, with their game type, players, ping and
 whether your FrontLink fits theirs). In the lobby every player's FrontLink version shows; the host can COPY the address
 to give out, INVITE a Steam friend, close the game to new players, and click a player to KICK or BAN him; everyone can
-chat (Enter), and anyone can report a problem (F8). After hosting, the host picks the game type in the lobby and presses **CHOOSE THE BATTLE**: the game's own Skirmish,
+chat (Enter: in the lobby, on the game's menus and in a battle, in any alphabet), and anyone can report a problem (F8). After hosting, the host picks the game type in the lobby and presses **CHOOSE THE BATTLE**: the game's own Skirmish,
 Missions or Operations screen opens, with a LOBBY button over it (F9 too). Every player's lobby shows what the host is
 setting up (for a skirmish: the sides, battle size and hour), and when the host starts the battle there every player's
 game starts it. The lobby comes back by itself when the host leaves that screen, and for everyone after a battle. Settings are in

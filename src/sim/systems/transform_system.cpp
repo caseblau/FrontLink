@@ -21,6 +21,11 @@ void TransformSystem::on_phase(Session &s, Phase p)
 {
     Phase was = phase_;
     phase_ = p;
+    if (p != Phase::Deployment) {
+        if (!placed_.empty()) FL_INFO("transforms: deployment over - %zu units placed here go to the host's game", placed_.size());
+        placed_.clear();
+        written_.clear();
+    }
     // the unit list is taken when the battle scene exists; a new battle gets a new list
     if (s.is_host() && p == Phase::Deployment) {
         deployed_.clear();
@@ -52,6 +57,7 @@ void TransformSystem::keep_deployment(Session &s, IWorld &w)
         if (w.write_transform(keys_[kv.first], want)) deploy_put_back_++;
     }
 }
+
 
 void TransformSystem::build_manifest(Session &s)
 {
@@ -108,6 +114,8 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
         buffers_.assign(keys_.size(), InterpBuffer());
         current_.assign(keys_.size(), Transform());
         have_current_.assign(keys_.size(), false);
+        placed_.clear();
+        written_.clear();
         PeerState &p = peers_[kHostSlot];
         p = PeerState();
         p.manifest_sent = true;
@@ -124,8 +132,20 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
         for (const TransformEntry &e : msg.entries) {
             if (e.index >= keys_.size()) continue;
             EntityKey key = keys_[e.index];
-            // accept a unit only from the game that decides it (a client may send only the units it owns)
-            if (auth.owner_of(key) != from || auth.is_local(key)) continue;
+            // accept a unit only from the game that decides it (a client may send only the units it owns) - or, co-op
+            // deployment, a placement from a player who commands it
+            if (auth.owner_of(key) != from || auth.is_local(key)) {
+                bool placement = s.is_host() && phase_ == Phase::Deployment && !auth.versus && from != kHostSlot && auth.commands(from, key);
+                if (!placement) continue;
+                Transform t = e.t;
+                t.lin = Transform().lin;                 // placed, standing
+                t.ang = Transform().ang;
+                if (s.world() && s.world()->write_transform(key, t)) {
+                    if (!deployed_.count(e.index)) placements_taken_++;
+                    deployed_[e.index] = t;
+                }
+                continue;
+            }
             buffers_[e.index].push(msg.host_time, e.t);
             if (s.is_host() && phase_ == Phase::Deployment) deployed_[e.index] = e.t;
         }
@@ -149,12 +169,29 @@ void TransformSystem::pre_step(Session &s, double)
     double now_host = clock_ && s.is_client() ? clock_->host_time(s.now()) : s.world()->sim_time();
     double show = now_host - playout_delay_;
     const Authority &auth = s.authority();
+    bool coop_deploy = s.is_client() && phase_ == Phase::Deployment && !auth.versus;
     for (u32 i = 0; i < keys_.size(); i++) {
-        if (buffers_[i].empty() || auth.is_local(keys_[i])) continue;
+        if (buffers_[i].empty() || auth.is_local(keys_[i]) || placed_.count(keys_[i])) continue;
+        // co-op deployment: a unit of this player's that is no longer where the host's place was last written was placed
+        // here (the deployment screen moves it at once) - before the host's place goes over it again
+        if (coop_deploy && auth.commands(auth.local_slot, keys_[i])) {
+            auto it = written_.find(i);
+            Transform cur;
+            if (it != written_.end() && s.world()->read_transform(keys_[i], cur) &&
+                ((cur.pos - it->second.pos).length() > place_distance || quat_angle(cur.rot, it->second.rot) > 0.2f)) {
+                placed_.insert(keys_[i]);
+                FL_DEBUG("transforms: unit %08x placed here in deployment - sent to the host", (unsigned)key_id(keys_[i]));
+                continue;
+            }
+        }
         Transform t;
         bool ahead = false;
         if (!buffers_[i].sample(show, t, 0.25, &ahead)) continue;
         s.world()->write_transform(keys_[i], t);
+        if (coop_deploy) {
+            Transform now_there;                        // (what the game made of it: compared from here on)
+            written_[i] = s.world()->read_transform(keys_[i], now_there) ? now_there : t;
+        }
         if (t.lin.length() > 0.05f) {
             drawn_moving_++;
             extrapolated_ += ahead;
@@ -183,8 +220,8 @@ bool TransformSystem::shown_to(Session &s, int slot, EntityKey key) const
 {
     const Authority &auth = s.authority();
     int owner = auth.owner_of(key);
+    if (!s.is_host()) return (owner == auth.local_slot && owner != slot) || placed_.count(key);   // its own, and its placements
     if (owner == slot) return false;                      // never send a player his own units
-    if (!s.is_host()) return owner == auth.local_slot;    // a client sends only what it owns
     if (auth.versus && slot != kHostSlot && hold_back_unseen) {
         auto *sight = s.system<SightSystem>();
         if (sight && sight->other_sees(s, slot, key) == 0) { held_back_++; return false; }   // (-1: no list yet - sent)

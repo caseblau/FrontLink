@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "../core/utf8.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -38,6 +39,8 @@ const char *sides_name(bool versus) { return versus ? "Versus" : "Together (co-o
 
 bool allowed(Ui::Field f, char c)
 {
+    // chat and the problem line: any alphabet (UTF-8); addresses, ports, passwords: ASCII
+    if ((unsigned char)c >= 0x80) return f == Ui::Chat || f == Ui::Report;
     if (c < 0x20 || c > 0x7e) return false;
     switch (f) {
     case Ui::Port: return c >= '0' && c <= '9';
@@ -123,8 +126,20 @@ void Ui::close(double now)
 void Ui::type_into(Field f, const std::string &chars)
 {
     std::string &s = fields_[f];
-    for (char c : chars)
-        if (allowed(f, c) && s.size() < limit(f)) s += f == Address ? (char)tolower((unsigned char)c) : c;
+    for (size_t i = 0; i < chars.size();) {
+        size_t n = utf8_seq_len((unsigned char)chars[i]);
+        bool ok = i + n <= chars.size() && ((unsigned char)chars[i] & 0xc0) != 0x80;
+        for (size_t j = 0; ok && j < n; j++) ok = allowed(f, chars[i + j]) && (j == 0 || ((unsigned char)chars[i + j] & 0xc0) == 0x80);
+        if (!ok) {                                         // not a whole character: this byte is dropped, the rest read on
+            i++;
+            continue;
+        }
+        if (s.size() + n <= limit(f)) {
+            if (f == Address) s += (char)tolower((unsigned char)chars[i]);
+            else s.append(chars, i, n);
+        }
+        i += n;
+    }
 }
 
 bool Ui::blocks_input() const { return screen_ != None || focus_ == Chat || focus_ == Report || entry_hot_ || now_ < block_until_; }
@@ -150,7 +165,7 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
         focus_ = Port;
         message_ = v.error;
     }
-    if (focus_ == Chat && !((v.battle_program || screen_ == Lobby) && v.connected)) focus_ = NoField;
+    if (focus_ == Chat && !v.connected) focus_ = NoField;
 
     for (int k : in.keys) {
         if (focus_ == Report) {               // the problem line: Enter reports, Esc (or F8 again) cancels
@@ -163,7 +178,7 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
                 fields_[Report].clear();
                 focus_ = report_back_;
                 chat_closed_at_ = now;
-            } else if (k == kBack && !fields_[Report].empty()) fields_[Report].pop_back();
+            } else if (k == kBack && !fields_[Report].empty()) utf8_pop(fields_[Report]);
             continue;
         }
         if (k == kF8) {
@@ -183,7 +198,7 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
                 fields_[Chat].clear();
                 focus_ = NoField;
                 chat_closed_at_ = now;
-            } else if (k == kBack && !fields_[Chat].empty()) fields_[Chat].pop_back();
+            } else if (k == kBack && !fields_[Chat].empty()) utf8_pop(fields_[Chat]);
             continue;
         }
         switch (k) {
@@ -204,14 +219,14 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
             if (screen_ == Main) run(StartHost, 0, v, act, now);
             else if (screen_ == Join) run(Connect, 0, v, act, now);
             else if (screen_ == Lobby && v.connected) focus_ = Chat;
-            else if (screen_ == None && v.battle_program && v.connected && now - chat_closed_at_ > 0.3) focus_ = Chat;
+            else if (screen_ == None && v.connected && now - chat_closed_at_ > 0.3) focus_ = Chat;     // (a battle or the menus)
             break;
         case kTab:
             if (screen_ == Main) focus_ = focus_ == Port ? Password : Port;
             else if (screen_ == Join) focus_ = focus_ == Address ? Password : Address;
             break;
         case kBack:
-            if (focus_ != NoField && !fields_[focus_].empty()) fields_[focus_].pop_back();
+            if (focus_ != NoField && !fields_[focus_].empty()) utf8_pop(fields_[focus_]);
             break;
         case kDelete:
             if (focus_ != NoField) fields_[focus_].clear();
@@ -512,6 +527,8 @@ void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
     if (v.battle_program) {
         draw_chat(d, W, H, v, now);
         if (!v.interface_hidden || v.esc_menu_open) draw_truce(d, W, H, v);
+    } else if (screen_ == None && v.connected) {
+        draw_chat(d, W, H, v, now);           // the menus: the lobby has its own chat; closed, it is shown as in a battle
     }
     ask_hot_ = false;
     draw_report(d, W, H, v, now);
@@ -782,6 +799,7 @@ void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
         if (v.latency_ms >= 0) sprintf_s(t, "Latency %d ms   FPS %d", v.latency_ms, v.fps);
         else sprintf_s(t, "FPS %d", v.fps);
         numbers = t;
+        if (v.connected) numbers += "   Enter: chat";
     }
     std::string status = v.status;
     if (!v.problem.empty() && !problem_seen_) status = v.problem;
@@ -820,7 +838,7 @@ void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
 
 void Ui::draw_chat(IDraw &d, float, float H, const UiView &v, double now)
 {
-    float x = 24 * s_, bottom = H * 0.62f, row = 26 * s_;
+    float x = 24 * s_, bottom = H * (v.battle_program ? 0.62f : 0.55f), row = 26 * s_;
     std::vector<const UiChatLine *> shown;
     for (auto it = v.chat.rbegin(); it != v.chat.rend() && shown.size() < 6; ++it)
         if (focus_ == Chat || now - it->at < kChatShow) shown.push_back(&*it);

@@ -228,6 +228,26 @@ Second part of this round:
     RVAs, the animation manager, end of battle, ground, map objects, fires, trenches, statistics and Withdraw were off.
     The first two-player test's reports (units vanishing and reappearing, odd movement, desync) all came from this.
     Now base_shell / base_main decide, and the other listed modules count where loaded (`match_build`, tested).
+20. **Fixed in 0.5.1: a player's deployment was not seen by the host** (the first test's reports). Two causes. The
+    engine says "deployment" (gamemode 0) before FrontLink is up in the battle program, so the first phase seen was
+    the initial orders: through all of deployment nothing counted as the battle - no unit list, no places sent. Now the
+    last gamemode is kept and the battle opens in deployment when none came. And placing units on the deployment
+    screen is no order (MiusPlayer: "in a skirmish nothing of it came through here"): in co-op a unit of the player's
+    side his own screen moves more than 1 m from the host's place is his placement - his game keeps and sends it, the
+    host takes it from a player who commands that unit, passes it on, and keeps it there a while after deployment.
+    Also: a paused battle's clock stands still, and every place sent then has the same time - all but the first were
+    dropped; the newer one now replaces it. Tested (`test_coop_deployment`); needs the real game.
+21. **Fixed in 0.5.1: chat** ("the chats are not visible, when host types the player doesn't see and the player can't
+    write anything"). Neither game had a single chat line in its log: outside the lobby, chat worked only in a battle -
+    on the Skirmish screen or the operation's map Enter did nothing and nobody's lines were shown. Now Enter opens the
+    chat line in the menus too (the game does not get that Enter), lines show over the game, and the players panel
+    says "Enter: chat". Keys were read as ASCII only, so a player on a Cyrillic (any non-Latin) keyboard layout could
+    not type: now the key's character on his own layout (`ToUnicodeEx`), the clipboard as Unicode, the overlay draws
+    UTF-8, Backspace takes a whole letter, a long line is cut between letters. Addresses, ports and passwords stay ASCII.
+22. **A player picking his side in a skirmish** (reported: "no options for player to skirmish, it needs to pick its
+    side"). Today the host's Skirmish screen decides: in co-op both play the host's side, in versus the player the
+    other one. To do: the player's choice in the lobby, or MiusPlayer's CHOOSE MY FORCE (the player sets up his own
+    force on his game's Skirmish screen and it goes to the host as a battle file).
 
 Still to do from the review:
 - **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs

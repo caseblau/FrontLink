@@ -17,7 +17,13 @@ public:
 
     void push(double t, const Transform &tr)
     {
-        if (count_ && t <= at(count_ - 1).t) return;      // older or the same: snapshots only move forward
+        if (count_ && t < at(count_ - 1).t) return;       // older: snapshots only move forward
+        // the same moment again: the newer word on it. (A paused battle - all of deployment - keeps the clock still: every
+        // place sent then has the same time, and up to 0.5.1 all but the first were dropped.)
+        if (count_ && t == at(count_ - 1).t) {
+            ring_[(head_ + count_ - 1) % kSize].tr = tr;
+            return;
+        }
         if (count_ == kSize) { head_ = (head_ + 1) % kSize; count_--; }
         ring_[(head_ + count_) % kSize] = { t, tr };
         count_++;

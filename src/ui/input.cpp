@@ -1,4 +1,5 @@
 #include "input.h"
+#include "../core/utf8.h"
 #include "../core/log.h"
 #include "../hook/hooks.h"
 #define WIN32_LEAN_AND_MEAN
@@ -229,10 +230,15 @@ void OverlayInput::poll(UiInput &out, float w, float h)
     for (int vk : out.keys) {
         if (ctrl && vk == 'V') {
             if (OpenClipboard(g_window)) {
-                if (HANDLE hd = GetClipboardData(CF_TEXT)) {
-                    if (const char *t = (const char *)GlobalLock(hd)) {
-                        out.pasted.assign(t, strnlen(t, 256));
+                if (HANDLE hd = GetClipboardData(CF_UNICODETEXT)) {
+                    if (const wchar_t *t = (const wchar_t *)GlobalLock(hd)) {
+                        out.pasted = utf8_from_wide(t, wcsnlen(t, 256));
                         GlobalUnlock(hd);
+                    }
+                } else if (HANDLE ha = GetClipboardData(CF_TEXT)) {
+                    if (const char *t = (const char *)GlobalLock(ha)) {
+                        out.pasted.assign(t, strnlen(t, 256));
+                        GlobalUnlock(ha);
                     }
                 }
                 CloseClipboard();
@@ -240,9 +246,11 @@ void OverlayInput::poll(UiInput &out, float w, float h)
             continue;
         }
         if (ctrl || alt) continue;
-        WORD ch[2] = {};
-        int n = ToAscii(vk, MapVirtualKeyA(vk, MAPVK_VK_TO_VSC), state, ch, 0);
-        if (n == 1 && ch[0] >= 0x20 && ch[0] < 0x7f) out.typed += (char)ch[0];
+        // the key's character on the player's own keyboard layout, any alphabet (flag 4: the keyboard's dead-key state is
+        // left alone, so the game's own typing is not changed by this)
+        wchar_t ch[4] = {};
+        int n = ToUnicodeEx(vk, MapVirtualKeyA(vk, MAPVK_VK_TO_VSC), state, ch, 4, 4, GetKeyboardLayout(0));
+        if (n > 0) out.typed += utf8_from_wide(ch, (size_t)n);
     }
 }
 

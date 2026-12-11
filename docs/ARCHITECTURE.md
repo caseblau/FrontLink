@@ -13,7 +13,9 @@ These parts are right, and FrontLink keeps them:
   MiusPlayer recovered, under its 0BSD licence.)
 * **Host authority.** The host's game is the only simulation that counts. A joining game keeps running, but each outcome it
   would decide itself is dropped at the engine routine that makes it. The host's outcome is then replayed through that same
-  routine. In versus deployment, each player places his own units.
+  routine. In versus deployment, each player places his own units. In co-op deployment the host decides every unit, but
+  a unit of his side a player moves on his own deployment screen is his placement: it goes to the host and the others
+  (`TransformSystem`; placing units is no order).
 * **Joining by battle file.** The joining game downloads the host's battle description and builds the same scene from it, so
   unit ids match.
 * **Snapshot interpolation, dead reckoning and the delay-based rate controller.** MiusPlayer measured all three and they

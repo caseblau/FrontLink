@@ -144,6 +144,7 @@ private:
     std::string report_status_, upload_shown_;
     double report_status_at_ = -100;
     u32 offline_reports_ = 0;
+    int gamemode_seen_ = -1;                  // the engine's last "gamemode" broadcast (-1: none yet)
     SetupHub hub_;
     std::unique_ptr<GameLauncher> launcher_;
     std::unique_ptr<EngineMenu> menu_;
@@ -320,6 +321,14 @@ void Runtime::start(ObjMan *om)
     }
     if (!battle() || session_) input_ok_ = input_.install(hooks_);
     hooks_.log_report();
+    // A battle opens in deployment, and the engine says so before FrontLink is up here (its "gamemode" 0 is not seen: the
+    // first one that arrives is 1, at the end of deployment). Until then nothing would count as the battle - no unit list,
+    // no places sent, a player's deployment not seen.
+    if (battle() && world_) {
+        int gm = gamemode_seen_ >= 0 ? gamemode_seen_ : 0;
+        FL_INFO("battle: %s phase %d at the start", gamemode_seen_ >= 0 ? "the engine's" : "no phase said yet - deployment,", gm);
+        phase((u32)gm);
+    }
     enabled_ = true;
 }
 
@@ -1027,7 +1036,9 @@ void Runtime::frame()
     OverlayInput::Policy p;
     p.block_all = ui_.blocks_input();
     p.block_clicks = ui_.blocks_clicks() || (session_ && session_->system<OperationSystem>()->blocks_map());
-    p.enter_is_ours = battle() && session_ && session_->connected();
+    // Enter opens the chat line, in the menus too (up to 0.5.1 only in a battle: on the skirmish screen or the operation's
+    // map nobody could chat unless the lobby was open - "the chats are not visible")
+    p.enter_is_ours = session_ && session_->connected();
     p.keep_running = session_ != nullptr;
     input_.set_policy(p);
 }
@@ -1061,6 +1072,7 @@ void Runtime::sim_step(u32 ms)
 void Runtime::phase(u32 gamemode)
 {
     if (gamemode > 3) return;
+    gamemode_seen_ = (int)gamemode;
     if (world_) world_->set_in_battle(true);
     if (session_ && session_->is_host()) session_->set_phase((Phase)gamemode);   // clients take the host's phase
 }

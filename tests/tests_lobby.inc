@@ -294,6 +294,48 @@ static void test_overlay_ui()
     b.now += 20;
     b.idle();
     CHECK(!b.last.find("me: hello all"));               // old lines fade after 15 s
+    // a player on a Cyrillic keyboard (the reports' "chat doesn't work for players": up to 0.5.1 only ASCII was taken)
+    const std::string privet = "\xd0\xbf\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82";     // "privet" in Cyrillic, UTF-8
+    b.key(0x0d);
+    b.type(privet + "!");
+    b.key(0x08);                                         // Backspace: the "!"
+    b.key(0x08);                                         // and a whole letter (two bytes), never half of one
+    b.key(0x0d);
+    CHECK(b.act.last() == "say " + privet.substr(0, privet.size() - 2));
+    b.now += 1;                                          // (Enter just after a line was sent does not open it again)
+    b.key(0x0d);
+    b.type(std::string("\xd1", 1) + "ok");               // a broken sequence is dropped, the rest kept
+    b.key(0x0d);
+    CHECK(b.act.last() == "say ok");
+    // the menus (the skirmish screen, the operation's map), the lobby closed: Enter opens the chat line there too, and the
+    // other players' lines are shown over the game (up to 0.5.1 only in a battle - "the chats are not visible")
+    UiDriver mc;
+    mc.v.role = UiView::Client;
+    mc.v.connected = true;
+    mc.v.players = { { "host", "host", false, true, false, 40 }, { "me", "you", true, true, false, -1 } };
+    mc.idle();
+    CHECK(mc.ui.screen() == Ui::None);
+    mc.v.chat = { { "host", "pick the Soviets", mc.now } };
+    mc.idle();
+    CHECK(mc.last.find("host: pick the Soviets") && mc.last.has("Enter: chat"));
+    mc.key(0x0d);
+    CHECK(mc.ui.chat_open() && mc.ui.blocks_input());
+    mc.type("ok");
+    mc.key(0x0d);
+    CHECK(mc.act.last() == "say ok" && !mc.ui.chat_open());
+    mc.v.connected = false;
+    mc.now += 1;
+    mc.key(0x0d);
+    CHECK(!mc.ui.chat_open());                           // no session: no chat line
+    UiDriver m;                                          // addresses stay ASCII
+    m.key(0x78);
+    CHECK(m.click("JOIN GAME"));
+    m.type(privet + "10.0.0.9");
+    CHECK(m.ui.field(Ui::Address) == "10.0.0.9");
+    // the helpers: never half a character
+    CHECK(utf8_cut(privet, 5) == privet.substr(0, 4) && utf8_cut(privet, 4) == privet.substr(0, 4) && utf8_cut("abc", 9) == "abc");
+    const wchar_t wide[] = { 0x43f, L'a', 0xd83d, 0xde00, 0xd83d, 0x0007 };    // a letter, a, an emoji, half a pair, a bell
+    CHECK(utf8_from_wide(wide, 6) == "\xd0\xbf" "a" "\xf0\x9f\x98\x80");
     b.v.esc_menu_open = true;
     b.v.truce = 1;
     b.idle();

@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "../src/core/config.h"
+#include "../src/core/utf8.h"
 #include "../src/core/hash.h"
 #include "../src/core/log.h"
 #include "../src/engine/gamedb.h"
@@ -533,6 +534,18 @@ static void test_session()
     auto &lines = c2.session->system<ChatSystem>()->lines();
     CHECK(!lines.empty() && lines.back().text == "hello from one" && lines.back().from == 1);
     CHECK(c2.session->system<ChatSystem>()->roster().players.size() == 3);
+    // the host's line reaches both players; a line in another alphabet arrives whole, a long one cut between letters
+    host.session->system<ChatSystem>()->say(*host.session, "from the host");
+    std::string ru;
+    for (int i = 0; i < 150; i++) ru += "\xd0\xb4";                    // 300 bytes of one Cyrillic letter
+    c2.session->system<ChatSystem>()->say(*c2.session, ru);
+    run({ &host, &c1, &c2 }, 1);
+    auto has = [](const Game &g, const std::string &t) {
+        for (auto &l : g.session->system<ChatSystem>()->lines()) if (l.text == t) return true;
+        return false;
+    };
+    CHECK(has(c1, "from the host") && has(c2, "from the host") && has(host, "hello from one"));
+    CHECK(has(host, ru.substr(0, 200)) && has(c1, ru.substr(0, 200)) && has(c2, ru.substr(0, 200)));
 
     // a 3 MB file under the same loss, while transforms keep flowing
     std::vector<u8> file(3 << 20);
@@ -1834,6 +1847,83 @@ static void test_state_session()
     for (EntityKey k : keys) same3 += s3.same_as(sh, k);
     printf("  late joiner: %zu of %zu units as the host's\n", same3, keys.size());
     CHECK(same3 == keys.size());
+}
+
+// Co-op deployment (the first two-player test: "when the player moves units in deployment the host doesn't see"): placing
+// units is no order - a player's game moves them on its own screen. Those placements reach the host and the others.
+static void test_coop_deployment()
+{
+    printf("transforms: co-op deployment - a player's placements on his own screen reach the host and the others\n");
+    {   // a paused battle's clock stands still: a newer place for the same moment replaces the last one
+        InterpBuffer b;
+        Transform a, c;
+        a.pos.x = 1;
+        c.pos.x = 7;
+        b.push(5, a);
+        b.push(5, c);
+        b.push(4, a);                                           // (older: still dropped)
+        Transform out;
+        CHECK(b.sample(4.9, out) && out.pos.x == 7 && b.sample(5, out) && out.pos.x == 7);
+    }
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.05;
+    lc.loss = 0.03;
+    Game host = make_game(net, 1, Role::Host, lc, 90, 0);
+    Game c1 = make_game(net, 2, Role::Client, lc, 90, 901);
+    Game c2 = make_game(net, 3, Role::Client, lc, 90, 902);
+    std::vector<Game *> all = { &host, &c1, &c2 };
+    for (auto &u : host.world->units) host.world->held.insert(u.first);   // deployment: nothing moves by itself
+    host.session->set_phase(Phase::Deployment);
+    run(all, 3);
+    EntityKey mine = 0, nudged = 0, hosts = 0, enemy = 0;
+    for (auto &u : host.world->units) {
+        if (host.world->unit_side(u.first) == host.world->user_side()) {
+            if (!mine) mine = u.first;
+            else if (!nudged) nudged = u.first;
+            else if (!hosts) hosts = u.first;
+        } else if (!enemy) enemy = u.first;
+    }
+    CHECK(mine && nudged && hosts && enemy);
+    if (!mine || !nudged || !hosts || !enemy) return;
+    const Transform was = host.world->units[mine], enemy_was = host.world->units[enemy], nudged_was = host.world->units[nudged];
+    CHECK((c1.world->units[mine].pos - was.pos).length() < 0.05f);          // the players see the host's deployment
+    Transform placed = c1.world->units[mine];
+    placed.pos.x += 40;
+    placed.pos.z += 15;
+    c1.world->units[mine] = placed;                                          // the player drags one of his units
+    c1.world->units[nudged].pos.x += 0.4f;                                   // (a nudge is no placement)
+    c1.world->units[enemy].pos.x += 50;                                      // and an enemy one: not his to place
+    host.world->units[hosts].pos.z += 30;                                    // the host places one of his own
+    const Transform host_placed = host.world->units[hosts];
+    run(all, 3);
+    TransformSystem *th = host.session->system<TransformSystem>(), *t1 = c1.session->system<TransformSystem>();
+    printf("  placed by the player: %zu; taken by the host: %llu\n", t1->placed_here(), (unsigned long long)th->placements_taken());
+    CHECK(t1->placed_here() == 1 && th->placements_taken() == 1);
+    CHECK((host.world->units[mine].pos - placed.pos).length() < 0.05f);     // the host has it where the player put it
+    CHECK((c2.world->units[mine].pos - placed.pos).length() < 0.05f);       // and so does the third game
+    CHECK((c1.world->units[mine].pos - placed.pos).length() < 0.05f);       // the player's own stays put
+    CHECK((host.world->units[enemy].pos - enemy_was.pos).length() < 0.05f);
+    CHECK((c1.world->units[enemy].pos - enemy_was.pos).length() < 0.05f);   // (the host's place again)
+    CHECK((c1.world->units[nudged].pos - nudged_was.pos).length() < 0.05f);
+    CHECK((c1.world->units[hosts].pos - host_placed.pos).length() < 0.05f && (c2.world->units[hosts].pos - host_placed.pos).length() < 0.05f);
+    // deployment over: the host's game has every unit again, the player's placement where he left it
+    host.session->set_phase(Phase::InitialOrders);
+    run(all, 2);
+    CHECK(t1->placed_here() == 0);
+    CHECK((host.world->units[mine].pos - placed.pos).length() < 0.05f && (c1.world->units[mine].pos - placed.pos).length() < 0.05f);
+    Transform nudge = host.world->units[mine];
+    nudge.pos.x -= 5;
+    host.world->units[mine] = nudge;                                         // (the game re-places it as deployment ends:
+    run(all, 0.5);                                                           // the player's place is kept a while)
+    CHECK((host.world->units[mine].pos - placed.pos).length() < 0.6f);
+    run(all, host.session->system<TransformSystem>()->keep_deploy_seconds);
+    Transform later = host.world->units[mine];
+    later.pos.x -= 20;
+    host.world->units[mine] = later;                                         // the battle moves it: everyone follows the host
+    run(all, 2);
+    CHECK((c1.world->units[mine].pos - later.pos).length() < 0.05f);
 }
 
 static void test_state_versus()
@@ -3795,6 +3885,7 @@ int main()
     test_damage_session();
     test_state_codec();
     test_state_session();
+    test_coop_deployment();
     test_state_versus();
     test_seat_messages();
     test_seats_session();

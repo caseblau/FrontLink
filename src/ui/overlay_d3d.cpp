@@ -124,10 +124,24 @@ struct Overlay::Impl {
         int key = px * 2 + (bold ? 1 : 0);
         auto it = fonts.find(key);
         if (it != fonts.end()) return it->second;
-        HFONT f = CreateFontA(-px, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, "Segoe UI");
+        HFONT f = CreateFontW(-px, 0, 0, 0, bold ? FW_BOLD : FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                              CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         fonts[key] = f;
         return f;
+    }
+
+    // text is UTF-8 (names, chat in any alphabet): drawn with the wide calls
+    static std::wstring wide(const std::string &s)
+    {
+        std::wstring w;
+        int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+        if (n <= 0) {                                            // not UTF-8: the old way, byte by byte
+            for (unsigned char c : s) w += (wchar_t)c;
+            return w;
+        }
+        w.resize((size_t)n);
+        MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+        return w;
     }
 
     SIZE measure(int px, bool bold, const std::string &s)
@@ -135,7 +149,8 @@ struct Overlay::Impl {
         if (!dc) dc = CreateCompatibleDC(nullptr);
         SIZE sz = {};
         SelectObject(dc, font(px, bold));
-        GetTextExtentPoint32A(dc, s.c_str(), (int)s.size(), &sz);
+        std::wstring w = wide(s);
+        GetTextExtentPoint32W(dc, w.c_str(), (int)w.size(), &sz);
         return sz;
     }
 
@@ -160,7 +175,8 @@ struct Overlay::Impl {
         SelectObject(dc, font(px, bold));
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, RGB(255, 255, 255));
-        TextOutA(dc, 2, 1, s.c_str(), (int)s.size());
+        std::wstring ws = wide(s);
+        TextOutW(dc, 2, 1, ws.c_str(), (int)ws.size());
         GdiFlush();
         out.resize((size_t)w * h);
         const u8 *p = (const u8 *)bits;

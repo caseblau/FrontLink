@@ -1,6 +1,7 @@
 #include "chat_system.h"
 #include "../session.h"
 #include "../../core/log.h"
+#include "../../core/utf8.h"
 
 namespace fl {
 
@@ -16,7 +17,7 @@ void ChatSystem::say(Session &s, const std::string &text)
     if (text.empty()) return;
     ChatMsg m;
     m.from = (u8)(s.local_slot() < 0 ? 0 : s.local_slot());
-    m.text = text.substr(0, 200);
+    m.text = utf8_cut(text, 200);
     if (s.is_host()) {
         add_line(kHostSlot, s.player_name(kHostSlot), m.text);
         s.broadcast_msg(CH_EVENTS, MSG_CHAT, m);
