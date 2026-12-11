@@ -43,6 +43,11 @@ public:
     // The description for a player commanding the host's opponent: the opponent's squads get 'USER', the host's 'ENEM',
     // the two side fields change places. Unit and squad ids stay, so both games name every object alike.
     static bool mirror(std::vector<u8> &bytes);
+
+    // A number field of a struct node in any AZCF file (the profile's ccombat.cfgpack: "i_opgame:opgame", "hour"):
+    // false when the node, the field or a number there is missing.
+    static bool get_number(const std::vector<u8> &bytes, const char *node, const char *field, u32 &out);
+    static bool set_number(std::vector<u8> &bytes, const char *node, const char *field, u32 value);
 };
 
 const char *side_name(u32 code);

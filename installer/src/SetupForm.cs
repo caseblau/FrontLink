@@ -99,6 +99,9 @@ namespace FrontLinkSetup
             log.ScrollBars = ScrollBars.Vertical;
             Controls.AddRange(new Control[] { l, folder, browse, state, install, uninstall, collect, progress, log });
             Refresh_();
+            Say("Privacy: FrontLink connects only to the games you host or join. Problem reports go to other players only when"
+                + " they agree, and to a server only if you set one. Once a day the game's menu asks GitHub whether a newer"
+                + " FrontLink is out; [update] check = 0 in frontlink\\frontlink.ini turns that off.");
             if (string.IsNullOrEmpty(game)) Say("The game was not found in Steam's libraries: choose its folder.");
         }
 

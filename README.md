@@ -74,6 +74,29 @@ the module, runs the tests, builds the installer and, when `release.json` names 
 `FrontLink-<version>.zip` and `FrontLinkSetup.exe` as a release. Locally: `build.bat`, `installer\build_installer.bat`,
 then `tools\pack_release.ps1`.
 
+### Code signing policy
+
+`FrontLinkSetup.exe` is not signed yet, so Windows SmartScreen may warn before it runs. The project is to be signed
+for free by [SignPath Foundation](https://signpath.org); [SIGNING.md](SIGNING.md) has the steps. Once SignPath has
+accepted it, this section names them as the signer, and only release builds made by GitHub Actions from this
+repository are signed, each one approved by hand.
+
+* Committers, reviewers and approvers: the repository's owner, [caseblau](https://github.com/caseblau).
+
+### Privacy
+
+FrontLink sends nothing to anyone the player has not chosen, with one exception:
+
+* **The update check.** At most once a day, the game's menu asks GitHub's public releases API whether a newer FrontLink
+  is out. No information about the player is sent beyond what any web request carries. `[update] check = 0` in
+  `frontlink\frontlink.ini` turns it off.
+* **Games.** FrontLink connects only to the games the player hosts or joins (directly, or through Steam for a Steam
+  friend's game).
+* **Problem reports.** A report includes the other players' logs only when each of them agrees (`[report] share`). A
+  report goes to a report server only when `[report] upload_url` is set; otherwise it stays in `out\frontlink_reports`.
+* **The installer.** It downloads the release from this repository's GitHub Releases. **Collect logs** only writes a
+  zip to the desktop.
+
 ## Use
 
 Start the game from Steam. MULTIPLAYER on the main menu (in the game's own typewriter letters) opens a page like the

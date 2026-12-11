@@ -1,6 +1,8 @@
 #include "battle_setup.h"
 #include "../game/battle_file.h"
+#include <cctype>
 #include <cstdio>
+#include <cstdlib>
 
 namespace fl {
 
@@ -45,6 +47,81 @@ std::string battle_line(u32 user_side, u32 enemy_side)
 {
     if (!side_known(user_side) || !side_known(enemy_side)) return "Battle starting";
     return std::string("Battle starting: ") + side_name(user_side) + " against " + side_name(enemy_side);
+}
+
+static const int kHours[] = { 4, 6, 9, 12, 15, 18, 21, 0 };
+
+void next_option(SkirmishChoice &c, SkirmishOption o)
+{
+    switch (o) {
+    case SkirmishOption::Side: c.own_side = c.own_side == 0 ? kSideGermans : c.own_side == kSideGermans ? kSideSoviets : 0; break;
+    case SkirmishOption::Size: c.size = c.size >= 3 ? -1 : c.size < 0 ? 0 : c.size + 1; break;
+    case SkirmishOption::Hour: {
+        int n = (int)(sizeof kHours / sizeof kHours[0]), at = -1;
+        for (int i = 0; i < n; i++) if (kHours[i] == c.hour) at = i;
+        c.hour = c.hour < 0 ? kHours[0] : at < 0 || at + 1 >= n ? -1 : kHours[at + 1];
+        break;
+    }
+    }
+}
+
+std::string option_label(const SkirmishChoice &c, SkirmishOption o)
+{
+    switch (o) {
+    case SkirmishOption::Side: if (c.own_side) return side_name(c.own_side); break;
+    case SkirmishOption::Size: if (c.size >= 0 && c.size <= 3) return std::to_string(c.size + 1) + " of 4"; break;
+    case SkirmishOption::Hour:
+        if (c.hour >= 0 && c.hour <= 23) {
+            char t[16];
+            sprintf_s(t, "%02d:00", c.hour);
+            return t;
+        }
+        break;
+    }
+    return "As on the screen";
+}
+
+bool apply_choice(std::vector<u8> &f, const SkirmishChoice &c, std::string *what)
+{
+    static const char *const kNode = "i_opgame:opgame";
+    u32 own, enemy, size, hour;
+    // every field there and a number, or nothing is written
+    if (!BattleFile::get_number(f, kNode, "user_side", own) || !BattleFile::get_number(f, kNode, "enemy_side", enemy) ||
+        !BattleFile::get_number(f, kNode, "bat_size", size) || !BattleFile::get_number(f, kNode, "hour", hour))
+        return false;
+    std::string said;
+    auto note = [&](const std::string &s) { said += (said.empty() ? "" : ", ") + s; };
+    if (c.own_side == kSideGermans || c.own_side == kSideSoviets) {
+        u32 other = c.own_side == kSideGermans ? kSideSoviets : kSideGermans;
+        BattleFile::set_number(f, kNode, "user_side", c.own_side);
+        BattleFile::set_number(f, kNode, "enemy_side", other);
+        note(std::string(side_name(c.own_side)) + " against " + side_name(other));
+    }
+    if (c.size >= 0 && c.size <= 3) {
+        BattleFile::set_number(f, kNode, "bat_size", (u32)c.size);
+        note("size " + std::to_string(c.size + 1) + " of 4");
+    }
+    if (c.hour >= 0 && c.hour <= 23) {
+        BattleFile::set_number(f, kNode, "hour", (u32)c.hour);
+        note(option_label(c, SkirmishOption::Hour));
+    }
+    if (what) *what = said;
+    return true;
+}
+
+SkirmishChoice parse_choice(const std::string &side, const std::string &size, const std::string &hour)
+{
+    SkirmishChoice c;
+    c.own_side = parse_side(side);
+    if (!size.empty() && isdigit((unsigned char)size[0])) {
+        int n = atoi(size.c_str());
+        if (n >= 1 && n <= 4) c.size = n - 1;
+    }
+    if (!hour.empty() && isdigit((unsigned char)hour[0])) {
+        int h = atoi(hour.c_str());
+        if (h >= 0 && h <= 23) c.hour = h;
+    }
+    return c;
 }
 
 std::string setup_line(const MenuState &m)

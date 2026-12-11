@@ -61,6 +61,28 @@ static size_t op_cell(const std::vector<u8> &b, const std::string &strct, const 
     return 0;
 }
 static u32 op_get(const std::vector<u8> &b, const std::string &s, const std::string &f) { size_t c = op_cell(b, s, f); return c ? opsave::u32_at(b, c) : 0xdeadbeef; }
+// one more row of `frames` (a turn carried out): its cell put after the last, everything after it moved on
+static void op_add_frame(std::vector<u8> &b)
+{
+    u32 count = opsave::u32_at(b, 4), table = opsave::u32_at(b, 8);
+    size_t frames_hdr = 0, at = 0;
+    for (u32 i = 0; i < count; i++) {
+        size_t h = table + i * 0x80;
+        if (!strncmp((const char *)b.data() + h, "frames", 0x20)) { frames_hdr = h; at = opsave::u32_at(b, h + 0x30) + opsave::u32_at(b, h + 0x28) * 0x20; }
+    }
+    if (!frames_hdr) return;
+    for (u32 i = 0; i < count; i++) {
+        size_t h = table + i * 0x80;
+        u32 d = opsave::u32_at(b, h + 0x30);
+        if (h != frames_hdr && d >= at) { d += 0x20; memcpy(b.data() + h + 0x30, &d, 4); }
+    }
+    u32 rows = opsave::u32_at(b, frames_hdr + 0x28) + 1;
+    memcpy(b.data() + frames_hdr + 0x28, &rows, 4);
+    std::vector<u8> c(0x20, 0);
+    u32 kind = 4;
+    memcpy(c.data() + 16, &kind, 4);
+    b.insert(b.begin() + at, c.begin(), c.end());
+}
 static void op_set(std::vector<u8> &b, const std::string &s, const std::string &f, u32 v) { size_t c = op_cell(b, s, f); if (c) memcpy(b.data() + c, &v, 4); }
 static void op_add_orders(std::vector<u8> &b, u32 n)           // as the game does: the table grows (moved to the end)
 {
@@ -189,9 +211,22 @@ struct FakeOpAccess : IOperationAccess {
     std::vector<Reload> reloads;
     OperationSystem *sys = nullptr;
     int end_turns = 0;
+    int carry_after = 1;            // the turn ended: it shows in the save from this save on (the game takes a while)
+    int saves_since_end = -1;
+    int saves = 0;
     bool on_map() override { return map; }
     bool battles_pending() override { return battles; }
-    bool save(std::string &f, std::vector<u8> &b) override { f = file; b = current; return !current.empty(); }
+    bool save(std::string &f, std::vector<u8> &b) override
+    {
+        saves++;
+        if (saves_since_end >= 0 && ++saves_since_end >= carry_after) {
+            op_add_frame(current);                                  // the turn carried out: one more frame
+            saves_since_end = -1;
+        }
+        f = file;
+        b = current;
+        return !current.empty();
+    }
     bool reload(const std::string &f, const std::vector<u8> &b, const OpCarry &c, bool other) override
     {
         reloads.push_back({ f, b, c, other });
@@ -200,6 +235,7 @@ struct FakeOpAccess : IOperationAccess {
     bool end_turn() override
     {
         end_turns++;
+        saves_since_end = 0;
         sys->turn_ran();
         op_set(current, "bg_g1", "turn_flags", opsave::kFought);       // the turn's battle: his group fought bg_g1
         return true;
@@ -288,16 +324,21 @@ static void test_operation_turn()
     CHECK(op_get(merged.bytes, "bg_s1", "ai") == opsave::kUser && op_get(merged.bytes, "p_ally", "ai") == kAL1);   // player-led for the turn
     CHECK(!ha.note("sidecar").empty() && co->blocks_map());
 
-    // the host's program restarts on it and ends the turn; then the tags go back and it restarts once more
+    // the host's program restarts on it and ends the turn; then the tags go back and it restarts once more. This turn
+    // takes the game a while: the save shows it only from its third look (10 s after it was ended) - the tags wait
     ho->resume(merged.carry);
     ha.current = merged.bytes;
+    ha.carry_after = 3;
+    u32 turns_before = opsave::turns(merged.bytes);
     run(5);
     CHECK(ha.end_turns == 1 && ho->epoch() == 2 && ho->blocks_map());
-    run(7);
+    run(4);
+    CHECK(ha.reloads.size() == 1 && !ha.note("sidecar").empty() && ho->blocks_map() && ha.saves_since_end >= 1);   // looked at: not yet
+    run(4);
     CHECK(ha.reloads.size() == 2 && ha.note("sidecar").empty());
     if (ha.reloads.size() != 2) return;
     FakeOpAccess::Reload fixed = ha.reloads[1];
-    CHECK(fixed.carry.stage == OpCarry::None && fixed.carry.epoch == 2);
+    CHECK(fixed.carry.stage == OpCarry::None && fixed.carry.epoch == 2 && opsave::turns(fixed.bytes) == turns_before + 1);
     CHECK(op_get(fixed.bytes, "bg_s1", "ai") == kEN1 && op_get(fixed.bytes, "bg_g1", "ai") == opsave::kUser && op_get(fixed.bytes, "bg_s1", "px") == 12);
     opsave::Known k;
     CHECK(k.parse(ha.note("known_07_02_odintsov_ger"), "07_02_odintsov_ger") && (k.bits["bg_g1"] & 2));    // fought him: identified
@@ -324,4 +365,130 @@ static void test_operation_turn()
     CHECK(co->stats().moves_sent == 1);
     printf("  a turn with both players' moves: %u orders and %u values from the other player, 3 restarts of the host's map program\n",
            (unsigned)ho->stats().merge_orders, (unsigned)ho->stats().merge_cells);
+}
+
+// The host's skirmish options from the lobby, into the profile's Skirmish setup (ccombat.cfgpack) for the screen to read.
+static void test_skirmish_choice()
+{
+    printf("setup: the host's skirmish options from the lobby, into the profile's Skirmish setup\n");
+    SkirmishChoice c;
+    CHECK(!c.any() && option_label(c, SkirmishOption::Side) == "As on the screen");
+    next_option(c, SkirmishOption::Side);
+    CHECK(c.own_side == kSideGermans && option_label(c, SkirmishOption::Side) == "Germans");
+    next_option(c, SkirmishOption::Side);
+    next_option(c, SkirmishOption::Side);
+    CHECK(c.own_side == 0);                                           // round again
+    for (int i = 0; i < 4; i++) next_option(c, SkirmishOption::Size);
+    CHECK(c.size == 3 && option_label(c, SkirmishOption::Size) == "4 of 4");
+    next_option(c, SkirmishOption::Size);
+    CHECK(c.size == -1);
+    next_option(c, SkirmishOption::Hour);
+    next_option(c, SkirmishOption::Hour);
+    CHECK(c.hour == 6 && option_label(c, SkirmishOption::Hour) == "06:00");
+    for (int i = 0; i < 6; i++) next_option(c, SkirmishOption::Hour);
+    CHECK(c.hour == 0 && option_label(c, SkirmishOption::Hour) == "00:00");       // midnight, the last
+    next_option(c, SkirmishOption::Hour);
+    CHECK(c.hour == -1);
+    SkirmishChoice p = parse_choice("Soviets", "2", "18");
+    CHECK(p.own_side == kSideSoviets && p.size == 1 && p.hour == 18 && p.any());
+    SkirmishChoice bad = parse_choice("x", "9", "25");
+    CHECK(!bad.any());
+
+    // a profile's setup as the game writes it (the default branch's ccombat.cfgpack, its fields in their order)
+    std::vector<u8> f = make_opsave("", { { "i_opgame:opgame", { { "year", 4 }, { "period", 2 }, { "hour", 12 }, { "weather", 0 },
+                                                                    { "user_side", kSideSoviets }, { "enemy_side", kSideGermans },
+                                                                    { "bat_type", 2 }, { "bat_size", 3 }, { "expir", 1 } } } }, 1, -1);
+    std::vector<u8> was = f;
+    SkirmishChoice none;
+    std::string what;
+    CHECK(apply_choice(f, none, &what) && f == was && what.empty());   // nothing chosen: nothing changes
+    SkirmishChoice h;
+    h.own_side = kSideGermans;
+    h.hour = 6;
+    CHECK(apply_choice(f, h, &what) && what == "Germans against Soviets, 06:00");
+    u32 v = 0;
+    CHECK(BattleFile::get_number(f, "i_opgame:opgame", "user_side", v) && v == kSideGermans);
+    CHECK(BattleFile::get_number(f, "i_opgame:opgame", "enemy_side", v) && v == kSideSoviets);
+    CHECK(BattleFile::get_number(f, "i_opgame:opgame", "hour", v) && v == 6);
+    CHECK(BattleFile::get_number(f, "i_opgame:opgame", "bat_size", v) && v == 3);           // left as it was
+    CHECK(BattleFile::get_number(f, "i_opgame:opgame", "year", v) && v == 4 && f.size() == was.size());
+    // not a Skirmish setup (a battle description, junk): refused, untouched
+    std::vector<u8> other = make_opsave("", { { "i_gamespec:gamespec", { { "user_side", kSideGermans } } } }, 1, -1), other_was = other;
+    CHECK(!apply_choice(other, h) && other == other_was);
+    std::vector<u8> junk(300, 0x41);
+    CHECK(!apply_choice(junk, h));
+}
+// The layout check on live units (game/layout_check.h): right offsets pass, shifted ones fail.
+static void test_layout_check()
+{
+    printf("layout: units read through the layout - right offsets pass, moved ones fail\n");
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> u(-1, 1);
+    // a unit object as memory: rotation rows (4 floats each), the inverse, then place, speeds, condition
+    auto make_unit = [&](std::vector<float> &mem) {
+        mem.assign(64, 0);
+        Quat q = Quat{ u(rng), u(rng), u(rng), u(rng) + 2 }.normalized();
+        float rows[3][4];
+        rows_from_quat(q, rows);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 4; c++) { mem[r * 4 + c] = rows[r][c]; mem[12 + r * 4 + c] = c < 3 ? rows[c][r] : 0; }
+        for (int i = 0; i < 3; i++) { mem[24 + i] = u(rng) * 2000; mem[28 + i] = u(rng) * 8; mem[32 + i] = u(rng) * 0.5f; }
+        mem[36] = (u(rng) + 1) / 2;
+    };
+    auto read = [](const std::vector<float> &mem, int shift, bool soldier) {      // shift: the layout off by that many floats
+        LayoutSample s;
+        auto at = [&](int i) { int j = i + shift; return j >= 0 && j < (int)mem.size() ? mem[j] : 0.0f; };
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 4; c++) { s.rot[r][c] = at(r * 4 + c); s.inv[r][c] = at(12 + r * 4 + c); }
+        for (int i = 0; i < 3; i++) { s.pos[i] = at(24 + i); s.lin[i] = at(28 + i); s.ang[i] = at(32 + i); }
+        s.soldier = soldier;
+        s.has_life = true;
+        s.life = at(36);
+        return s;
+    };
+    std::vector<std::vector<float>> units(40);
+    for (auto &m : units) make_unit(m);
+    for (int shift : { 0, 1, 2, 4, -4, 8 }) {
+        std::vector<LayoutSample> s;
+        for (size_t i = 0; i < units.size(); i++) s.push_back(read(units[i], shift, i % 3 != 0));
+        LayoutVerdict v = check_layout(s);
+        if (!shift) printf("  right layout: %s\n", v.text.c_str());
+        CHECK(v.checked && v.ok == (shift == 0));
+    }
+    // a few odd units (a soldier half dead past 1, one far off) do not fail it; too few units say nothing
+    std::vector<LayoutSample> s;
+    for (size_t i = 0; i < units.size(); i++) s.push_back(read(units[i], 0, true));
+    s[3].life = 1.5f;
+    s[7].pos[0] = 1e7f;
+    s[9].lin[2] = NAN;
+    LayoutVerdict v = check_layout(s);
+    CHECK(v.ok && v.bad_life == 1 && v.bad_pos == 1 && v.bad_speed == 1);
+    std::vector<LayoutSample> few(s.begin(), s.begin() + 5);
+    for (auto &f : few) f.rot[0][0] = 7;
+    LayoutVerdict vf = check_layout(few);
+    CHECK(!vf.checked && vf.ok);
+    // a mirror image is no rotation
+    LayoutSample m = read(units[0], 0, false);
+    for (int c = 0; c < 3; c++) { m.rot[2][c] = -m.rot[2][c]; m.inv[c][2] = -m.inv[c][2]; }
+    std::vector<LayoutSample> mirrored(10, m);
+    CHECK(!check_layout(mirrored).ok);
+}
+// frontlink.ini: an empty value with a note after it is empty (upload_url was read as its own note)
+static void test_config_empty_values()
+{
+    printf("config: an empty value followed by a note is empty\n");
+    Config c;
+    c.load_string("[report]\nupload_url =                   ; the developer's report server (https)\n"
+                  "[skirmish]\nside =  # germans | soviets\nsize=;1..4\nhour = 6 ; o'clock\n[net]\npassword =#secret\nmask = 0x1;\n");
+    CHECK(c.find("report", "upload_url") && c.get_str("report", "upload_url", "x").empty());
+    CHECK(c.get_str("skirmish", "side", "x").empty() && c.get_str("skirmish", "hour") == "6");
+    CHECK(c.get_str("skirmish", "size") == ";1..4");                 // no space before it: a value, as before
+    CHECK(c.get_str("net", "password") == "#secret" && c.get_str("net", "mask") == "0x1;");
+    // and the shipped file reads as meant: nothing set where it says "empty"
+    Config f;
+    if (f.load_file("frontlink.ini")) {
+        CHECK(f.get_str("report", "upload_url").empty() && f.get_str("skirmish", "side").empty());
+        SkirmishChoice k = parse_choice(f.get_str("skirmish", "side"), f.get_str("skirmish", "size"), f.get_str("skirmish", "hour"));
+        CHECK(!k.any());
+    }
 }

@@ -3,6 +3,7 @@
 #pragma once
 #include "world.h"
 #include "battle_file.h"
+#include "layout_check.h"
 #include "../engine/abi.h"
 #include "../engine/gamedb.h"
 #include <unordered_map>
@@ -57,6 +58,12 @@ public:
     bool key_of(const void *p, EntityKey &key);
     engine::ObjMan *objman() const { return om_; }
 
+    // The layout checked on live units (layout_check.h): once, when a battle is under way. guard: a failed check stops
+    // the writes (an unknown build); otherwise it is only logged. True once it has run.
+    bool check_layout_now(bool guard);
+    const LayoutVerdict &layout() const { return layout_; }
+    bool writes_stopped() const { return writes_stopped_; }
+
 private:
     engine::Object **objects(u32 &count) const;
 
@@ -74,6 +81,8 @@ private:
     std::unordered_map<const void *, EntityKey> keys_;
     u32 indexed_count_ = 0;
     BattleFile battle_;
+    LayoutVerdict layout_;
+    bool layout_checked_ = false, writes_stopped_ = false;
 };
 
 }  // namespace fl

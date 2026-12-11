@@ -36,7 +36,10 @@ These are things the tests cannot show, in order:
 
 ## 3. Operations: open questions
 
-- The tags are fixed 6 s after the turn starts. Read the game's turn phase instead of waiting.
+- The tags are put back once the turn has been carried out. That is when the save has a new turn (`frames`), or its turn
+  phase has changed (`op_stream.turn_phase`). It is checked every 2 s from 6 s after the turn starts, for at most
+  90 s. MiusPlayer only waited 6 s, and a slow turn (many battles to work out) lost its tags. Tested with a turn that
+  takes three saves; the real game's timing still needs a test.
 - The other player's view of the turn's battles (View stage) has not been tried with a real save.
 
 ## 4. Living beside MiusPlayer
@@ -54,8 +57,9 @@ installer cannot drive MiusPlayer's). Tested on fake game folders only (`install
 - Done: on an unsupported build the menu program adds "FrontLink is off: this game build is not supported yet" to the
   game window's title (the overlay needs the build's layout, so it can't draw), with a newer FrontLink if one is out.
   Visible in windowed mode and Alt+Tab; the title is put back when the game unloads FrontLink.
-- Signing: apply to SignPath Foundation (needs the public repository and one release), then set the secret
-  `SIGNPATH_API_TOKEN` and the variable `SIGNPATH_ORGANIZATION_ID`; release.yml signs from then on (not tried yet).
+- Signing: ready on our side. That means release.yml signs new releases only and checks the signature, the artifact
+  configuration is in `.signpath/`, and the README has the code signing policy and privacy sections. Still to do, by
+  the owner: apply to SignPath Foundation, then set the secret and variable (SIGNING.md). Not tried yet.
 
 ## Ideas from other mods (researched 9 Dec 2026)
 
@@ -254,10 +258,29 @@ Second part of this round:
     slot) who asked decides. Nothing is written into the game's memory or the profile. Tested (`test_lobby_sides`);
     turning the host's own battle round needs the real game. Still open: MiusPlayer's CHOOSE MY FORCE (the player
     sets up his own force on his game's Skirmish screen).
-
+23. **Next: the host sets the skirmish from the lobby** (the lobby's step 4). The host's lobby has YOUR SIDE, BATTLE
+    SIZE (1 to 4) and HOUR, each "As on the screen" to start with. CHOOSE THE BATTLE writes them into the profile's
+    Skirmish setup (`ccombat.cfgpack`, `i_opgame:opgame`: `user_side` / `enemy_side` as a pair, `bat_size`, `hour`).
+    The game's Skirmish screen reads that file as it opens. Only numbers already there are changed, nothing else in the
+    file. Year, season, weather and battle type are positions in the screen's lists, so they stay on the screen.
+    `[skirmish] side / size / hour` keep the choice. Tested on a built setup file; the screen reading it needs the
+    real game.
+24. **Next: the layout checked on live units** (`game/layout_check.*`). Five seconds into a battle, up to 64 units are
+    read through the layout's offsets. A unit's rotation must be a rotation, and its stored inverse the transpose. Its
+    place, speeds and (a soldier's) condition must be plausible. If more than a fifth of the units fail one test, the
+    layout does not fit. On an unknown build FrontLink then writes no unit places or condition in that battle, and the
+    players panel says so. On a known build the result is only logged, which calibrates the check. Tested: the right
+    offsets pass, and offsets moved by 1 to 8 floats (or a mirror image) fail.
+25. **Next: signing is ready on our side** (SIGNING.md). Only new releases are signed, so an ordinary push asks
+    SignPath nothing. The run waits for the approval, and the signature is checked before publishing. The installer's
+    name and version are tied in `.signpath/artifact-configuration.xml`. The README has the code signing policy and
+    privacy sections, and FrontLinkSetup shows the privacy note.
+26. **Fixed next: an empty setting with a note after it** (`upload_url =   ; the developer's report server`) was read
+    as the note. So every report was also sent to a "server" named after that note. The zip was saved too, but the
+    message said "Sending the report to the developer". Now the value is empty. A value that starts with `;` or `#` right after `=`, with no space between, is still a value.
 Still to do from the review:
-- **A layout check apart from the address check** on unknown builds (vtable pointer in `.rdata`, sane counts). It needs
-  live objects, so the real game.
+- **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in
+  `.rdata` and sane counts.
 - **CI pattern checks over archived game builds.** The game's binaries can't go in a public repository; this needs
   private storage or a self-hosted runner.
 - A wire journal of the host's outgoing stream for replays, and a game-data hash in the handshake (which files matter

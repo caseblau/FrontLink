@@ -1,5 +1,6 @@
 #include "engine_world.h"
 #include "../core/log.h"
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -97,7 +98,7 @@ bool EngineWorld::read_condition(EntityKey key, float &out)
 
 bool EngineWorld::write_condition(EntityKey key, float c)
 {
-    if (!off_life_ || key_kind(key) != ENTITY_SOLDIER) return false;
+    if (!off_life_ || key_kind(key) != ENTITY_SOLDIER || writes_stopped_) return false;
     Object *o = object_of(key);
     if (!o) return false;
     memcpy((char *)o + off_life_, &c, 4);
@@ -315,6 +316,7 @@ bool EngineWorld::read_transform(EntityKey key, Transform &out)
 
 bool EngineWorld::write_transform(EntityKey key, const Transform &t)
 {
+    if (writes_stopped_) return false;
     Object *o = object_of(key);
     if (!o) return false;
     char *b = (char *)o;
@@ -330,6 +332,45 @@ bool EngineWorld::write_transform(EntityKey key, const Transform &t)
     p[0] = t.pos.x; p[1] = t.pos.y; p[2] = t.pos.z;
     l[0] = t.lin.x; l[1] = t.lin.y; l[2] = t.lin.z;
     a[0] = t.ang.x; a[1] = t.ang.y; a[2] = t.ang.z;
+    return true;
+}
+
+bool EngineWorld::check_layout_now(bool guard)
+{
+    if (layout_checked_) return true;
+    if (!ready_) return false;
+    refresh();
+    std::vector<LayoutSample> s;
+    size_t need = (std::max)((std::max)(off_rot_, off_inv_) + 48, (std::max)((std::max)(off_pos_, off_lin_), off_ang_) + 12);
+    if (off_life_) need = (std::max)(need, off_life_ + 4);
+    for (auto &u : units_) {
+        if (s.size() >= kLayoutMaxUnits) break;
+        const char *b = (const char *)u.second;
+        if (!engine::readable(b, need)) continue;
+        LayoutSample x;
+        memcpy(x.rot, b + off_rot_, sizeof x.rot);
+        memcpy(x.inv, b + off_inv_, sizeof x.inv);
+        memcpy(x.pos, b + off_pos_, sizeof x.pos);
+        memcpy(x.lin, b + off_lin_, sizeof x.lin);
+        memcpy(x.ang, b + off_ang_, sizeof x.ang);
+        x.soldier = key_kind(u.first) == ENTITY_SOLDIER;
+        x.has_life = off_life_ != 0;
+        if (x.has_life) memcpy(&x.life, b + off_life_, 4);
+        s.push_back(x);
+    }
+    LayoutVerdict v = check_layout(s);
+    if (!v.checked) return false;                 // (not enough units yet)
+    layout_ = v;
+    layout_checked_ = true;
+    if (v.ok) FL_INFO("world: the layout fits this build (%s)", v.text.c_str());
+    else if (guard) {
+        writes_stopped_ = true;
+        FL_ERROR("world: the layout does not fit this unknown build (%s) - FrontLink writes no unit places or condition "
+                 "in this battle; offsets\\gtmf.ini needs this build", v.text.c_str());
+    } else {
+        FL_WARN("world: the layout check fails on this known build (%s) - only noted: the check itself may be wrong",
+                v.text.c_str());
+    }
     return true;
 }
 

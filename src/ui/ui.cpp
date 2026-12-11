@@ -249,6 +249,7 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
         close(now);
         break;
     case NextSide: act.next_side(); break;
+    case NextOption: act.next_skirmish_option((int)arg); break;
     case GoHost:
         screen_ = Main;
         focus_ = Port;
@@ -694,6 +695,22 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
     if (last_hot_ && host) tip_ = "Together: every player on one side. Versus: players on both sides";
     t.y += row;
     if (!v.place.empty()) { group(d, t, "battle"); cell(d, t, 3, v.place); t.y += row; }
+    if (host && !v.sk_side.empty()) {
+        group(d, t, "skirmish");
+        cell(d, t, 1, "Your side");
+        value(d, t, 1, v.sk_side, NextOption, 0);
+        if (last_hot_) tip_ = "Click to choose your side: as on the game's Skirmish screen, the Germans or the Soviets";
+        cell(d, t, 2, "Battle size");
+        value(d, t, 2, v.sk_size, NextOption, 1);
+        if (last_hot_) tip_ = "Click to choose the battle size: as on the game's Skirmish screen, or 1 to 4";
+        t.y += row;
+        group(d, t, "");
+        cell(d, t, 1, "Hour");
+        value(d, t, 1, v.sk_hour, NextOption, 2);
+        if (last_hot_) tip_ = "Click to choose the hour the battle starts: as on the game's Skirmish screen, or 04:00 to 00:00";
+        cell(d, t, 2, "Set as CHOOSE THE BATTLE opens the Skirmish screen", kGroup, true);
+        t.y += row;
+    }
     if (!v.my_side.empty() || !v.side_note.empty()) {
         group(d, t, "your side");
         if (!v.my_side.empty()) {

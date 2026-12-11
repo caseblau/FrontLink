@@ -110,6 +110,8 @@ public:
     void report_answer(bool send, bool always) override;
     void choose_battle(LobbyMode mode) override;
     void next_side() override;
+    void next_skirmish_option(int which) override;
+    SkirmishChoice skirmish_;                 // host: the skirmish options set in the lobby
 
 private:
     void follow_setup();                      // the host's setup screens -> the lobby (sim/battle_setup.h)
@@ -146,6 +148,7 @@ private:
     double report_status_at_ = -100;
     u32 offline_reports_ = 0;
     int gamemode_seen_ = -1;                  // the engine's last "gamemode" broadcast (-1: none yet)
+    double battle_since_ = -1, next_layout_try_ = 0;   // the layout check (game/layout_check.h)
     SetupHub hub_;
     std::unique_ptr<GameLauncher> launcher_;
     std::unique_ptr<EngineMenu> menu_;
@@ -432,6 +435,7 @@ bool Runtime::open_session()
     lobby_->set_version(FL_VERSION);
     lobby_->set_in_battle_program(battle());
     lobby_->set_side(*session_, parse_side(cfg_.get_str("player", "side")));
+    skirmish_ = parse_choice(cfg_.get_str("skirmish", "side"), cfg_.get_str("skirmish", "size"), cfg_.get_str("skirmish", "hour"));
     session_->start(now_seconds());
     chat_times_.clear();
     bind_operation();
@@ -817,9 +821,42 @@ void Runtime::set_mode(LobbyMode mode)
 
 void Runtime::say(const std::string &text) { if (session_) session_->system<ChatSystem>()->say(*session_, text); }
 
+// Host: a skirmish option clicked in the lobby. Kept for the rest of the game run (the environment) and in frontlink.ini's
+// [skirmish] for this run's programs; applied as CHOOSE THE BATTLE opens the Skirmish screen.
+void Runtime::next_skirmish_option(int which)
+{
+    if (!session_ || !session_->is_host() || which < 0 || which > 2) return;
+    next_option(skirmish_, (SkirmishOption)which);
+    std::string size = skirmish_.size >= 0 ? std::to_string(skirmish_.size + 1) : "", hour = skirmish_.hour >= 0 ? std::to_string(skirmish_.hour) : "";
+    cfg_.set("skirmish", "side", side_word(skirmish_.own_side));
+    cfg_.set("skirmish", "size", size);
+    cfg_.set("skirmish", "hour", hour);
+    SetEnvironmentVariableA("FL_SKIRMISH_SIDE", side_word(skirmish_.own_side));
+    SetEnvironmentVariableA("FL_SKIRMISH_SIZE", size.c_str());
+    SetEnvironmentVariableA("FL_SKIRMISH_HOUR", hour.c_str());
+}
+
+// The host's skirmish options into the profile's Skirmish setup, for the screen to read as it opens.
+static void write_skirmish_choice(const std::string &root, const SkirmishChoice &c)
+{
+    if (!c.any()) return;
+    std::string path = root + "\\users\\profiles\\" + profile_id(root) + "\\ccombat.cfgpack", what;
+    std::vector<u8> f;
+    if (!read_file(path, f, 1 << 20)) {
+        FL_WARN("lobby: the profile's Skirmish setup (%s) could not be read - the screen opens as it was", path.c_str());
+        return;
+    }
+    if (!apply_choice(f, c, &what) || !write_file(path, f)) {
+        FL_WARN("lobby: the lobby's skirmish options could not be put into the profile's Skirmish setup");
+        return;
+    }
+    FL_INFO("lobby: the Skirmish screen opens with the lobby's options: %s", what.c_str());
+}
+
 void Runtime::choose_battle(LobbyMode mode)
 {
     if (!session_ || !session_->is_host() || !menu_ || battle()) return;
+    if (mode == LobbyMode::Skirmish && menu_->state().screen != 0x11) write_skirmish_choice(root_, skirmish_);
     std::string why;
     if (menu_->open_setup(mode, why)) error_.clear();
     else {
@@ -939,6 +976,11 @@ void Runtime::build_view(double now)
         v.place = ls.place;
         v.me_ready = lobby_->ready(s.local_slot());
         v.receiving = lobby_->receiving(s);
+        if (ls.mode == LobbyMode::Skirmish && !battle() && s.is_host()) {
+            v.sk_side = option_label(skirmish_, SkirmishOption::Side);
+            v.sk_size = option_label(skirmish_, SkirmishOption::Size);
+            v.sk_hour = option_label(skirmish_, SkirmishOption::Hour);
+        }
         if (ls.mode == LobbyMode::Skirmish && !battle()) {
             if (s.is_client()) {
                 u32 mine = lobby_->side();
@@ -1004,6 +1046,8 @@ void Runtime::build_view(double now)
     int off = 0;
     for (auto &r : hooks_.report()) off += !r.ok;
     if (off) v.problem = std::to_string(off) + " game hooks are off in this build - see the log (click to hide)";
+    if (world_ && world_->writes_stopped())
+        v.problem = "This game build's unit layout does not fit: FrontLink moves no units in this battle - see the log";
     view_ = v;
 }
 
@@ -1028,6 +1072,14 @@ void Runtime::frame()
     if (ground_) ground_->update();
     if (objects_) objects_->update();
     if (fires_) fires_->update();
+    // the layout on live units, once a battle has been under way a few seconds (units placed, the scene built)
+    if (battle() && world_ && world_->in_battle()) {
+        if (battle_since_ < 0) battle_since_ = now;
+        if (now - battle_since_ > 5 && now >= next_layout_try_) {
+            next_layout_try_ = now + 2;
+            world_->check_layout_now(!db_.known());
+        }
+    }
     if (session_) session_->update(now);
     // the operation's state number outlives this program (a battle, a reload): the next one carries on from it
     if (session_ && session_->is_host() && !battle()) {

@@ -65,8 +65,9 @@ void Config::load_string(const char *text)
         }
         size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
-        std::string value = trim(line.substr(eq + 1));
-        // a trailing comment needs whitespace before it, so "0x1;" style values stay intact
+        std::string raw = line.substr(eq + 1), value = trim(raw);
+        // a trailing comment needs whitespace before it, so "0x1;" style values stay intact; "key =   ; note" is empty
+        if (!value.empty() && (value[0] == ';' || value[0] == '#') && !raw.empty() && isspace((unsigned char)raw[0])) value.clear();
         for (size_t i = 1; i < value.size(); i++)
             if ((value[i] == ';' || value[i] == '#') && isspace((unsigned char)value[i - 1])) { value = trim(value.substr(0, i)); break; }
         set(section, trim(line.substr(0, eq)), value);

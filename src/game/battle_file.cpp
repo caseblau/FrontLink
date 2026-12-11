@@ -171,6 +171,24 @@ bool BattleFile::mirror(std::vector<u8> &bytes)
     return true;
 }
 
+bool BattleFile::get_number(const std::vector<u8> &bytes, const char *node, const char *field, u32 &out)
+{
+    View v{ bytes };
+    size_t f = v.field(v.find(node), field);
+    if (!f || v.u32_at(f + 16) != 4) return false;          // kind 4: a number
+    out = v.u32_at(f);
+    return true;
+}
+
+bool BattleFile::set_number(std::vector<u8> &bytes, const char *node, const char *field, u32 value)
+{
+    View v{ bytes };
+    size_t f = v.field(v.find(node), field);
+    if (!f || v.u32_at(f + 16) != 4 || !v.has(f, 4)) return false;
+    memcpy(bytes.data() + f, &value, 4);
+    return true;
+}
+
 const char *side_name(u32 code)
 {
     if (code == kSideGermans) return "Germans";

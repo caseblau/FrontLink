@@ -10,6 +10,8 @@
 //      (opsave::merge_turn), makes both sides player-led and restarts its operation program on the result.
 //   3. The restarted host program ends the turn; once the turn is carried out the tags go back (restore_tags) and it
 //      restarts once more on the clean save; the operation has moved on: a new epoch, a new copy for the other player.
+//      "Carried out" is read from the save: its turn number has gone up or its phase changed (looked at 6 s after the
+//      turn was ended, then every 2 s, for at most 90 s - MiusPlayer waited a fixed 6 s).
 //   Battles of the turn are started by the host as always; the lobby sends them to the other player's game.
 //
 // Each restart is a new process: what must carry over (the stage, the epoch) goes through OpCarry, which the engine
@@ -119,7 +121,9 @@ private:
     // host
     Stage stage_ = Stage::Idle;
     u32 epoch_ = 1;
-    double fix_at_ = 0, offered_at_ = -100, collect_at_ = 0;
+    double fix_at_ = 0, offered_at_ = -100, collect_at_ = 0, fix_until_ = 0;
+    u32 turns_before_ = 0, turn_waits_ = 0;      // the turn ended: its number then (0: not known), saves looked at since
+    int phase_before_ = -1;
     u32 offered_epoch_ = 0;
     int offered_to_ = -1;
     bool view_only_ = false;

@@ -259,6 +259,24 @@ int main(int argc, char **argv)
             v.side_note = "everyone plays it: together";
             ui.open(v);
             shoot((out + "\\6_player_lobby.png").c_str(), W, H, &font, false, ui, v, in);
+        }        // 7. the host's skirmish lobby: his options for the game's Skirmish screen
+        {
+            Ui ui;
+            UiView v;
+            v.role = UiView::Host;
+            v.connected = true;
+            v.mode = LobbyMode::Skirmish;
+            v.versus = false;
+            v.place = "Skirmish";
+            v.where = "Players join you at 85.12.40.7:1943, or as your Steam friends";
+            v.players = { { "konid", "host", true, true, false, -1, 0, "0.5.3" }, { "anna", "Soviets", false, true, true, 62, 1, "0.5.3" } };
+            v.can_choose = true;
+            v.sk_side = "Germans";
+            v.sk_size = "3 of 4";
+            v.sk_hour = "As on the screen";
+            v.side_note = "anna wants the Soviets: the host's battle is turned round for her";
+            ui.open(v);
+            shoot((out + "\\7_host_skirmish.png").c_str(), W, H, &font, false, ui, v, in);
         }
     }
     GdiplusShutdown(tok);

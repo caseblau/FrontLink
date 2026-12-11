@@ -9,7 +9,9 @@ namespace fl {
 static u32 offer_file_id(u32 epoch) { return 0x03000000u | (epoch & 0xffffff); }
 static u32 moves_file_id(u32 epoch) { return 0x04000000u | (epoch & 0xffffff); }
 static const double kSettle = 4.0;          // the map has been up this long: the game is done setting it up
-static const double kTurnFix = 6.0;         // after the turn was ended: the tags go back
+static const double kTurnFix = 6.0;         // after the turn was ended: the save is first looked at
+static const double kTurnRecheck = 2.0;     // the turn not carried out yet: looked at again this much later
+static const double kTurnLimit = 90.0;      // ...until this long after it was ended (then the tags go back regardless)
 
 void OperationSystem::on_start(Session &s)
 {
@@ -332,19 +334,50 @@ void OperationSystem::net_tick(Session &s, double now)
     switch (stage_) {
     case Stage::EndTurn:                    // restarted on the merged save: end the turn there
         if (!settled) return;
-        FL_INFO("operation: ending the turn with both players' moves");
+        {
+            // the turn as it stands, to know from the save when the game has carried it out (MiusPlayer waited a fixed
+            // 6 s: a big operation's turn can take longer, and the tags put back early would be lost to the turn)
+            std::string f;
+            std::vector<u8> before;
+            turns_before_ = 0;
+            phase_before_ = -1;
+            if (access_->save(f, before)) {
+                turns_before_ = opsave::turns(before);
+                phase_before_ = opsave::turn_phase(before);
+            }
+        }
+        FL_INFO("operation: ending the turn with both players' moves (turn %u)", turns_before_);
         if (!access_->end_turn()) FL_WARN("operation: the turn could not be ended from here");
         stage_ = Stage::FixTags;
         fix_at_ = now + kTurnFix;
+        fix_until_ = now + kTurnLimit;
         return;
     case Stage::FixTags: {                  // the turn has been carried out: who commands what goes back
         if (!fix_at_) fix_at_ = now + kTurnFix;
+        if (!fix_until_) fix_until_ = now + kTurnLimit;
         if (now < fix_at_ || !on) return;
-        stage_ = Stage::Idle;
         opsave::Sidecar side;
         std::string file;
         std::vector<u8> save;
-        if (!side.parse(access_->note("sidecar")) || !access_->save(file, save)) {
+        bool saved = access_->save(file, save);
+        // carried out: the turn's number has gone up, or its phase changed (its battles are pending). Not known (a
+        // restarted program, or no save before): as before, after kTurnFix.
+        if (saved && turns_before_ && opsave::turns(save) <= turns_before_ && opsave::turn_phase(save) == phase_before_) {
+            if (now < fix_until_) {
+                if (!turn_waits_++) FL_INFO("operation: the turn is still being carried out - the tags wait for it");
+                fix_at_ = now + kTurnRecheck;
+                return;
+            }
+            FL_WARN("operation: the save still shows turn %u %.0f s after it was ended - the tags go back now", turns_before_, kTurnLimit);
+        } else if (saved && turns_before_) {
+            FL_INFO("operation: the turn has been carried out (turn %u, phase %d; looked at %u more times)", opsave::turns(save),
+                    opsave::turn_phase(save), turn_waits_);
+        }
+        stage_ = Stage::Idle;
+        turns_before_ = 0;
+        turn_waits_ = 0;
+        fix_until_ = 0;
+        if (!side.parse(access_->note("sidecar")) || !saved) {
             FL_WARN("operation: the command tags could not be put back after the turn");
             return;
         }

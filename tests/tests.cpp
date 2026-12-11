@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "../src/core/config.h"
 #include "../src/core/utf8.h"
+#include "../src/game/layout_check.h"
 #include "../src/core/hash.h"
 #include "../src/core/log.h"
 #include "../src/engine/gamedb.h"
@@ -3926,6 +3927,9 @@ int main()
     test_join_features();
     test_reports();
     test_battle_setup();
+    test_skirmish_choice();
+    test_layout_check();
+    test_config_empty_values();
     test_burst_loss();
     test_delivery_notices();
     test_rest_after_loss();

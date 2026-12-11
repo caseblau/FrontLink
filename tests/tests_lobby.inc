@@ -218,6 +218,7 @@ struct RecordActions : IUiActions {
     void report_answer(bool send, bool always) override { calls.push_back(std::string("answer ") + (always ? "always" : send ? "send" : "no")); }
     void choose_battle(LobbyMode m) override { calls.push_back(std::string("choose ") + mode_word(m)); }
     void next_side() override { calls.push_back("side"); }
+    void next_skirmish_option(int w) override { calls.push_back("option " + std::to_string(w)); }
     std::string last() const { return calls.empty() ? "" : calls.back(); }
 };
 
@@ -304,6 +305,17 @@ static void test_overlay_ui()
     d.idle();
     CHECK(d.last.has("anna asks to play Soviets") && !d.last.find("You play"));       // the host sees it; no choice of his own
     d.v.side_note.clear();
+    d.v.sk_side = "As on the screen";                  // the host's skirmish options
+    d.v.sk_size = "3 of 4";
+    d.v.sk_hour = "06:00";
+    d.idle();
+    CHECK(d.last.find("Your side") && d.click("3 of 4") && d.act.last() == "option 1");
+    CHECK(d.click("06:00") && d.act.last() == "option 2" && d.click("As on the screen") && d.act.last() == "option 0");
+    d.v.sk_side.clear();
+    d.v.sk_size.clear();
+    d.v.sk_hour.clear();
+    d.idle();
+    CHECK(!d.last.find("Battle size"));
     {   // the player's lobby: his side, clicked through
         UiDriver p;
         p.v.role = UiView::Client;
