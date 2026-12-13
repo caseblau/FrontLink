@@ -34,6 +34,7 @@ static void test_soak()
         Player p;
         p.id = player;
         p.g.reset(new Game(make_game(net, next_addr++, Role::Client, lc, kUnits, player)));
+        p.g->world->takes_time = true;            // (as the game: a late player takes the host's battle time over)
         p.line = net.sims.back().get();
         p.cut = false;
         players.push_back(std::move(p));
@@ -56,6 +57,8 @@ static void test_soak()
         }
         for (auto &p : players) {
             p.g->session->update(g_now);
+            ClockDrive drive;                      // (the game's timer asks every frame)
+            p.g->session->system<ClockSystem>()->drive(*p.g->session, p.g->world->sim_time(), drive);
             p.g->session->pre_step(p.g->world->sim_time());
             p.g->world->step(dt);
         }
@@ -106,12 +109,13 @@ static void test_soak()
     size_t mem_end = soak_memory();
 
     int in_sync = 0, connected = 0;
-    double worst = 0;
+    double worst = 0, apart = 0;
     for (auto &p : players) {
         if (!p.g->session->connected()) continue;
         connected++;
         auto *tr = p.g->session->system<TransformSystem>();
         double shown = tr->shown_time();
+        apart = (std::max)(apart, std::fabs(p.g->world->t - host.world->t));
         double w = 0;
         for (auto &u : p.g->world->units) w = (std::max)(w, (double)(u.second.pos - MockWorld::at(u.first, shown).pos).length());
         worst = (std::max)(worst, w);
@@ -121,11 +125,12 @@ static void test_soak()
     for (int slot : host.session->remote_slots())
         if (Connection *c = host.session->connection(slot)) backlog = (std::max)(backlog, c->queued(CH_EVENTS) + c->queued(CH_BULK));
     printf("  %d joins (%d of them coming back), %d left, %d dropped; at the end %d games in the battle, %d with every unit in place"
-           " (worst %.2f m)\n", joins, returns, leaves, drops, connected, in_sync, worst);
+           " (worst %.2f m), battle clocks at most %.3f s apart\n", joins, returns, leaves, drops, connected, in_sync, worst, apart);
     printf("  battle time %.0f s of %.0f (%u waits for the lost, %.0f s); host's reliable backlog to any player: %zu messages; memory %.1f MB at half time, %.1f MB at the end; %.1f s of real time\n",
            host.world->t, g_now, host.session->system<ClockSystem>()->waits(), host.session->system<ClockSystem>()->waited(), backlog, mem_half / 1048576.0, mem_end / 1048576.0, (GetTickCount() - wall0) / 1000.0);
     CHECK(joins >= 12 && returns >= 3 && leaves >= 3 && drops >= 3);
     CHECK(connected == (int)players.size() && in_sync == connected);
+    CHECK(apart < 0.5);
     CHECK(host.session->remote_slots().size() == players.size());
     CHECK(backlog < 64);
     CHECK(mem_end < mem_half + (48u << 20));        // (the second half adds no more than a little)
