@@ -83,6 +83,9 @@ public:
 
     // Bytes the rate controller lets this connection send now. Producers of unreliable state size their output to it.
     size_t send_budget() const;
+    // The caller had more to send than that. Who sizes its output to the budget never runs into it: without this word the
+    // rate, once lowered by a bad patch, would not be tried upward again. (Gently: see update_rate.)
+    void want_more() { wants_more_ = true; }
 
     // Decode one datagram's payload (the part after the session header). Bad data is ignored.
     void receive_packet(const u8 *data, size_t size, double now);
@@ -159,7 +162,7 @@ private:
     double last_send_ = -1, last_receive_ = 0;
     double tokens_ = 0, last_token_time_ = 0;
     double rate_check_at_ = 0;
-    bool limited_since_check_ = false;
+    bool limited_since_check_ = false, wants_more_ = false;
     u32 acked_since_check_ = 0, lost_since_check_ = 0;
     double rtt_min_bucket_[6] = {};
     double rtt_bucket_start_ = 0;

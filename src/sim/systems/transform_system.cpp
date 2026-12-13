@@ -335,6 +335,9 @@ void TransformSystem::net_tick(Session &s, double)
         // 2. spend this tick's byte budget on the highest priorities
         size_t budget = s.send_budget(slot);
         size_t max_units = budget / kEntryEstimate;
+        if (candidates.size() > max_units) {
+            if (Connection *line = s.connection(slot)) line->want_more();
+        }
         if (max_units == 0) continue;
         if (candidates.size() > max_units) {
             std::nth_element(candidates.begin(), candidates.begin() + max_units, candidates.end(),

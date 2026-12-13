@@ -104,8 +104,11 @@ static void test_soak()
         if (!mem_half && t >= kMinutes * 30) mem_half = soak_memory();
     }
     // the last 40 s were quiet of comings and goings; now quiet on the line too
-    for (auto &s : net.sims) s->set_conditions(lc);
+    u64 lost_before = 0, lost_quiet = 0;
+    for (auto &s : net.sims) { s->set_conditions(lc); lost_before += s->dropped(); }
     run([&] { std::vector<Game *> v{ &host }; for (auto &p : players) v.push_back(p.g.get()); return v; }(), 6);
+    for (auto &s : net.sims) lost_quiet += s->dropped();
+    CHECK(lost_quiet == lost_before);                  // (quiet: nothing is lost any more)
     size_t mem_end = soak_memory();
 
     int in_sync = 0, connected = 0;

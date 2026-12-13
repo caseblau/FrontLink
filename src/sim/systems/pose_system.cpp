@@ -153,6 +153,7 @@ void PoseSystem::net_tick(Session &s, double now)
                 }
             }
             if (!stop) flush();
+            else if (peer.allowance <= 0) c->want_more();
         }
     }
     if (now < next_report_) return;

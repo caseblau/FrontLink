@@ -2,7 +2,8 @@
 // manager's list (a saved unit state names other objects by place - state.h).
 //   Host:   sends both tables to each player who joins, and again to all when they grew (checked every few seconds: an
 //           operation battle registers reinforcements' equipment and objects later).
-//   Client: matches each table it gets with its own; to_local() / object_place() then give this game's number.
+//   Client: matches each table it gets with its own; to_local() / object_place() then give this game's number. One that
+//           could not be matched whole is tried again as this game's own grows (a battle still being built has few).
 // Until a table has arrived, or where this game cannot read its own, numbers are taken as they are - right in a skirmish.
 #pragma once
 #include "../system.h"
@@ -29,7 +30,7 @@ public:
     const MatchStats &last_match() const { return stats_; }
     const MatchStats &last_object_match() const { return obj_stats_; }
 
-    double check_every = 3;          // host: seconds between looks at the counts
+    double check_every = 3;          // host: seconds between looks at the counts; client: to the first new try, then twice as long each
 
 private:
     static u32 look(const std::unordered_map<u32, u32> &m, bool ready, u32 n)
@@ -40,6 +41,9 @@ private:
     }
     bool read_table(Session &s, DescTableMsg &t, bool objects);
     void take(Session &s, const DescTableMsg &theirs, bool objects);
+    u32 count_here(Session &s, bool objects) const;
+    struct Theirs { DescTableMsg table; u32 matched_with = 0; double again = 0, every = 3; };
+    Theirs theirs_[2];               // client: the host's tables as they came (descriptions, objects)
     std::unordered_map<u32, u32> map_, obj_map_;
     MatchStats stats_, obj_stats_;
     bool ready_ = false, obj_ready_ = false, identical_ = false, obj_identical_ = false;

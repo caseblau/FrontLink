@@ -347,6 +347,13 @@ Second part of this round:
       battle no longer tries to open the host's operation in the other player's game; moves that never come no longer lock the host's "next turn".
     - Smaller: a slow line's animation, a wound undone by an older condition, vehicles that began the battle different,
       orders refused for numbers the interface leaves unused, short key presses, sides in missions.
+    - From another reading: a game that joined while its battle was still being built never matched the host's numbers
+      and would have got no unit states; the send rate stayed at its lowest after a bad patch; a soldier hit in the
+      first seconds could be hurt twice; a map still on its way over a slow line was queued again every 30 s; a player
+      who had only half of a battle when the host's program changed ignored the next one; a late joiner's statistics of
+      the battle so far held up the shots and orders of now, and one message lost from a full queue stopped them for
+      good; a list of more than about 13,000 objects was never sent, and that player's game would have taken no unit
+      states at all.
     - Not taken: the joining side's scouting finds on the operation's map, 13 save slots.
     - To check in the real game: all of the above, first the start of a battle, then movement, then the ceasefire.
 

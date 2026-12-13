@@ -235,7 +235,8 @@ bool SimTransport::send(const Address &to, const u8 *data, size_t size)
 {
     double now = clock_();
     for (const Address &c : cut_) if (c == to) { dropped_++; return true; }
-    if (cond_.burst_enter > 0) bad_ = bad_ ? random01() >= cond_.burst_leave : random01() < cond_.burst_enter;
+    // (a line that has no bursts any more is out of the one it was in)
+    bad_ = cond_.burst_enter > 0 && (bad_ ? random01() >= cond_.burst_leave : random01() < cond_.burst_enter);
     if (random01() < cond_.loss || (bad_ && random01() < cond_.burst_loss)) { dropped_++; return true; }
     double at = now;
     if (cond_.kbps > 0) {        // a bottleneck: datagrams queue behind each other, the queue is what makes delay grow

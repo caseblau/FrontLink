@@ -338,8 +338,11 @@ void Connection::update_rate(double now)
     double &rate = stats_.rate;
     if (have_rtt_ && (queuing > 0.15 || stats_.loss > 0.15)) rate *= 0.7;
     else if (limited_since_check_ && queuing < 0.08) rate = rate * 1.1 + 6 * 1024;
+    // (units' places only go out less often without it: 2% a look, and no further once anything queues. At the pace above a
+    // slow line filled up again and again, and every unit was shown up to 0.8 s late)
+    else if (have_rtt_ && wants_more_ && queuing < (std::min)(0.08, 0.03 + 3 * rttvar_)) rate = rate * 1.02 + 512;
     rate = clamp(rate, cfg_.rate_min, cfg_.rate_max);
-    limited_since_check_ = false;
+    limited_since_check_ = wants_more_ = false;
     if (judged) acked_since_check_ = lost_since_check_ = 0;
 
     if (now - window_start_ >= 1.0) {

@@ -189,8 +189,14 @@ void LobbySystem::on_player_joined(Session &s, int slot, bool)
 {
     if (s.is_client()) {
         wish_dirty_ = hello_dirty_ = side_dirty_ = true;
-        // a battle this game refused is over with: the host's next program counts its battles from 1 again
-        if (acked_ && !launched_ && launch_at_ < 0) { have_launch_ = acked_ = false; error_.clear(); }
+        // a battle this game refused, or had only half of, is over with: the host sends it anew, and its next program
+        // counts its battles from 1 again
+        if (have_launch_ && !launched_ && launch_at_ < 0) {
+            have_launch_ = acked_ = false;
+            files_.clear();
+            early_.clear();
+            error_.clear();
+        }
         return;
     }
     s.send_msg(slot, CH_EVENTS, MSG_LOBBY, state_);

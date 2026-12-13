@@ -6,7 +6,7 @@
 
 namespace fl {
 
-static const size_t kMaxLog = 200000, kMaxIn = 1 << 18;
+static const size_t kMaxLog = 200000, kMaxIn = 1 << 18, kMaxQueued = 64;
 
 void StatsSystem::set_access(IStatistics *a)
 {
@@ -19,43 +19,45 @@ void StatsSystem::set_access(IStatistics *a)
 }
 
 // ---------------------------------------------------------------- host
-void StatsSystem::send(Session &s, int slot, u32 from_seq)
+void StatsSystem::send(Session &s, int slot, Sent &to)
 {
-    for (size_t at = from_seq - 1; at < log_.size(); at += kMaxStatsPerMessage) {
+    Connection *c = s.connection(slot);
+    if (!c) return;
+    while (to.at < log_.size()) {
+        if (to.catching_up && c->queued(CH_BULK) >= kMaxQueued) return;        // (the rest at the next ticks)
         StatsMsg m;
-        m.first = (u32)at + 1;
-        m.events.assign(log_.begin() + at, log_.begin() + std::min(log_.size(), at + kMaxStatsPerMessage));
-        size_t bytes = encode(m).size();
-        if (slot == kNoSlot) {
-            size_t players = s.remote_slots().size();
-            s.broadcast_msg(CH_EVENTS, MSG_STATS, m);
-            stats_.bytes += bytes * players;
-            stats_.sent += m.events.size() * players;
-        } else {
-            s.send_msg(slot, CH_EVENTS, MSG_STATS, m);
-            stats_.bytes += bytes;
-            stats_.sent += m.events.size();
-        }
+        m.first = (u32)to.at + 1;
+        m.events.assign(log_.begin() + to.at, log_.begin() + std::min(log_.size(), to.at + kMaxStatsPerMessage));
+        // (not queued: tried again - without it he would wait for these numbers for the rest of the battle)
+        if (!s.send_msg(slot, to.catching_up ? CH_BULK : CH_EVENTS, MSG_STATS, m)) return;
+        stats_.bytes += encode(m).size();
+        stats_.sent += m.events.size();
         stats_.messages++;
+        to.at += m.events.size();
     }
+    to.catching_up = false;
 }
 
 void StatsSystem::on_player_joined(Session &s, int slot, bool)
 {
     // (each game keeps what it has had: the whole log, it takes those it has not)
-    if (s.is_host() && !log_.empty()) send(s, slot, 1);
+    if (s.is_host()) sent_[slot] = Sent();
 }
+
+void StatsSystem::on_player_left(Session &, int slot) { sent_.erase(slot); }
 
 void StatsSystem::flush(Session &s)
 {
     if (!access_ || !s.is_host()) return;
     std::vector<StatEvent> out;
     access_->taken(out);
-    if (out.empty() || log_.size() >= kMaxLog) return;
-    u32 first = (u32)log_.size() + 1;
-    out.resize(std::min(out.size(), kMaxLog - log_.size()));
-    log_.insert(log_.end(), out.begin(), out.end());
-    if (!s.remote_slots().empty()) send(s, kNoSlot, first);
+    for (StatEvent &e : out) {
+        if (log_.size() >= kMaxLog) break;
+        StatsMsg one;                              // (one that cannot be written would hold up all after it)
+        one.events.push_back(std::move(e));
+        if (!encode(one, 1024).empty()) log_.push_back(std::move(one.events[0]));
+    }
+    for (int slot : s.remote_slots()) send(s, slot, sent_[slot]);
 }
 
 void StatsSystem::net_tick(Session &s, double now)

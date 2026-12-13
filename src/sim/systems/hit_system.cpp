@@ -168,7 +168,12 @@ void HitSystem::pre_step(Session &s, double)
     // the host's word on each soldier's condition, before every step
     if (want_.empty() || verdict() != Verdict::Drop) return;
     IWorld *w = s.world();
+    if (!w) return;
+    // (not yet for one whose hit still waits: its condition here would be hurt a second time)
+    std::unordered_set<EntityKey> hit_waits;
+    for (const Incoming &in : inbox_) if (!in.hit.vehicle) hit_waits.insert(in.hit.unit);
     for (auto &kv : want_) {
+        if (hit_waits.count(kv.first)) continue;
         float c;
         if (w->read_condition(kv.first, c) && c != kv.second.condition && w->write_condition(kv.first, kv.second.condition)) stats_.conditions_set++;
     }

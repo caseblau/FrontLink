@@ -3864,9 +3864,33 @@ static void test_stats_session()
     printf("  late joiner: %zu hits, %zu kills - the same as the host's: %s\n", m3.hits.size(), m3.kills.size(), mh.same(m3, 10) ? "yes" : "NO");
     CHECK(mh.same(m3, 10) && c3.session->system<StatsSystem>()->last() == 600);
 
+    // and one who joins after a long battle: what happens now does not wait behind all of it
+    for (int i = 0; i < 12000; i++) mh.told(random_stat(rh, *host.world, false));
+    run(all, 10);
+    Game c4 = make_game(net, 5, Role::Client, lc, 160, 994);
+    c4.world->descs = { { 20, 0xaaaa }, { 21, 0xbbbb } };
+    MockStats m4(c4.world.get());
+    c4.session->system<StatsSystem>()->set_access(&m4);
+    all.push_back(&c4);
+    Connection *line = nullptr;
+    for (int i = 0; i < 120 && !line; i++) {
+        run(all, 1.0 / 60);
+        line = host.session->connection(4);
+    }
+    run(all, 0.2);
+    line = host.session->connection(4);
+    CHECK(line != nullptr && line->queued(CH_EVENTS) < 64 && line->queued(CH_BULK) < 256);
+    for (int f = 0; f < 60; f++) {
+        mh.told(random_stat(rh, *host.world, false));
+        run(all, 1.0 / 60);
+    }
+    run(all, 20);
+    printf("  joined after %zu events: the same as the host's: %s\n", (size_t)12660, mh.same(m4, 10) ? "yes" : "NO");
+    CHECK(mh.same(m1, 10) && mh.same(m4, 10) && c4.session->system<StatsSystem>()->last() == 12660);
+
     // the host goes: a joining game counts its own again
     host.session->stop();
-    std::vector<Game *> left = { &c1, &c2, &c3 };
+    std::vector<Game *> left = { &c1, &c2, &c3, &c4 };
     run(left, 20);
     m1.told(random_stat(r1, *c1.world, false));
     CHECK(!m1.following && !m1.out.empty());
@@ -3976,6 +4000,8 @@ int main()
     test_poses_slow_line();
     test_hits_order();
     test_seats_and_orders_odds();
+    test_numbers_late();
+    test_rate_recovers();
     test_ceasefire();
     test_soak();
     test_fuzz_decoders();

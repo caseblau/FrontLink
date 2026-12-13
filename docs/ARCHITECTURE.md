@@ -73,7 +73,7 @@ net/transport.*          UDP, in-process loopback, SimTransport (latency/jitter/
 | `CH_STATE` | unreliable | unit transforms, animation, gun angles |
 | `CH_LATEST` | unreliable, sequenced | clock, player wishes, roster |
 | `CH_EVENTS` | reliable, ordered | shots, hits, orders, chat, map events |
-| `CH_BULK` | reliable, ordered | files (packed for a game that said `MSG_FILE_TAKES`, `core/pack.*`), manifests, full unit states |
+| `CH_BULK` | reliable, ordered | files (packed for a game that said `MSG_FILE_TAKES`, `core/pack.*`), manifests, full unit states, the statistics so far for a player who joins |
 
 A packet is judged lost once a later one is acknowledged and a round trip (with its variation) has passed since it was
 sent. Reliable messages it carried go again at once. An unreliable message sent with `Session::send_msg_tracked`

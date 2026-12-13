@@ -692,7 +692,7 @@ std::string Runtime::on_program_start(const char *cl)
             std::vector<u8> turned = desc;
             if (BattleFile::mirror(turned) && write_file(std::string(root_) + "\\" + items[0], turned)) {
                 desc.swap(turned);
-                FL_INFO("lobby: %s asked to play %s - the battle is turned round: the host plays %s", 
+                FL_INFO("lobby: %s asked to play %s - the battle is turned round: the host plays %s",
                         session_->player_name(lobby_->side_asker()).c_str(), side_title(want),
                         side_title(versus ? set.user_side == want ? set.enemy_side : set.user_side : want));
             } else {

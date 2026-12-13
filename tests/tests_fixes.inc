@@ -70,6 +70,45 @@ static void test_review_fixes()
         }
     }
 
+    // 3b. The host's program ends while a battle is still on its way to a player, and the next one starts another (counted
+    //     from 1 again): he gets that one.
+    g_now = 0;
+    {
+        Net net;
+        LinkConditions lc;
+        lc.latency = 0.03;
+        MockWorld hw(true), cw(false);
+        RecordLauncher l;
+        ITransport *ht = net.make(1, lc);
+        std::unique_ptr<Session> host(lobby_session(ht, &hw, Role::Host, 0, nullptr, false));
+        std::unique_ptr<Session> cl(lobby_session(net.make(2, lc), &cw, Role::Client, 803, &l, false));
+        auto run = [&](double seconds) {
+            for (double t = 0; t < seconds; t += 1.0 / 60) {
+                g_now += 1.0 / 60;
+                if (host) host->update(g_now);
+                else { Address a; u8 b[2048]; while (ht->receive(a, b, sizeof b) >= 0) {} }
+                cl->update(g_now);
+            }
+        };
+        run(2);
+        std::vector<u8> desc = make_battle_file({ { 0x20, { kSideGermans, kTagUser } } }, { "i_techn:tec_00000020" });
+        ExtrasPack big;                                 // (4 MB that do not pack: seconds on the line)
+        big.files.push_back({ "1942_07_Oskol_07_02_g1.damsav2", std::vector<u8>(4u << 20) });
+        u32 rng = 17;
+        for (u8 &b : big.files[0].bytes) { rng = rng * 1664525u + 1013904223u; b = (u8)(rng >> 24); }
+        host->system<LobbySystem>()->start_battle(*host, desc, big, "1942_07:Oskol_07_02, 0, 3");
+        host->system<LobbySystem>()->start_battle(*host, desc, big, "1942_07:Oskol_07_02, 0, 3");
+        run(0.5);
+        CHECK(l.calls == 0 && cl->system<LobbySystem>()->receiving(*cl) >= 0);
+        host->stop();
+        host.reset();
+        run(1);
+        host.reset(lobby_session(ht, &hw, Role::Host, 0, nullptr, true));
+        host->system<LobbySystem>()->start_battle(*host, desc, ExtrasPack(), "*:*, 0, 1");
+        run(20);
+        CHECK(l.calls == 1 && l.last.epoch == 1 && l.last.desc == desc && l.last.extras.files.empty());
+    }
+
     // 4. The host moves while the other player loads his copy, and the copy is offered again meanwhile: the same copy
     //    goes again, so the merge does not take the host's move back.
     g_now = 0;

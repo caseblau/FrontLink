@@ -162,7 +162,11 @@ static void test_poses_slow_line()
     ph->budget_share = 150.0 * host.session->config().net_hz / line->stats().rate;       // 150 bytes a tick
     ph->set_access(&mh);
     c1.session->system<PoseSystem>()->set_access(&m1);
-    run({ &host, &c1 }, 12);
+    const double share = ph->budget_share * line->stats().rate;
+    for (int i = 0; i < 24; i++) {                                                         // (the line is tried faster: 150 all the same)
+        ph->budget_share = share / line->stats().rate;
+        run({ &host, &c1 }, 0.5);
+    }
     size_t same = 0;
     for (auto &kv : mh.poses) same += m1.poses[kv.first].want == kv.second.want && m1.poses[kv.first].group == kv.second.group;
     printf("  %zu of %zu soldiers as the host has them\n", same, mh.poses.size());
@@ -194,6 +198,76 @@ static void test_hits_order()
     hh->record(hit_event(2, man, 40));
     run({ &host, &c1 }, 2);
     CHECK(r.got.size() == 2 && c1.world->read_condition(man, c) && c == 0.5f);
+    // a hit that waits for the host's numbers: the condition after it waits as well
+    c1.session->system<HitSystem>()->wait_for_numbers = 2;
+    host.world->cond[man] = 0.2f;
+    hh->record(hit_event(3, man, 40));
+    run({ &host, &c1 }, 1);
+    CHECK(r.got.size() == 2 && c1.world->read_condition(man, c) && c == 0.5f);
+    run({ &host, &c1 }, 3);
+    CHECK(r.got.size() == 3 && c1.world->read_condition(man, c) && c == 0.2f);
+}
+
+static void test_numbers_late()
+{
+    printf("numbers: a game that joins while its battle is still being built matches the host's numbers later\n");
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.03;
+    Game host = make_game(net, 1, Role::Host, lc, 5, 0);
+    Game c1 = make_game(net, 2, Role::Client, lc, 5, 1515);
+    fill_tables(host);
+    NumberSystem *n = c1.session->system<NumberSystem>();
+    host.session->set_phase(Phase::Battle);
+    run({ &host, &c1 }, 1);
+    CHECK(c1.session->connected() && !n->ready() && !n->objects_ready());
+    fill_tables(c1);
+    const std::vector<DescEntry> descs = c1.world->descs, places = c1.world->places;
+    c1.world->descs.resize(20);
+    c1.world->places.resize(20);
+    run({ &host, &c1 }, 4);
+    CHECK(n->ready() && n->objects_ready() && !n->identical());
+    c1.world->descs = descs;
+    c1.world->places = places;
+    run({ &host, &c1 }, 15);
+    CHECK(n->identical());
+
+    // a list too long for an ordinary message
+    Game big = make_game(net, 3, Role::Client, lc, 5, 1517);
+    fill_tables(big);
+    for (u32 i = 50; i < 30000; i++)
+        for (Game *g : { &host, &c1, &big }) g->world->places.push_back({ i, mix32(i + 5000) });
+    run({ &host, &c1, &big }, 8);
+    const MatchStats &all = big.session->system<NumberSystem>()->last_object_match();
+    CHECK(big.session->system<NumberSystem>()->objects_ready() && all.same == 30000 && all.lost == 0);
+    CHECK(n->last_object_match().same == 30000);
+}
+
+static void test_rate_recovers()
+{
+    printf("rate: lowered by a bad patch, it is tried upward again for a battle that needs more\n");
+    g_now = 0;
+    Net net;
+    LinkConditions lc, bad;
+    lc.latency = bad.latency = 0.04;
+    bad.loss = 0.4;
+    Game host = make_game(net, 1, Role::Host, lc, 400, 0);
+    Game c1 = make_game(net, 2, Role::Client, lc, 400, 1516);
+    host.session->set_phase(Phase::Battle);
+    run({ &host, &c1 }, 3);
+    for (auto &s : net.sims) s->set_conditions(bad);
+    run({ &host, &c1 }, 8);
+    Connection *line = host.session->connection(1);
+    CHECK(line != nullptr);
+    if (!line) return;
+    const double low = line->stats().rate;
+    for (auto &s : net.sims) s->set_conditions(lc);
+    run({ &host, &c1 }, 25);
+    line = host.session->connection(1);
+    const double after = line ? line->stats().rate : 0;
+    printf("  %.0f KB/s in the bad patch, %.0f KB/s after it\n", low / 1024, after / 1024);
+    CHECK(low < 60 * 1024 && after > 2 * low);
 }
 
 static void test_seats_and_orders_odds()

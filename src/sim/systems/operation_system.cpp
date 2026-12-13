@@ -178,6 +178,7 @@ void OperationSystem::give(Session &s, int slot, double now)
     std::string file;
     std::vector<u8> save;
     offered_at_ = now;
+    if (s.system<FileTransferSystem>()->sending(slot, offer_file_id(epoch_))) return;      // (a slow line: still on its way)
     // this state of the operation was handed over already: the same copy again (a new save would be another base for
     // the merge - the host's moves since would look like the other player's, and his first orders would be skipped)
     if (offered_epoch_ == epoch_ && !base_.empty()) {
