@@ -7,6 +7,7 @@
 #include "../messages.h"
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 
 namespace fl {
@@ -22,6 +23,26 @@ struct FileBeginMsg {
         FL_SER(s.string(name, 120));
         FL_SER(s.uint(size, 0, 128u << 20));
         FL_SER(s.u64_(hash));
+        return true;
+    }
+};
+
+struct FileTakesMsg {
+    u8 packed = 0;             // 1: MSG_FILE_BEGIN_PACKED is understood, and this PC can unpack
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.uint(packed, 0, 255));
+        return true;
+    }
+};
+
+struct FileBeginPackedMsg {
+    FileBeginMsg file;         // size and hash: of the packed bytes
+    u32 full = 0;              // the file's own size
+    template <class S> bool serialize(S &s)
+    {
+        if (!file.serialize(s)) return false;
+        FL_SER(s.uint(full, 1, 128u << 20));
         return true;
     }
 };
@@ -44,6 +65,7 @@ public:
     using Completed = std::function<void(int from, u32 id, const std::string &name, std::vector<u8> &data)>;
 
     const char *name() const override { return "files"; }
+    void on_player_joined(Session &s, int slot, bool resumed) override;
     void on_player_left(Session &, int slot) override;
     bool on_message(Session &s, int from, const ReceivedMessage &m) override;
     void net_tick(Session &s, double now) override;
@@ -55,16 +77,22 @@ public:
     void listen(Completed fn) { listeners_.push_back(std::move(fn)); }      // more takers: each sees every file
 
     static const size_t kChunk = 8192;      // 8 fragments of the bulk channel
+    static const size_t kPackFrom = 16384;  // a smaller file goes as it is
+    bool takes_packed(int slot) const { return takes_packed_.count(slot) != 0; }
+    u32 packed_sent() const { return packed_sent_; }
 
 private:
-    struct Outgoing { u32 id; std::string name; std::vector<u8> data; u32 offset = 0; bool begun = false; };
-    struct Incoming { std::string name; std::vector<u8> data; u32 size = 0, received = 0; u64 hash = 0; };
+    struct Outgoing { u32 id = 0; std::string name; std::vector<u8> data; u32 offset = 0, full = 0; bool begun = false, tried = false; };
+    struct Incoming { std::string name; std::vector<u8> data; u32 size = 0, received = 0, full = 0; u64 hash = 0; };     // full: packed, its own size
     // what one player may have on the way to this game at once (a joined player could otherwise make it allocate any amount)
     static const size_t kMaxIncoming = 6;
     static const u64 kMaxIncomingBytes = 200ull << 20;
     std::map<int, std::vector<Outgoing>> out_;
     std::map<std::pair<int, u32>, Incoming> in_;
     std::vector<Completed> listeners_;
+    std::set<int> takes_packed_;                // the players whose games said so
+    u32 packed_sent_ = 0;
+    void begin_incoming(int from, const FileBeginMsg &b, u32 full);
     void notify(int from, u32 id, const std::string &name, std::vector<u8> &data);
 };
 

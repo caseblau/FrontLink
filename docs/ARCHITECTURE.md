@@ -73,12 +73,21 @@ net/transport.*          UDP, in-process loopback, SimTransport (latency/jitter/
 | `CH_STATE` | unreliable | unit transforms, animation, gun angles |
 | `CH_LATEST` | unreliable, sequenced | clock, player wishes, roster |
 | `CH_EVENTS` | reliable, ordered | shots, hits, orders, chat, map events |
-| `CH_BULK` | reliable, ordered | files, manifests, full unit states |
+| `CH_BULK` | reliable, ordered | files (packed for a game that said `MSG_FILE_TAKES`, `core/pack.*`), manifests, full unit states |
 
 A packet is judged lost once a later one is acknowledged and a round trip (with its variation) has passed since it was
 sent. Reliable messages it carried go again at once. An unreliable message sent with `Session::send_msg_tracked`
 reports its fate to every system through `ISystem::on_delivery`. Transforms and poses use this to resend what a lost
 packet carried without waiting for the next refresh.
+
+The battle's timer asks `ClockSystem::drive` every frame, paused or not (`engine/engine_clock.*`: `i_ctrltimer`'s step
+detoured, its set speed / set pause / is paused slots hooked; all or none). While other players are in the battle:
+* The interface's pause and speed keys are the player's *wish* (`MSG_PLAYER_WISH`); the host decides (pause when everyone
+  asks, the slowest of the faster speeds) and says who asks for what (`MSG_CLOCK_WISHES`). The pauses the game makes by
+  itself (the ESC menu, an event's box) are told apart by where the call comes from and are nobody's.
+* A client runs at 0.25x to 4x the agreed speed to meet the host's time, and takes it over when it is 20 s away or new.
+* Each client says where it is (`MSG_PLAYER_TIME`); the host slows down from 0.4 s of lead and stops at 0.9 s.
+* A client that lost the host stands still for at most `wait_for_lost`.
 
 The host's clock pauses a battle while a player lost from it can still come back (`wait_for_lost`, at most 60 s). The
 clock message says how many are awaited, so every game shows why it stands still.
@@ -104,7 +113,7 @@ follows gameplay value:
 | Message | `sim/orders.h` | `Order`: serial, kind, unit keys (delta-coded), one payload per kind: issue record (unit pointers as keys), aim, support. `OrderResultMsg` answers each one |
 | System | `sim/systems/order_system.*` | joining game: `submit` keeps only units it commands. Host: token bucket (20/s, burst 60) → `check_form` → `Authority::commands` per unit → executor under `Authority::Injecting` → result |
 | Sides | `game/battle_file.*`, `Authority::assign_sides` | the battle description's squads give each unit a side; the host commands `user_side`, joiners the other side in versus, the host's side in co-op. An unknown side is the host's alone in versus |
-| Engine | `engine/engine_orders.*` | joining game: `formation_issue` detour, `i_formation` slots 21-24, the divisions fire mission; only calls returning into `adv_interf` (the player) are sent. Host: the same calls, keys turned back into objects |
+| Engine | `engine/engine_orders.*` | joining game: `formation_issue` detour, `i_formation` slots 21-24, the divisions fire mission; only calls returning into `adv_interf` (the player) are sent. Host: the same calls, keys turned back into objects. Versus, both games: `interf_set_selection` leaves the other player's units out of every selection |
 | Sites | `offsets/gtmf.ini` | `code.formation_*`, `code.interf_reverse_return`, layout fields `unit.vt_reverse`, `divisions.*`, `squad.*`; layout `2026n` for the bigger squad record |
 
 What it improves on MiusPlayer: every order is checked on the host (whose units, a known kind, finite places on the map,
@@ -476,8 +485,11 @@ What changes from MiusPlayer:
 | Preview | `tools/ui_preview.cpp` | The same `Ui` drawn with GDI+ into PNG files, to check a layout without the game |
 | Input | `ui/input.*` | Polled keys and mouse; while the overlay has the input the game gets none (IAT hooks on the four user32 calls in the game modules, a window-procedure subclass) |
 | Game | `engine/game_shell.*`, `engine/engine_menu.*` | The profile, the battle description file, starting programs; base_shell's `CreateProcessA` caught so the host's battle reaches every player first; the ESC menu (open, close) and Withdraw (`menu_box_result`) |
+| Waiting for everyone | `sim/systems/ready_system.*`, `engine/engine_menu.*` | Pure: who a battle's start (`start_blocker`) and a phase's end (`press`, `step_due`) wait for. Each game says how far its player is (`MSG_PHASE_READY`), the host tells everyone who is waited for (`MSG_PHASE_WAIT`). The host's program hands its players' ids to the next one (`FL_SESSION_PLAYERS`), which waits for them while they load (`[session] wait_for_players`). Engine: the battle's Start (`interf_start_action`, `interf_start_key` and box 3 in `menu_box_result`, all or none) and the Skirmish screen's start (`menu_skirmish`) detoured. A FrontLink older than these messages is not waited for in a battle |
 
-How a battle starts: the host clicks the battle in its menu as always. Its game catches the start of the battle program,
+How a battle starts: the host clicks the battle in its menu as always. It goes on once every player has pressed READY
+(the Skirmish screen's start is held; an operation's map takes no clicks; anything else is held at the program start for
+at most `launch_wait`, then the lobby comes back instead). Its game catches the start of the battle program,
 sends the description (and, in an operation, the ground's damage files) to every player in the menu and waits until
 they have it (`[session] launch_wait`, 30 s). Each joining game writes the files and starts its own battle program with
 the session in its environment (`FL_SESSION_*`), which connects to the host's battle program - with
@@ -504,6 +516,8 @@ What changes from MiusPlayer:
 - **Bounds-checked saves.** A save from the other PC can no longer make the merge read or write past its end.
 - **The tags go back when the turn is done**, not after a fixed 6 s. Done means the save has a new turn, or its turn
   phase has changed. It is checked every 2 s, for at most 90 s.
+- **A battle may start before that.** Its description then has both sides under `USER`: the host's game takes the other
+  side's squads out of his command before anyone reads it, and the tags go back on the map after the battle.
 - **One protocol.** The map's copies and moves use the same file transfer as everything else.
 
 In the headless test: the other player's two orders and his group's move reached the host's turn, the host's own move

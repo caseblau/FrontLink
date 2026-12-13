@@ -187,7 +187,12 @@ void LobbySystem::on_start(Session &s)
 
 void LobbySystem::on_player_joined(Session &s, int slot, bool)
 {
-    if (s.is_client()) { wish_dirty_ = hello_dirty_ = side_dirty_ = true; return; }
+    if (s.is_client()) {
+        wish_dirty_ = hello_dirty_ = side_dirty_ = true;
+        // a battle this game refused is over with: the host's next program counts its battles from 1 again
+        if (acked_ && !launched_ && launch_at_ < 0) { have_launch_ = acked_ = false; error_.clear(); }
+        return;
+    }
     s.send_msg(slot, CH_EVENTS, MSG_LOBBY, state_);
     send_versions(s, slot);
 }
@@ -211,6 +216,7 @@ void LobbySystem::on_player_left(Session &s, int slot)
     if (!s.is_host()) return;
     in_menu_.erase(slot);
     waiting_.erase(slot);
+    cannot_.erase(slot);
     wish_seen_.erase(slot);
     side_wish_.erase(slot);
     if (versions_.erase(slot)) versions_dirty_ = true;
@@ -251,6 +257,7 @@ bool LobbySystem::on_message(Session &s, int from, const ReceivedMessage &m)
         launch_ = l;
         have_launch_ = true;
         acked_ = false;
+        my_ready_ = false;           // (it was for this battle; the host has cleared it too)
         files_.clear();
         for (u32 id : { l.desc_id, l.extras_id }) {
             auto e = early_.find(id);
@@ -291,6 +298,7 @@ bool LobbySystem::on_message(Session &s, int from, const ReceivedMessage &m)
         waiting_.erase(from);
         if (!a.ok) {
             refused_++;
+            cannot_.insert(from);
             FL_WARN("lobby: %s cannot start the battle", s.player_name(from).c_str());
         }
         return true;
@@ -333,6 +341,7 @@ void LobbySystem::start_battle(Session &s, std::vector<u8> desc, const ExtrasPac
     battle_of_ = safe_battle_of(battle_of) ? battle_of : "*:*, 0, 1";
     have_battle_ = true;
     waiting_.clear();
+    cannot_.clear();
     for (int slot : in_menu_) send_battle(s, slot);
     FL_INFO("lobby: battle %u (%s), %zu KB, sent to %zu players", state_.epoch, battle_of_.c_str(),
             (desc_.size() + extras_.total()) / 1024, in_menu_.size());

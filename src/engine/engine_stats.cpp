@@ -1,5 +1,6 @@
 #include "engine_stats.h"
 #include "abi.h"
+#include "manager_search.h"
 #include "../core/log.h"
 #include <atomic>
 #include <cstring>
@@ -181,7 +182,8 @@ EngineStats::EngineStats(const GameDb &db, EngineWorld &world, HookManager &hook
     void *fh = db_.code("statistic_hit").address, *ff = db_.code("statistic_flags").address, *fc = db_.code("statistic_count").address;
     void *fk = db_.code("statistic_kill").address, *fc2 = db_.code("statistic_count2").address;
     if (!fields || !vt.address || !fh || !ff || !fc || !fk || !fc2) {
-        FL_WARN("stats: the statistics object is not known in this build - each game counts its own battle statistics");
+        FL_WARN("stats: the statistics object is not known in this build (%s) - each game counts its own battle statistics",
+                unknown_reason(fields, nullptr, vt).c_str());
         return;
     }
     void **v = (void **)vt.address;

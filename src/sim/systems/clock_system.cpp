@@ -1,4 +1,5 @@
 #include "clock_system.h"
+#include "chat_system.h"
 #include "../session.h"
 #include "../../core/log.h"
 #include <algorithm>
@@ -21,22 +22,23 @@ void ClockSystem::decide(const std::vector<PlayerWishMsg> &wishes, float &speed,
     speed = all_faster ? fastest_common : all_slower ? slowest_common : 1.0f;
 }
 
-bool ClockSystem::everyone_ready(Phase phase) const
-{
-    if (local_.ready_phase <= (u8)phase) return false;
-    for (const auto &w : wishes_) if (w.second.ready_phase <= (u8)phase) return false;
-    return true;
-}
-
 double ClockSystem::host_time(double now) const
 {
     if (!have_clock_) return 0;
     return clock_host_time_ + (paused_ ? 0 : (now - clock_received_at_) * speed_);
 }
 
+void ClockSystem::on_player_joined(Session &s, int slot, bool)
+{
+    lost_.erase(slot);
+    asked_dirty_ = true;
+    if (s.is_client()) fresh_ = false;           // back with the host: its clock is the one of before until it says
+}
+
 void ClockSystem::on_player_left(Session &s, int slot)
 {
     wishes_.erase(slot);
+    times_.erase(slot);
     Phase ph = s.authority().phase;
     // only someone lost, whose slot the host keeps (not one who left on purpose: his slot is gone)
     if (!s.is_host() || wait_for_lost <= 0 || (ph != Phase::InitialOrders && ph != Phase::Battle)) return;
@@ -54,6 +56,18 @@ bool ClockSystem::on_message(Session &s, int from, const ReceivedMessage &m)
         if (decode(m.data, w)) wishes_[from] = w;
         return true;
     }
+    if (m.type == MSG_PLAYER_TIME && s.is_host()) {
+        PlayerTimeMsg t;
+        if (!decode(m.data, t)) return true;
+        Connection *conn = s.connection(from);
+        times_[from] = { t.ms / 1000.0 + (paused_ || !conn ? 0 : conn->stats().rtt / 2 * speed_), s.now() };
+        return true;
+    }
+    if (m.type == MSG_CLOCK_WISHES && s.is_client()) {
+        ClockWishesMsg w;
+        if (decode(m.data, w)) asked_ = w;
+        return true;
+    }
     if (m.type == MSG_CLOCK && s.is_client()) {
         ClockMsg c;
         if (!decode(m.data, c)) return true;
@@ -67,7 +81,7 @@ bool ClockSystem::on_message(Session &s, int from, const ReceivedMessage &m)
                                      std::to_string(c.waiting) + " players to come back") + " (" + std::to_string(c.wait_left) + " s)" : "";
         clock_host_time_ = c.host_time + (c.paused ? 0 : half_rtt * c.speed);
         clock_received_at_ = s.now();
-        have_clock_ = true;
+        have_clock_ = fresh_ = true;
         s.set_phase(c.phase);
         return true;
     }
@@ -83,6 +97,7 @@ void ClockSystem::net_tick(Session &s, double)
             all.push_back(it != wishes_.end() ? it->second : PlayerWishMsg());
         }
         decide(all, speed_, paused_);
+        send_wishes(s);
         // waiting for the lost: those back, gone for good, or waited for long enough drop out
         double now = s.now();
         u32 left = 0;
@@ -114,7 +129,126 @@ void ClockSystem::net_tick(Session &s, double)
         s.broadcast_msg(CH_LATEST, MSG_CLOCK, c);
     } else if (s.connected()) {
         s.send_msg(kHostSlot, CH_LATEST, MSG_PLAYER_WISH, local_);
+        if (driven_at_ >= 0 && s.now() - driven_at_ < 1) {       // (only a game whose clock follows: the host waits for it)
+            PlayerTimeMsg t;
+            t.ms = (u32)(driven_time_ * 1000.0 + 0.5);
+            s.send_msg(kHostSlot, CH_LATEST, MSG_PLAYER_TIME, t);
+        }
     }
+}
+
+void ClockSystem::send_wishes(Session &s)
+{
+    ClockWishesMsg w;
+    auto note = [&w](int slot, const PlayerWishMsg &p) {
+        if (slot < 0 || slot > 63) return;
+        const u64 bit = 1ull << slot;
+        w.players |= bit;
+        if (p.want_pause) w.pausing |= bit;
+        if (p.want_speed > 1.001f || p.want_speed < 0.999f) w.speeding |= bit;
+    };
+    note(kHostSlot, local_);
+    for (int slot : s.remote_slots()) {
+        auto it = wishes_.find(slot);
+        note(slot, it != wishes_.end() ? it->second : PlayerWishMsg());
+    }
+    if (!asked_dirty_ && w == asked_) return;
+    asked_ = w;
+    asked_dirty_ = false;
+    s.broadcast_msg(CH_EVENTS, MSG_CLOCK_WISHES, w);
+}
+
+// a little faster or slower until this game's battle time meets the host's (at most 4x, at least 0.25x)
+float ClockSystem::catch_up(double error) const { return (float)clamp(1.0 + error * 0.5, 0.25, 4.0); }
+
+bool ClockSystem::drive(Session &s, double sim_time, ClockDrive &out)
+{
+    bool shared = s.is_host() ? drive_host(s, sim_time, out) : s.is_client() && drive_client(s, sim_time, out);
+    if (out.speed < 0.1f) out.speed = 0.1f;
+    driven_at_ = shared ? s.now() : -1;
+    driven_time_ = s.world() ? s.world()->sim_time() : sim_time;
+    return shared;
+}
+
+bool ClockSystem::drive_host(Session &s, double sim_time, ClockDrive &out)
+{
+    std::vector<int> players = s.remote_slots();
+    if (players.empty() && lost_.empty()) return false;
+    const double now = s.now(), unit = (std::max)(1.0, (double)speed_);
+    double scale = 1;
+    int slow = -1;
+    for (int slot : players) {
+        auto it = times_.find(slot);
+        if (it == times_.end() || now - it->second.heard > 3) continue;        // still loading, or an older FrontLink
+        double lead = sim_time - it->second.at;
+        if (lead > 20 * unit) continue;                                        // he takes this game's time over instead
+        double k = clamp(1.0 - (lead - 0.4 * unit) / (0.5 * unit), 0.0, 1.0);
+        if (k < scale) { scale = k; slow = slot; }
+    }
+    if (scale >= 0.5 || paused_) slow_since_ = -1;
+    else if (slow_since_ < 0) slow_since_ = now;
+    slow_slot_ = slow;
+    out.speed = speed_;
+    out.paused = paused_;
+    out.scale = (float)scale;
+    return true;
+}
+
+bool ClockSystem::drive_client(Session &s, double sim_time, ClockDrive &out)
+{
+    if (!have_clock_) return false;
+    const double now = s.now();
+    out.speed = speed_;
+    if (!s.connected()) {
+        if (wait_for_lost <= 0 || !s.client() || s.client()->state() == ClientState::Rejected) return false;
+        if (host_lost_at_ < 0) {
+            host_lost_at_ = now;
+            FL_INFO("clock: the host is lost - this battle waits for it at most %.0f s", wait_for_lost);
+        }
+        out.paused = true;
+        return now - host_lost_at_ < wait_for_lost;
+    }
+    host_lost_at_ = -1;
+    if (s.authority().phase != Phase::Battle) return false;
+    if (!fresh_) { out.paused = true; return true; }
+    const double host = host_time(now);
+    double error = host - sim_time;
+    if (!adopted_ || std::fabs(error) > 20 * (std::max)(1.0, (double)speed_)) {
+        if (s.world() && s.world()->set_sim_time(host)) {
+            if (std::fabs(error) > 2) FL_INFO("clock: taking over the host's battle time (%.1f s, was %.1f s)", host, sim_time);
+            error = 0;
+        }
+        adopted_ = true;
+    }
+    catchup_ = catch_up(error);
+    out.paused = paused_;
+    out.scale = catchup_;
+    return true;
+}
+
+std::string ClockSystem::status(Session &s) const
+{
+    if (host_lost_at_ >= 0 && s.is_client() && driven_at_ >= 0)
+        return "The host is lost - this battle waits for it (" + std::to_string((int)std::ceil((std::max)(0.0, wait_for_lost - (s.now() - host_lost_at_)))) + " s)";
+    if (driven_at_ < 0 || s.local_slot() < 0 || s.local_slot() > 63) return "";
+    const u64 me = 1ull << s.local_slot();
+    auto names = [&s](u64 slots) {
+        std::string t;
+        for (int slot = 0; slot < 64; slot++) if (slots >> slot & 1) t += (t.empty() ? "" : ", ") + shown_name(s, slot);
+        return t;
+    };
+    auto asks = [](u64 slots) { return (slots & (slots - 1)) ? " ask" : " asks"; };
+    const u64 players = asked_.players, pausing = asked_.pausing & players, speeding = asked_.speeding & players;
+    if (pausing && pausing == players) return "Paused by every player - it goes on when one of you presses pause again";
+    if (pausing & me) return "You ask for a pause - it comes when " + names(players & ~pausing) + asks(players & ~pausing) + " too";
+    if (pausing) return names(pausing) + asks(pausing) + " for a pause - press pause to agree";
+    if (slow_since_ >= 0 && s.now() - slow_since_ > 1 && slow_slot_ > 0)
+        return "Slowed down: the game of " + shown_name(s, slow_slot_) + " cannot keep up";
+    if (speeding && speeding != players) {
+        if (speeding & me) return "You ask for another speed - it comes when " + names(players & ~speeding) + asks(players & ~speeding) + " too";
+        return names(speeding) + asks(speeding) + " for another speed - set yours to agree";
+    }
+    return "";
 }
 
 void ClockSystem::pre_step(Session &s, double sim_time)
@@ -126,9 +260,7 @@ void ClockSystem::pre_step(Session &s, double sim_time)
         return;
     }
     if (!have_clock_) return;
-    // run a little faster or slower until this game's battle time meets the host's (at most 4x, at least 0.25x)
-    double error = host_time(s.now()) - sim_time;
-    catchup_ = (float)clamp(1.0 + error * 0.5, 0.25, 4.0);
+    catchup_ = catch_up(host_time(s.now()) - sim_time);
     w->set_time_scale(speed_ * catchup_, paused_);
 }
 

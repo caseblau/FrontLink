@@ -154,8 +154,9 @@ bool BattleFile::mirror(std::vector<u8> &bytes)
     for (u32 r = 0; r < s.rows; r++) {
         size_t tag = v.cell(s, r, (u32)tag_col);
         u32 side = v.u32_at(v.cell(s, r, (u32)side_col)), t = v.u32_at(tag);
-        if (t == kTagUser) put(tag, kTagEnemy);
-        else if (side == es) { put(tag, kTagUser); turned++; }
+        // (the side first: an operation's battle can come with 'USER' on both sides, see opponent_not_user)
+        if (side == es) { put(tag, kTagUser); turned++; }
+        else if (t == kTagUser) put(tag, kTagEnemy);
     }
     if (!turned) return false;
     put(u, es);
@@ -169,6 +170,23 @@ bool BattleFile::mirror(std::vector<u8> &bytes)
             memcpy(bytes.data() + b, tmp, 0x20);
         }
     return true;
+}
+
+u32 BattleFile::opponent_not_user(std::vector<u8> &bytes)
+{
+    View v{ bytes };
+    Node s = v.find("squads");
+    int side_col, tag_col;
+    v.squad_columns(s, side_col, tag_col);
+    u32 user = 0, enemy = 0, n = 0;
+    if (tag_col < 0 || side_col < 0 || !v.sides(user, enemy) || user == enemy) return 0;
+    for (u32 r = 0; r < s.rows; r++) {
+        size_t tag = v.cell(s, r, (u32)tag_col);
+        if (v.u32_at(v.cell(s, r, (u32)side_col)) != enemy || v.u32_at(tag) != kTagUser || !v.has(tag, 4)) continue;
+        memcpy(bytes.data() + tag, &kTagEnemy, 4);
+        n++;
+    }
+    return n;
 }
 
 bool BattleFile::get_number(const std::vector<u8> &bytes, const char *node, const char *field, u32 &out)

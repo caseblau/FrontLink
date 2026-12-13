@@ -10,6 +10,8 @@
 // Host: execute() makes the same call for the units the OrderSystem has checked, unit keys turned back into this game's
 // objects. OrderSystem wraps it in Authority::Injecting, which the hooks check, so a replayed order is not sent again.
 //
+// The interface's selection goes through own_only(): against another player only one's own units can be selected.
+//
 // Each hook family is its own Feature: a build where the aim slots moved keeps the main orders.
 #pragma once
 #include "abi.h"
@@ -38,6 +40,7 @@ public:
     void aim_given(OrderKind kind, void *ret, const float *point, const float *vec, float angle, engine::EngList *units, int tag);
     void support_given(void *ret, char *divisions, u32 squad, u64 flags, u32 kind, u32 rounds, float arg);
     void note_formation(char *f) { formation_ = f; }
+    void own_only(engine::EngList *units);     // a new selection, in versus: without the other player's units
 
 private:
     enum class State { NotTried, On, Off };

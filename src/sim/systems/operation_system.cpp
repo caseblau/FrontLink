@@ -240,6 +240,7 @@ void OperationSystem::merge(Session &s, std::vector<u8> &theirs)
         return;
     }
     access_->set_note("sidecar", sidecar_.text());
+    access_->set_note("sidecar_op", opsave::operation_name(mine));      // (the tags may go back only after a battle)
     u32 led = opsave::all_player_led(mine);
     stats_.merges++;
     stats_.merge_cells += r.cells;
@@ -286,7 +287,8 @@ void OperationSystem::turn_ran()
 bool OperationSystem::blocks_map() const
 {
     if (!host_) return map_epoch_ && (moves_sent_ || loading_);
-    return stage_ != Stage::Idle;
+    // (after a battle the tags may still have to go back: the menus in between keep their clicks)
+    return stage_ != Stage::Idle && (!access_ || access_->on_map());
 }
 
 std::string OperationSystem::status() const
@@ -355,7 +357,7 @@ void OperationSystem::net_tick(Session &s, double now)
     case Stage::FixTags: {                  // the turn has been carried out: who commands what goes back
         if (!fix_at_) fix_at_ = now + kTurnFix;
         if (!fix_until_) fix_until_ = now + kTurnLimit;
-        if (now < fix_at_ || !on) return;
+        if (now < fix_at_ || !settled) return;             // (a new program, after a battle: the map has to be set up first)
         opsave::Sidecar side;
         std::string file;
         std::vector<u8> save;
@@ -381,6 +383,11 @@ void OperationSystem::net_tick(Session &s, double now)
             FL_WARN("operation: the command tags could not be put back after the turn");
             return;
         }
+        std::string of = access_->note("sidecar_op");
+        if (!of.empty() && of != opsave::operation_name(save)) {
+            FL_WARN("operation: the command tags kept are of %s, not of this operation - left alone", of.c_str());
+            return;
+        }
         u32 n = opsave::restore_tags(save, side), total, seen, known;
         opsave::knowledge(save, total, seen, known);
         // what the other player's groups fought this turn: identified for him from now on
@@ -390,6 +397,7 @@ void OperationSystem::net_tick(Session &s, double now)
         u32 added = opsave::learn_fought(save, k);
         access_->set_note("known_" + op, k.text());
         access_->set_note("sidecar", "");
+        access_->set_note("sidecar_op", "");
         FL_INFO("operation: turn carried out; %u structs back with their own tags; the host sees %u of the other player's %u groups; "
                 "%u more of the host's identified for him; reloading", n, seen, total, added);
         OpCarry c;

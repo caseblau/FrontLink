@@ -63,6 +63,8 @@
 #include "../sim/systems/fire_system.h"
 #include "../sim/systems/trench_system.h"
 #include "../sim/systems/stats_system.h"
+#include "../sim/systems/ready_system.h"
+#include "engine_clock.h"
 #include "../sim/systems/shot_system.h"
 #include "../sim/systems/state_system.h"
 #include "../sim/systems/transform_system.h"
@@ -124,7 +126,10 @@ private:
     bool open_session();
     void close_session();
     void install_battle_hooks();
-    void on_program_start(const char *command_line);
+    std::string on_program_start(const char *command_line);   // what to start instead ("": the program itself)
+    std::string back_to_lobby(const std::string &why);
+    std::string start_blocker() const;        // host, in the menus: who a battle waits for
+    void save_players();                      // host: who is in the game, for its next program to wait for
     void build_view(double now);
     void handoff_clear();
     void bind_operation();
@@ -142,6 +147,11 @@ private:
     std::unique_ptr<MultiTransport> both_;
     std::unique_ptr<Session> session_;
     LobbySystem *lobby_ = nullptr;
+    ReadySystem *ready_ = nullptr;
+    std::string start_wait_;                  // host, in the menus: start_blocker() of this frame
+    bool hold_map_ = false;                   // ...and the operation's battles wait for it: the map takes no clicks
+    bool hold_missions_ = false;              // ...or the Missions screen does
+    double next_players_ = 0;
     ReportSystem *reporter_ = nullptr;
     ReportUpload upload_;
     std::string report_status_, upload_shown_;
@@ -167,6 +177,7 @@ private:
     std::unique_ptr<EngineFires> fires_;
     std::unique_ptr<EngineTrenches> trenches_;
     std::unique_ptr<EngineStats> statistics_;
+    std::unique_ptr<EngineClock> timer_;
     // the overlay
     Overlay overlay_;
     OverlayInput input_;
@@ -315,10 +326,18 @@ void Runtime::start(ObjMan *om)
     } else {
         if (!env("FL_FROM_BATTLE").empty() && session_) hub_.after_battle();
         SetEnvironmentVariableA("FL_FROM_BATTLE", nullptr);
+        std::string note = env("FL_LOBBY_NOTE");            // why the host is back in the lobby instead of in a battle
+        if (!note.empty() && session_) error_ = note;
+        SetEnvironmentVariableA("FL_LOBBY_NOTE", nullptr);
     }
     menu_.reset(new EngineMenu(db_, *world_, hooks_, battle() && session_));
+    StartGate gate;
+    gate.phase = [this]() { return gamemode_seen_; };
+    gate.press = [this]() { return session_ && ready_ && ready_->press(*session_); };
+    gate.blocker = [this]() { return start_blocker(); };
+    menu_->set_gate(gate);
     if (!battle()) {
-        hook_program_start(hooks_, [this](const char *cl) { on_program_start(cl); });
+        hook_program_start(hooks_, [this](const char *cl) { return on_program_start(cl); });
         operation_.reset(new EngineOperation(db_, *world_, hooks_, root_));
         bind_operation();
         if (session_) session_->system<OperationSystem>()->resume(EngineOperation::carried());
@@ -412,6 +431,7 @@ bool Runtime::open_session()
     session_->add_system<FileTransferSystem>();
     lobby_ = session_->add_system<LobbySystem>();
     session_->add_system<OperationSystem>();
+    ready_ = session_->add_system<ReadySystem>();
     session_->add_system<OrderSystem>();
     session_->add_system<NumberSystem>();
     session_->add_system<ShotSystem>();
@@ -440,6 +460,8 @@ bool Runtime::open_session()
     chat_times_.clear();
     bind_operation();
     if (sc.role == Role::Host) {
+        // who played in the program before this one: waited for while they load
+        ready_->expect(ReadySystem::parse_players(env("FL_SESSION_PLAYERS")), now_seconds() + cfg_.get_float("session", "wait_for_players", 180));
         LobbyMode mode = LobbyMode::Skirmish;
         parse_mode(lower(cfg_.get_str("session", "mode", "skirmish")), mode);
         lobby_->set_mode(*session_, mode);
@@ -469,6 +491,7 @@ void Runtime::close_session()
         session_.reset();
     }
     lobby_ = nullptr;
+    ready_ = nullptr;
     reporter_ = nullptr;
     if (operation_) operation_->bind(nullptr);
     sim_.reset();
@@ -488,7 +511,7 @@ void Runtime::bind_operation()
 void Runtime::handoff_clear()
 {
     for (const char *v : { "FL_SESSION_ROLE", "FL_SESSION_HOST", "FL_SESSION_PORT", "FL_SESSION_PASSWORD", "FL_SESSION_MODE",
-                           "FL_SESSION_VERSUS", "FL_SESSION_FIRST_CONNECT_PATIENCE" })
+                           "FL_SESSION_VERSUS", "FL_SESSION_FIRST_CONNECT_PATIENCE", "FL_SESSION_PLAYERS" })
         SetEnvironmentVariableA(v, nullptr);
 }
 
@@ -537,13 +560,45 @@ void Runtime::install_battle_hooks()
     session_->system<TrenchSystem>()->set_access(trenches_.get());
     statistics_.reset(new EngineStats(db_, *world_, hooks_));
     session_->system<StatsSystem>()->set_access(statistics_.get());
+    timer_.reset(new EngineClock(db_, *world_, hooks_));
+    timer_->drive = [this](ClockDrive &d) {
+        if (!session_ || gamemode_seen_ != (int)Phase::Battle) return false;
+        auto *eg = session_->system<EndgameSystem>();
+        auto *clock = session_->system<ClockSystem>();
+        return (!eg || !eg->over()) && clock && clock->drive(*session_, world_->sim_time(), d);
+    };
+    timer_->wish = [this](bool pause, float speed) {
+        auto *clock = session_ ? session_->system<ClockSystem>() : nullptr;
+        if (!clock) return;
+        PlayerWishMsg w;
+        w.want_pause = pause;
+        w.want_speed = speed;
+        clock->set_local_wish(w);
+    };
 }
 
 // The game starts a program. The host's menu starting a battle: the battle goes to every player in the menu first, and
 // the host's battle program starts once they all have it (or after [session] launch_wait seconds).
-void Runtime::on_program_start(const char *cl)
+// No battle starts while a player is not ready. The Skirmish screen's start is held before it gets here
+// (EngineMenu::hold_skirmish), the operation's map and the Missions screen take no clicks; one that comes through all the
+// same (a key) is only seen here, where the game stands still: it waits launch_wait seconds for READY, then goes back to the lobby instead.
+std::string Runtime::on_program_start(const char *cl)
 {
-    if (!session_ || !session_->is_host() || !lobby_ || !strstr(cl, "tacgame.progpack")) return;
+    if (!session_ || !session_->is_host() || !lobby_ || !strstr(cl, "tacgame.progpack")) return "";
+    auto *ops = session_->system<OperationSystem>();
+    const double wait = cfg_.get_float("session", "launch_wait", 30);
+    // a battle that comes straight out of an operation's turn: every player's "next turn" was his word for it
+    const bool from_turn = lobby_->state().mode == LobbyMode::Operation && ops->tags_pending();
+    auto blocker = [&]() { return ready_->start_blocker(*session_, !from_turn); };
+    if (!blocker().empty()) {
+        FL_INFO("lobby: the host starts a battle - %s", blocker().c_str());
+        lobby_->set_place(*session_, "The host wants to start the battle: press READY");
+        ops->set_paused(true);
+        for (double until = now_seconds() + wait; !blocker().empty() && now_seconds() < until; Sleep(5)) session_->update(now_seconds());
+        ops->set_paused(false);
+        std::string who = blocker();
+        if (!who.empty()) return back_to_lobby("The battle did not start. " + who);
+    }
     std::string line = cl;
     size_t a = line.find("tacgame.progpack,");
     std::string rest = a == std::string::npos ? "" : line.substr(a + 17);
@@ -557,13 +612,31 @@ void Runtime::on_program_start(const char *cl)
         if (c == std::string::npos) break;
         s = c + 1;
     }
+    const bool operation = lobby_->state().mode == LobbyMode::Operation;
+    if (from_turn) {
+        // the battle came before the turn's command tags went back: the map program after it does it
+        SetEnvironmentVariableA("FL_OP_STAGE", std::to_string((int)OpCarry::FixTags).c_str());
+        FL_INFO("operation: the battle starts before the command tags are back - they go back on the map after it");
+    }
     std::vector<u8> desc;
     if (items.empty() || items[0].find("..") != std::string::npos || !read_file(std::string(root_) + "\\" + items[0], desc)) {
         FL_WARN("lobby: the battle's description could not be read - the other players are not sent it");
-        return;
+        return "";
     }
     std::string of = battle_of_command_line(line), profile = items.size() > 2 ? items[2] : profile_id(root_);
     ExtrasPack extras = collect_extras(root_, profile, of);
+    // an operation's battle made while both sides were player-led (the turn being carried out): the host would command
+    // the other player's units too. Put right before this game's battle program reads it and the players are sent it.
+    if (operation) {
+        std::vector<u8> own = desc;
+        u32 squads = BattleFile::opponent_not_user(own);
+        if (squads && write_file(std::string(root_) + "\\" + items[0], own)) {
+            desc.swap(own);
+            FL_INFO("operation: %u squads of the other side were still under the host's command in the battle - put right", squads);
+        } else if (squads) {
+            FL_WARN("operation: the battle could not be put right - the host can command %u squads of the other side", squads);
+        }
+    }
     // a player asked for the side this battle does not give him: it is turned round before this game's battle program
     // reads it (the players get this one: versus, turned again on their side)
     if (lobby_->state().mode == LobbyMode::Skirmish && lobby_->side_wish()) {
@@ -589,11 +662,12 @@ void Runtime::on_program_start(const char *cl)
         lobby_->set_place(*session_, said);
         hub_.battle_starting(said);
     }
+    const int refused_before = lobby_->refused();
     lobby_->start_battle(*session_, desc, extras, of);
+    const int sent = (int)lobby_->waiting_for().size();
     // (inside the game's start of a program: only the network and the lobby work now - no operation saves or reloads)
-    auto *ops = session_->system<OperationSystem>();
     ops->set_paused(true);
-    double until = now_seconds() + cfg_.get_float("session", "launch_wait", 30);
+    double until = now_seconds() + wait;
     while (!lobby_->waiting_for().empty() && now_seconds() < until) {
         session_->update(now_seconds());
         Sleep(5);
@@ -601,13 +675,42 @@ void Runtime::on_program_start(const char *cl)
     ops->set_paused(false);
     for (int slot : lobby_->waiting_for()) FL_WARN("lobby: %s did not get the battle in time", session_->player_name(slot).c_str());
     session_->update(now_seconds());
+    if (sent > 0 && lobby_->refused() - refused_before >= sent)
+        return back_to_lobby(sent == 1 ? "The battle did not start: the other player's game could not prepare it."
+                                       : "The battle did not start: no other player's game could prepare it.");
+    save_players();
     SetEnvironmentVariableA("FL_SESSION_ROLE", "host");          // the battle program hosts too
+    return "";
+}
+
+// Instead of the battle program: the menus again, hosting as before, with the lobby up and the reason in it.
+std::string Runtime::back_to_lobby(const std::string &why)
+{
+    FL_WARN("lobby: %s - back to the lobby", why.c_str());
+    save_players();
+    SetEnvironmentVariableA("FL_SESSION_ROLE", "host");
+    SetEnvironmentVariableA("FL_FROM_BATTLE", "1");
+    SetEnvironmentVariableA("FL_LOBBY_NOTE", why.c_str());
+    return "\"" + std::string(root_) + "\\starter_x64.exe\"";
+}
+
+std::string Runtime::start_blocker() const
+{
+    return !battle() && session_ && session_->is_host() && ready_ ? ready_->start_blocker(*session_) : std::string();
+}
+
+void Runtime::save_players()
+{
+    if (!session_ || !session_->is_host() || !ready_) return;
+    std::string now = ready_->players_text(*session_);
+    if (now != env("FL_SESSION_PLAYERS")) SetEnvironmentVariableA("FL_SESSION_PLAYERS", now.empty() ? nullptr : now.c_str());
 }
 
 // ---------------------------------------------------------------- the overlay's actions
 void Runtime::host(LobbyMode mode, u16 port, const std::string &password)
 {
     close_session();
+    SetEnvironmentVariableA("FL_SESSION_PLAYERS", nullptr);      // a new game: nobody to wait for yet
     SetEnvironmentVariableA("FL_SESSION_ROLE", "host");
     SetEnvironmentVariableA("FL_SESSION_PORT", std::to_string(port).c_str());
     SetEnvironmentVariableA("FL_SESSION_PASSWORD", password.empty() ? nullptr : password.c_str());
@@ -921,6 +1024,10 @@ void Runtime::build_view(double now)
         v.can_choose = menu_->can_open_setup();
         LobbyMode m;
         if (hub_.setting_up() && setup_mode(hub_.screen(), m)) v.setup_banner = kWhat[(int)m % 3];
+        if (!start_wait_.empty())
+            v.setup_wait = menu_->start_asked() ? "You are ready: the battle starts with the other players. " + start_wait_
+                                                : (hold_missions_ ? "You can pick a mission once everyone is ready. "
+                                                                  : "The battle cannot start yet. ") + start_wait_;
     }
     v.steam = steam_ != nullptr;
     if (steam_ && ui_.screen() == Ui::Join) v.steam_hosts = steam_->hosts();
@@ -1008,6 +1115,7 @@ void Runtime::build_view(double now)
         if (lobby_) p.version = lobby_->version_of(e.slot);
         p.tag = e.slot == kHostSlot ? "host" : "";
         if (e.side) p.tag += std::string(p.tag.empty() ? "" : ", ") + side_name(e.side);
+        if (battle() && ready_ && ready_->done(e.slot)) p.tag += std::string(p.tag.empty() ? "" : ", ") + "ready";
         if (p.you) p.tag += std::string(p.tag.empty() ? "" : ", ") + "you";
         v.players.push_back(p);
     }
@@ -1018,11 +1126,25 @@ void Runtime::build_view(double now)
     if (chat_times_.size() > lines.size()) chat_times_.erase(chat_times_.begin(), chat_times_.begin() + (chat_times_.size() - lines.size()));
     for (size_t i = 0; i < lines.size(); i++) v.chat.push_back({ lines[i].name, lines[i].text, chat_times_[i] });
     // status
-    if (auto *ops = s.system<OperationSystem>()) v.status = ops->status();
+    auto *ops = s.system<OperationSystem>();
+    if (ops) v.status = ops->status();
+    if (battle() && ready_) {
+        std::string t = ready_->status(s);                        // deployment and the initial orders: who is waited for
+        if (!t.empty()) v.status = t;
+    } else if (!battle() && s.is_host()) {
+        if (hold_map_) v.status = (hold_missions_ ? "The mission list waits: " : "The turn's battles: ") + start_wait_;
+        else if (v.status.empty()) v.status = start_wait_;
+    } else if (!battle() && lobby_ && v.connected && !v.me_ready && !v.host_in_battle && (v.status.empty() || (ops && ops->viewing()))) {
+        v.status = "The host cannot start until you are ready: F9, then READY";
+    }
     if (v.status.empty() && !battle()) v.status = update_.notice();
     if (s.is_client() && !v.connected) v.status = v.connecting ? "Connecting to the host..." : "No answer from the host - trying again";
     else if (s.is_host() && lobby_ && !lobby_->waiting_for().empty()) v.status = "Sending the battle to the other players...";
-    if (auto *clock = s.system<ClockSystem>()) if (!clock->waiting_text().empty()) v.status = clock->waiting_text();
+    if (auto *clock = s.system<ClockSystem>()) {
+        std::string t = clock->waiting_text();
+        if (t.empty() && battle()) t = clock->status(s);
+        if (!t.empty()) v.status = t;
+    }
     v.net_detail = net_detail_lines(s);
     if (s.is_host()) {
         std::string ip = local_ip(), port = std::to_string(cfg_.get_int("session", "port", kDefaultPort));
@@ -1072,6 +1194,7 @@ void Runtime::frame()
     if (ground_) ground_->update();
     if (objects_) objects_->update();
     if (fires_) fires_->update();
+    if (timer_) timer_->update();
     // the layout on live units, once a battle has been under way a few seconds (units placed, the scene built)
     if (battle() && world_ && world_->in_battle()) {
         if (battle_since_ < 0) battle_since_ = now;
@@ -1081,6 +1204,19 @@ void Runtime::frame()
         }
     }
     if (session_) session_->update(now);
+    // the battle's phases, and a battle's start, wait for every player (sim/systems/ready_system.h)
+    if (session_ && ready_ && menu_ && battle()) {
+        ready_->set_gated(menu_->start_gated());
+        if (menu_->start_gated() && ready_->step_due(*session_, now)) menu_->step_phase();
+    }
+    start_wait_ = start_blocker();
+    // (a mission's start is only seen once the game has begun it and stands still: the screen waits before, not after)
+    hold_missions_ = !start_wait_.empty() && session_ && session_->is_host() && menu_ && !battle() &&
+                     setup_screen(menu_->state()) == SetupScreen::Missions;
+    hold_map_ = hold_missions_ || (!start_wait_.empty() && lobby_->state().mode == LobbyMode::Operation && operation_ &&
+                                   operation_->on_map() && operation_->battles_pending());
+    if (menu_ && !battle()) menu_->tick_start();
+    if (now >= next_players_) { next_players_ = now + 0.5; save_players(); }
     // the operation's state number outlives this program (a battle, a reload): the next one carries on from it
     if (session_ && session_->is_host() && !battle()) {
         u32 e = session_->system<OperationSystem>()->epoch();
@@ -1133,7 +1269,8 @@ void Runtime::frame()
     ui_.frame(in, now, view_, *this);
     OverlayInput::Policy p;
     p.block_all = ui_.blocks_input();
-    p.block_clicks = ui_.blocks_clicks() || (session_ && session_->system<OperationSystem>()->blocks_map());
+    p.block_clicks = ui_.blocks_clicks() || hold_map_ ||
+                     (session_ && session_->system<OperationSystem>()->blocks_map());
     // Enter opens the chat line, in the menus too (up to 0.5.1 only in a battle: on the skirmish screen or the operation's
     // map nobody could chat unless the lobby was open - "the chats are not visible")
     p.enter_is_ours = session_ && session_->connected();
@@ -1173,6 +1310,7 @@ void Runtime::phase(u32 gamemode)
     gamemode_seen_ = (int)gamemode;
     if (world_) world_->set_in_battle(true);
     if (session_ && session_->is_host()) session_->set_phase((Phase)gamemode);   // clients take the host's phase
+    if (battle() && ready_) ready_->engine_phase((int)gamemode);
 }
 
 void Runtime::stop()
@@ -1213,6 +1351,7 @@ void Runtime::stop()
     trenches_.reset();
     if (session_) if (auto *ss = session_->system<StatsSystem>()) ss->set_access(nullptr);
     statistics_.reset();
+    timer_.reset();
     if (session_) if (auto *os = session_->system<OperationSystem>()) os->set_access(nullptr);
     operation_.reset();
     menu_.reset();

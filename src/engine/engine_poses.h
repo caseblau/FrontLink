@@ -17,6 +17,7 @@
 #pragma once
 #include "abi.h"
 #include "gamedb.h"
+#include "manager_search.h"
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/pose.h"
@@ -48,8 +49,7 @@ private:
     EngineWorld &world_;
     HookManager &hooks_;
     bool anim_ok_ = false, guns_ok_ = false;
-    int tries_ = 0;
-    std::chrono::steady_clock::time_point next_try_;
+    ManagerSearch search_;
     char *mgr_ = nullptr;
     size_t records_ = 0, record_size_ = 0, handle_ = 0, dir8_ = 0, lie_ = 0, heading1_ = 0, heading2_ = 0;
     size_t weapons_ = 0, weapon_size_ = 0, weapon_angles_ = 0;

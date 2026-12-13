@@ -27,7 +27,7 @@ static const u32 kProtocolId = 0x4B4E4C46;        // "FLNK"
 static const u16 kProtocolVersion = 2;     // 2: the clock says whom the host waits for; MSG_STATE_SAME
 static const u16 kDefaultPort = 1943;
 
-enum class RejectReason : u8 { None = 0, Version, Build, Full, Password, Banned, Locked };
+enum class RejectReason : u8 { None = 0, Version, Build, Full, Password, Banned, Locked, Kicked };
 const char *reject_text(RejectReason r);
 // What a turned-away player is told: why, in words, and what to do about it. host_protocol: the host's network
 // version, as its answer said (0: it did not say)
@@ -83,7 +83,10 @@ public:
     void flush(double now);             // send every connection's packets
     bool send(int slot, u8 channel, u16 type, const std::vector<u8> &data);
     bool receive(int &slot, ReceivedMessage &msg);
+    // out of the game, and turned away for kKickedFor seconds: his game takes it for a lost connection and comes straight
+    // back - the refusal ends that. After it he may join again by himself.
     void kick(int slot);
+    static constexpr double kKickedFor = 30;
     // kicked, and turned away from now on: his player id and his address (its IP, any port; a Steam id)
     void ban(int slot);
     size_t banned() const { return banned_ids_.size(); }
@@ -120,6 +123,7 @@ private:
     int next_slot_scan_ = 0;
     bool locked_ = false;
     std::vector<u64> banned_ids_;
+    std::vector<std::pair<u64, double>> kicked_;        // player id, until when
     std::vector<Address> banned_addrs_;
     HostInfo game_;                      // mode, versus, in_battle, place
     double info_second_ = -1;

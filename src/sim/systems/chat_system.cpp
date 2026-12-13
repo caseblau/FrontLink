@@ -12,6 +12,14 @@ void ChatSystem::add_line(int from, const std::string &name, const std::string &
     FL_INFO("chat: <%s> %s", name.c_str(), text.c_str());
 }
 
+std::string shown_name(Session &s, int slot)
+{
+    if (slot != kHostSlot && !s.is_host())
+        if (auto *chat = s.system<ChatSystem>())
+            for (auto &e : chat->roster().players) if (e.slot == slot) return e.name;
+    return s.player_name(slot);
+}
+
 void ChatSystem::say(Session &s, const std::string &text)
 {
     if (text.empty()) return;

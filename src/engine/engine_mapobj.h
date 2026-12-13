@@ -14,6 +14,7 @@
 // Following: the hit is detoured and this game's own hits are dropped.
 #pragma once
 #include "gamedb.h"
+#include "manager_search.h"
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/mapobj.h"
@@ -40,8 +41,7 @@ private:
     const GameDb &db_;
     EngineWorld &world_;
     HookManager &hooks_;
-    int tries_ = 0;
-    double next_try_ = 0;
+    ManagerSearch search_;
     std::unordered_map<u64, u32> index_;   // (id, cell) -> index
     u32 index_n_ = 0;
     double index_at_ = -1;

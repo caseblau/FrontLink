@@ -30,4 +30,7 @@ private:
     double next_roster_ = 0;
 };
 
+// A player's name as this game knows it: the host's own list, or on a client the roster's.
+std::string shown_name(Session &s, int slot);
+
 }  // namespace fl

@@ -34,6 +34,9 @@ static IssueFn g_issue;
 static void *g_aim[4];
 static FireMissionFn g_fire_mission;
 
+typedef u64 (*SelectFn)(void *, EngList *, u64, u64, u64, char);
+static SelectFn g_select;
+
 static bool in_replay() { return Authority::injecting_depth() > 0; }
 
 // ---------------------------------------------------------------- hook entry points
@@ -81,6 +84,12 @@ static u32 fire_mission_hook(char *div, u32 squad, u64 flags, u32 kind, u32 roun
     return id;
 }
 
+static u64 select_hook(void *interf, EngList *units, u64 a, u64 b, u64 c, char d)
+{
+    if (g_self) g_self->own_only(units);
+    return g_select(interf, units, a, b, c, d);
+}
+
 // ---------------------------------------------------------------- setup
 EngineOrders::EngineOrders(const GameDb &db, EngineWorld &world, HookManager &hooks) : db_(db), world_(world), hooks_(hooks)
 {
@@ -118,6 +127,29 @@ void EngineOrders::install_issue()
     if (!interf_) { FL_WARN("orders: adv_interf is not this build's - orders stay in each game"); return; }
     if (Feature("orders", hooks_).detour("formation_issue", db_.code("formation_issue"), (void *)issue_hook, (void **)&g_issue).commit())
         issue_ = State::On;
+    if (Feature("selection", hooks_).detour("interf_set_selection", db_.code("interf_set_selection"), (void *)select_hook, (void **)&g_select).commit())
+        FL_INFO("orders: in versus only this player's own units can be selected");
+    else FL_WARN("orders: the interface's selection is not known in this build - in versus the other player's units can be selected");
+}
+
+// The stock game selects whatever is under the box and shows its state. In versus that would be the other player's units,
+// their plans and ammunition. A unit whose side is not known stays in the list.
+void EngineOrders::own_only(EngList *units)
+{
+    if (!session_ || !readable(units, sizeof *units)) return;
+    const Authority &auth = session_->authority();
+    if (!auth.versus || auth.phase == Phase::Over || !auth.side_of_unit) return;
+    auto mine = auth.side_of_slot.find(auth.local_slot);
+    if (mine == auth.side_of_slot.end() || !mine->second) return;
+    const u32 n = units->count;
+    if (!n || n > 4096 || !readable(units->data, (size_t)n * sizeof(Object *))) return;
+    u32 kept = 0;
+    for (u32 i = 0; i < n; i++) {
+        EntityKey k;
+        u32 side = world_.key_of(units->data[i], k) ? auth.side_of_unit(k) : 0;
+        if (!side || side == mine->second) units->data[kept++] = units->data[i];
+    }
+    if (kept != n) units->count = kept;
 }
 
 char *EngineOrders::formation()

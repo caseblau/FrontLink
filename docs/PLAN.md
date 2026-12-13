@@ -278,6 +278,59 @@ Second part of this round:
 26. **Fixed next: an empty setting with a note after it** (`upload_url =   ; the developer's report server`) was read
     as the note. So every report was also sent to a "server" named after that note. The zip was saved too, but the
     message said "Sending the report to the developer". Now the value is empty. A value that starts with `;` or `#` right after `=`, with no space between, is still a value.
+27. **Written, not tested yet: an operation's battle that starts before the command tags are back** (the test of
+    2026-12-11, 0.5.3). The turn is carried out with both sides player-led, and the battle began from the same map
+    program that had ended the turn, before the tags went back. So the host could command and see the other player's
+    units, and the player's game refused the battle ("cannot be started": nothing to turn round) and stayed on the map.
+    Now: the host's battle description is put right before his battle program reads it and the players get it
+    (`BattleFile::opponent_not_user`); `BattleFile::mirror` turns such a file round all the same; the stage goes
+    through the battle (`FL_OP_STAGE`), and the map program after it puts the tags back once its map is up, only in the
+    operation they belong to (`sidecar_op` note). The ceasefire offered at once was probably the same cause.
+    From the same test: the uncompressed save, the layout check's false alarm and the chat's name colours are item 30. When
+    the only other player's game cannot start the battle, the host is back in the lobby with the reason (item 28).
+28. **Written, not tested yet: nobody runs ahead** (`sim/systems/ready_system.*`). The host cannot start a battle, and
+    no game leaves deployment or the initial orders, until every player is ready. Up to 0.5.3 READY was only shown, and
+    each game's Start button was its own.
+    - *In a battle* Start marks the player as done. The host's game steps the phase when everyone is, the others follow.
+      Players still loading count too. A player whose connection is lost is waited for as long as his place is kept.
+    - *Skirmish:* the host's start is held on the screen and carried out once everyone has pressed READY.
+    - *Operation:* the map takes no clicks while the turn's battles wait for a READY. A battle that comes straight out of
+      a turn needs none: "next turn" was the player's word.
+    - *Mission:* the start is only seen when the game starts its battle program, so the game stands still for up to 30 s
+      (`launch_wait`), then the host is back in the lobby with the reason. The same when no player's game can prepare the
+      battle. So the Missions screen takes no clicks until everyone is ready (item 30). To find: the screen's own start,
+      to let the host browse meanwhile and hold only the start, as for a skirmish.
+    - To check in the real game: the three Start hooks on 26834468 (MiusPlayer's addresses), the held skirmish start, the
+      way back to the lobby (above all from an operation), and that the map's clicks come back.
+29. **Written, not tested yet: what was off without anyone noticing.**
+    - *Seven features never ran on the 2026 builds*, though their code and addresses were there: the shared end of a
+      battle, captured ground, the map's objects, fires, trenches and craters, battle statistics, animations (and gun
+      angles). `[layout.2026]` listed only the fields that had moved since 2024 and inherited nothing, so 64 were missing
+      and each feature switched itself off ("not known in this build", in every battle log up to 0.5.3). Now written out,
+      each checked against MiusPlayer; a test compares the layouts, and the log says *why* something is unknown.
+      **They run in the real game for the first time with this**, so the next battle test should look at each of them.
+    - The managers are looked for until they are there, not for ten seconds, and one whose battle is still being built
+      (no cells, sides or objects yet) is asked again instead of given up.
+    - *The battle clock* (`engine/engine_clock.*`): pause, speed and battle time shared on 2026 too - up to 0.5.3 each game
+      ran on its own time and the pause for a lost player did nothing. To check: the pause key with two players, the ESC
+      menu (it must not pause), x2, a slow PC, and that the timer is the game's own again after the end.
+    - *KICK in a battle*, from the players panel. A kicked game took it for a lost connection and was back within seconds,
+      from the lobby too: it is now turned away for 30 s, which ends its retries (`RejectReason::Kicked`).
+    - Not carried over from MiusPlayer: working up to a high speed slowly and holding it below 30 frames a second.
+30. **Written, not tested yet: the rest of the 2026-12-11 test.**
+    - *The chat that did not work.* A game joined in Steam opened the overlay a frame before its view had the session: the
+      player sat on HOST GAME, which has no chat, and Enter hosted a game of his own (his log: five lines said to nobody).
+      In a session those pages now give way to the lobby.
+    - *A player who left was waited for.* Over Steam the goodbye was thrown away by closing right after it: the host saw a
+      lost connection 8 s later and kept the place. The close now waits 120 ms.
+    - *Versus: only one's own units can be selected* (`interf_set_selection`, MiusPlayer's filter). Before, the other
+      player's units showed their state, plan and ammunition. Units of an unknown side stay selectable.
+    - *Files travel packed* (`core/pack.*`: Windows' MSZIP) to games that said they take it: operation saves, ground files,
+      recordings. To measure: how small a 20 MB save gets, and the hitch while it is packed.
+    - *Missions:* no clicks on the Missions screen until everyone is ready, instead of a game that stands still for 30 s.
+    - *The layout check* no longer judges by the stored inverse: on an unknown build it would have stopped FrontLink from
+      moving units for nothing. Names in the chat have their player's colour.
+
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in
   `.rdata` and sane counts.

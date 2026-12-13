@@ -12,7 +12,9 @@
 //      restarts once more on the clean save; the operation has moved on: a new epoch, a new copy for the other player.
 //      "Carried out" is read from the save: its turn number has gone up or its phase changed (looked at 6 s after the
 //      turn was ended, then every 2 s, for at most 90 s - MiusPlayer waited a fixed 6 s).
-//   Battles of the turn are started by the host as always; the lobby sends them to the other player's game.
+//   Battles of the turn are started by the host as always; the lobby sends them to the other player's game. A battle can
+//   start before the tags are back: its description is put right on its own (BattleFile::opponent_not_user), and the
+//   tags go back on the map after the battle (tags_pending).
 //
 // Each restart is a new process: what must carry over (the stage, the epoch) goes through OpCarry, which the engine
 // side keeps in environment variables, and the sidecar and what the other player knows through notes (files).
@@ -98,7 +100,11 @@ public:
     bool is_host() const { return host_; }
     void turn_ran();                                 // host: the game carries a turn out
     bool blocks_map() const;                         // the map must take no clicks now (moves travelling, a turn ending)
+    // host: the turn's command tags have not gone back yet. A battle starting now takes the program with it, so the
+    // program after the battle has to do it (OpCarry::FixTags)
+    bool tags_pending() const { return host_ && (stage_ == Stage::EndTurn || stage_ == Stage::FixTags); }
     std::string status() const;                      // for the overlay
+    bool viewing() const { return !host_ && map_view_; }   // the host fights the turn's battles: this map is to look at
     u32 epoch() const { return host_ ? epoch_ : map_epoch_; }
     const Stats &stats() const { return stats_; }
 

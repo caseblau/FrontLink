@@ -224,12 +224,7 @@ bool EngineMapObjects::ok() const { return g.orender != nullptr; }
 
 void EngineMapObjects::update()
 {
-    if (g.orender || tries_ >= 20) return;
-    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (tries_ && now < next_try_) return;
-    next_try_ = now + 0.5;
-    tries_++;
-    install();
+    if (!g.orender && search_.due()) install();
 }
 
 // Every object the pool's sample names carries the game's hit, this orender and its own index.
@@ -259,15 +254,18 @@ void EngineMapObjects::install()
                   f.state && f.strength && f.strength_blast && f.health0 && f.kind && f.destructible && f.blast_only && f.state < f.size;
     engine::ObjMan *om = world_.objman();
     Object *o = om && fields ? engine::find_object(om, "i_orender", "orender") : nullptr;
-    if (!o && fields && tries_ < 20) return;
-    tries_ = 20;
+    if (!o && fields) { search_.not_yet("objects: the map's objects"); return; }
     CodeSite vt = db_.code("orender_vtable"), hit = db_.code("orender_hit"), bounds = db_.code("orender_bounds");
     u32 n = 0, good = 0, checked = 0;
-    bool known = o && vt.address && (u8 *)o->vtbl == vt.address && hit.address && bounds.address &&
-                 pool_as_expected((char *)o, hit.address, n, good, checked);
+    bool known = o && vt.address && (u8 *)o->vtbl == vt.address && hit.address && bounds.address;
+    if (known) {
+        known = pool_as_expected((char *)o, hit.address, n, good, checked);
+        if (!known && !checked) { search_.not_yet("objects: the list of the map's objects"); return; }      // (the map is still loading)
+    }
+    search_.end();
     if (!known) {
-        FL_WARN("objects: the map's objects are not known in this build (%u of %u as expected) - each game works out its own",
-                good, checked);
+        FL_WARN("objects: the map's objects are not known in this build (%s; %u of %u as expected) - each game works out its own",
+                unknown_reason(fields, o, vt).c_str(), good, checked);
         return;
     }
     g.bounds = (Bounds)bounds.address;

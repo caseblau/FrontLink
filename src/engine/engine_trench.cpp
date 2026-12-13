@@ -225,7 +225,8 @@ EngineTrenches::EngineTrenches(const GameDb &db, EngineWorld &world, HookManager
     CodeSite dig = db_.code("trench_dig"), gen = db_.code("trench_gen"), crater = db_.code("trench_crater");
     g.pack_vtable = db_.code("trench_pack_vtable").address;
     if (!fields || !dig.address || !gen.address || !crater.address || !g.pack_vtable) {
-        FL_WARN("trench: the trench manager is not known in this build - each game digs and makes its craters itself");
+        FL_WARN("trench: the trench manager is not known in this build (%s) - each game digs and makes its craters itself",
+                fields ? "some of its code is not as expected" : "fields missing in the database");
         return;
     }
     // (installed now: what is pressed into the ground while the battle is built is seen too)

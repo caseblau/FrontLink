@@ -25,8 +25,6 @@ bool EngineWorld::attach(engine::ObjMan *om)
     off_ang_ = db_.field("unit.ang");
     off_objects_ = db_.field("objman.objects");
     off_count_ = db_.field("objman.count");
-    off_timer_speed_ = db_.has_field("ctrltimer.speed") ? db_.field("ctrltimer.speed") : 0;
-    off_timer_pause_ = db_.has_field("ctrltimer.pause") ? db_.field("ctrltimer.pause") : 0;
     // descriptions (shots, hits): optional - what needs them stays off without
     if (db_.has_field("objman.slot_desc_id") && db_.has_field("objman.slot_desc_ptr")) {
         slot_desc_id_ = (int)db_.field("objman.slot_desc_id");
@@ -245,7 +243,6 @@ void EngineWorld::refresh()
             units_[k] = all[i];
             keys_[all[i]] = k;
         }
-        if (all[i] && !ctrltimer_ && all[i]->iface && !strcmp(all[i]->iface, "i_ctrltimer")) ctrltimer_ = all[i];
     }
     indexed_count_ = count;
 }
@@ -372,14 +369,6 @@ bool EngineWorld::check_layout_now(bool guard)
                 v.text.c_str());
     }
     return true;
-}
-
-void EngineWorld::set_time_scale(float scale, bool paused)
-{
-    if (!ctrltimer_ || !off_timer_speed_) return;
-    char *ct = (char *)ctrltimer_;
-    *(float *)(ct + off_timer_speed_) = scale;
-    if (off_timer_pause_) ct[off_timer_pause_] = paused ? 1 : 0;
 }
 
 }  // namespace fl

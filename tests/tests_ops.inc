@@ -367,6 +367,74 @@ static void test_operation_turn()
            (unsigned)ho->stats().merge_orders, (unsigned)ho->stats().merge_cells);
 }
 
+// The turn's battle starts before the command tags are back: the program after the battle puts them back, once its map is
+// up, and only in the operation they belong to.
+static void test_operation_battle_before_tags()
+{
+    printf("operation: a battle before the command tags are back - they go back on the map after it\n");
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    std::vector<u8> op = sample_operation(1), copy = op, led = op;
+    opsave::Sidecar side;
+    CHECK(opsave::mirror(copy, side) && opsave::all_player_led(led) > 0 && op_get(led, "bg_s1", "ai") == opsave::kUser);
+    int made = 0;
+    // a program of the host's, started with `stage`
+    auto program = [&](FakeOpAccess &a, MockWorld &w, OpCarry::Stage stage) {
+        std::unique_ptr<Session> s(ops_session(net.make(10 + made++, lc), &w, Role::Host, 0));
+        OperationSystem *o = s->system<OperationSystem>();
+        a.sys = o;
+        a.current = led;
+        a.notes["sidecar"] = side.text();
+        if (!a.notes.count("sidecar_op")) a.notes["sidecar_op"] = opsave::operation_name(op);
+        o->set_access(&a);
+        s->system<LobbySystem>()->set_mode(*s, LobbyMode::Operation);
+        OpCarry c;
+        c.stage = stage;
+        c.epoch = 2;
+        o->resume(c);
+        return s;
+    };
+    auto run = [&](Session &s, double seconds) {
+        for (double t = 0; t < seconds; t += 1.0 / 60) {
+            g_now += 1.0 / 60;
+            s.update(g_now);
+        }
+    };
+    {   // the turn is ended and its battle starts at once: the tags are still to go back
+        MockWorld w(true);
+        FakeOpAccess a;
+        std::unique_ptr<Session> s = program(a, w, OpCarry::EndTurn);
+        run(*s, 5);
+        CHECK(a.end_turns == 1 && a.reloads.empty() && a.sys->tags_pending());
+    }
+    {   // after the battle: the main menu or a loading screen first (no save, its clicks are its own), then the map
+        MockWorld w(true);
+        FakeOpAccess a;
+        a.map = false;
+        std::unique_ptr<Session> s = program(a, w, OpCarry::FixTags);
+        run(*s, 8);
+        CHECK(a.saves == 0 && a.reloads.empty() && a.sys->tags_pending() && !a.sys->blocks_map());
+        a.map = true;
+        run(*s, 3);
+        CHECK(a.saves == 0 && a.reloads.empty() && a.sys->blocks_map());        // the map is still being set up
+        run(*s, 3);
+        CHECK(a.reloads.size() == 1 && !a.sys->tags_pending() && a.note("sidecar").empty() && a.note("sidecar_op").empty());
+        if (a.reloads.size() == 1) {
+            CHECK(op_get(a.reloads[0].bytes, "bg_s1", "ai") == kEN1 && op_get(a.reloads[0].bytes, "bg_g1", "ai") == opsave::kUser);
+            CHECK(a.reloads[0].carry.stage == OpCarry::None && a.reloads[0].carry.epoch == 2);
+        }
+    }
+    {   // another operation opened instead: its save is left alone
+        MockWorld w(true);
+        FakeOpAccess a;
+        a.notes["sidecar_op"] = "09_12_kolomak_rus";
+        std::unique_ptr<Session> s = program(a, w, OpCarry::FixTags);
+        run(*s, 12);
+        CHECK(a.reloads.empty() && !a.sys->tags_pending() && !a.note("sidecar").empty());
+    }
+}
+
 // The host's skirmish options from the lobby, into the profile's Skirmish setup (ccombat.cfgpack) for the screen to read.
 static void test_skirmish_choice()
 {
@@ -472,6 +540,13 @@ static void test_layout_check()
     for (int c = 0; c < 3; c++) { m.rot[2][c] = -m.rot[2][c]; m.inv[c][2] = -m.inv[c][2]; }
     std::vector<LayoutSample> mirrored(10, m);
     CHECK(!check_layout(mirrored).ok);
+    // what stands at the inverse is counted only: the real game keeps something else there (62 of 64 units, a known build)
+    std::vector<LayoutSample> other;
+    for (size_t i = 0; i < units.size(); i++) {
+        other.push_back(read(units[i], 0, true));
+        other.back().inv[0][0] += 3;
+    }
+    CHECK(check_layout(other).ok && check_layout(other).bad_inv == 40);
 }
 // frontlink.ini: an empty value with a note after it is empty (upload_url was read as its own note)
 static void test_config_empty_values()

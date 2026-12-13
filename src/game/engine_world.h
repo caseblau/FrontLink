@@ -24,7 +24,8 @@ public:
     bool read_transform(EntityKey key, Transform &out) override;
     bool write_transform(EntityKey key, const Transform &t) override;
     double sim_time() const override { return sim_ms_ / 1000.0; }
-    void set_time_scale(float scale, bool paused) override;
+    void set_time_scale(float, bool) override {}          // (engine_clock.h does it, at the game's own timer)
+    bool set_sim_time(double t) override { sim_ms_ = (u64)(t * 1000.0 + 0.5); return true; }
     u32 user_side() const override { return battle_.user_side; }
     u32 enemy_side() const override { return battle_.enemy_side; }
     u32 unit_side(EntityKey key) const override { return battle_.side_of(key); }
@@ -72,11 +73,9 @@ private:
     bool ready_ = false, in_battle_ = false;
     u64 sim_ms_ = 0;
     size_t off_rot_ = 0, off_inv_ = 0, off_pos_ = 0, off_lin_ = 0, off_ang_ = 0, off_objects_ = 0, off_count_ = 0;
-    size_t off_timer_speed_ = 0, off_timer_pause_ = 0;
     int slot_desc_id_ = -1, slot_desc_ptr_ = -1;
     size_t off_desc_rows_ = 0, off_desc_count_ = 0, off_ammo_code_ = 0;
     size_t off_life_ = 0, off_parts_ = 0, off_parts_count_ = 0, off_places_ = 0, off_places_count_ = 0;
-    engine::Object *ctrltimer_ = nullptr;
     std::unordered_map<EntityKey, engine::Object *> units_;
     std::unordered_map<const void *, EntityKey> keys_;
     u32 indexed_count_ = 0;

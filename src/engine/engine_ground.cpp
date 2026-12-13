@@ -109,12 +109,7 @@ bool EngineGround::ok() const { return g.tm != nullptr; }
 
 void EngineGround::update()
 {
-    if (g.tm || tries_ >= 20) return;
-    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (tries_ && now < next_try_) return;
-    next_try_ = now + 0.5;
-    tries_++;
-    install();
+    if (!g.tm && search_.due()) install();
 }
 
 void EngineGround::install()
@@ -122,8 +117,7 @@ void EngineGround::install()
     bool fields = g.cells && g.cell_count && g.changes && g.size && g.owner && g.timer && g.side && g.unit && g.unit + 8 <= g.size;
     engine::ObjMan *om = world_.objman();
     Object *tm = om && fields ? engine::find_object(om, "i_trigman", "trigman") : nullptr;
-    if (!tm && fields && tries_ < 20) return;
-    tries_ = 20;
+    if (!tm && fields) { search_.not_yet("ground: the trigger manager"); return; }
     CodeSite vt = db_.code("trigman_vtable"), capture = db_.code("trigman_capture");
     bool known = tm && vt.address && (u8 *)tm->vtbl == vt.address && capture.address && readable(tm, g.changes + 4);
     u32 n = 0;
@@ -131,9 +125,12 @@ void EngineGround::install()
         g.tm = tm;
         known = cell_table(n) != nullptr;
         g.tm = nullptr;
+        if (!known) { search_.not_yet("ground: the map's cells"); return; }              // (the battle is still being built)
     }
+    search_.end();
     if (!known) {
-        FL_WARN("ground: the trigger manager's cells are not known in this build - each game takes its own ground");
+        FL_WARN("ground: the trigger manager's cells are not known in this build (%s) - each game takes its own ground",
+                unknown_reason(fields, tm, vt).c_str());
         return;
     }
     if (!Feature("ground", hooks_).detour("trigman_capture", capture, (void *)capture_hook, (void **)&g.capture).commit()) {

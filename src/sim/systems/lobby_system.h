@@ -44,6 +44,8 @@ public:
     void start_battle(Session &s, std::vector<u8> desc, const ExtrasPack &extras, const std::string &battle_of);
     std::vector<int> waiting_for() const;          // players sent the battle who have not said they start it
     int refused() const { return refused_; }
+    bool in_menu(int slot) const { return in_menu_.count(slot) > 0; }         // connected, and its game is in the menus
+    bool cannot_start(int slot) const { return cannot_.count(slot) > 0; }     // its game could not start this battle
 
     // the side the first player who asked for one wants in a skirmish (slot kNoSlot), or this player's (0: none); and
     // who asked (kNoSlot: nobody). See turn_for_side (lobby.h).
@@ -84,7 +86,7 @@ private:
     ExtrasPack extras_;
     std::string battle_of_;
     bool have_battle_ = false;
-    std::set<int> in_menu_, waiting_;
+    std::set<int> in_menu_, waiting_, cannot_;
     std::map<int, bool> wish_seen_;
     int refused_ = 0;
     std::map<int, u32> side_wish_;                 // slot -> the side the player asks for

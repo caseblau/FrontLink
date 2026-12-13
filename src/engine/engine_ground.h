@@ -11,6 +11,7 @@
 // cell); otherwise the cell's own capture starts over and nothing changes hands.
 #pragma once
 #include "gamedb.h"
+#include "manager_search.h"
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/ground.h"
@@ -33,8 +34,7 @@ private:
     const GameDb &db_;
     EngineWorld &world_;
     HookManager &hooks_;
-    int tries_ = 0;
-    double next_try_ = 0;
+    ManagerSearch search_;
 };
 
 }  // namespace fl

@@ -42,6 +42,7 @@
 #include "../src/core/clock.h"
 #include "../src/core/recorder.h"
 #include "../src/core/zip.h"
+#include "../src/core/pack.h"
 #include "../src/sim/report.h"
 #include "../src/sim/systems/report_system.h"
 #include "../src/net/quant.h"
@@ -56,6 +57,7 @@
 #include "../src/ui/game_font.h"
 #include "../src/sim/systems/chat_system.h"
 #include "../src/sim/systems/clock_system.h"
+#include "../src/sim/systems/ready_system.h"
 #include "../src/sim/systems/file_transfer.h"
 #include "../src/sim/systems/transform_system.h"
 #include <cmath>
@@ -136,6 +138,8 @@ public:
     }
     double sim_time() const override { return t; }
     void set_time_scale(float s, bool p) override { scale = s; paused = p; }
+    bool takes_time = false;                    // a client's world that can take the host's battle time over
+    bool set_sim_time(double v) override { if (takes_time) t = v; return takes_time; }
     u32 user_side() const override { return user; }
     u32 enemy_side() const override { return enemy; }
     // squads of 32: even squads German, odd ones Soviet
@@ -864,6 +868,15 @@ static void test_battle_file()
     CHECK(mb.units[make_key(ENTITY_SOLDIER, 0x41)].tag == kTagUser && mb.units[make_key(ENTITY_SOLDIER, 0x21)].tag == kTagEnemy);
     CHECK(mb.side_of(make_key(ENTITY_SOLDIER, 0x41)) == kSideSoviets);   // ids and sides do not move
 
+    // an operation's battle made before the command tags went back: 'USER' on both sides. Put right for the host, and
+    // turned round for the other player it is the same as from a right one (it could not be turned round at all)
+    std::vector<u8> both = make_battle_file({ { 0x20, { kSideGermans, kTagUser } }, { 0x40, { kSideSoviets, kTagUser } } },
+                                            { "i_techn:tec_00000020", "i_human:hum_00000021", "i_human:hum_00000041" });
+    std::vector<u8> both_mirrored = both, right = both;
+    CHECK(BattleFile::mirror(both_mirrored) && both_mirrored == mirrored);
+    CHECK(BattleFile::opponent_not_user(right) == 1 && right == file);
+    CHECK(BattleFile::opponent_not_user(right) == 0 && right == file);       // a right one stays as it is
+
     // cut short, or with offsets pointing anywhere: refused or partial, never a crash
     std::mt19937 rng(3);
     for (int i = 0; i < 300; i++) {
@@ -872,6 +885,7 @@ static void test_battle_file()
         for (int k = 0; k < 8 && !junk.empty(); k++) junk[rng() % junk.size()] = (u8)rng();
         BattleFile j;
         j.parse(junk);
+        BattleFile::opponent_not_user(junk);
     }
     CHECK(true);
 }
@@ -3854,6 +3868,9 @@ static void test_stats_session()
 
 #include "tests_steam.inc"
 #include "tests_lobby.inc"
+#include "tests_ready.inc"
+#include "tests_clock.inc"
+#include "tests_packed.inc"
 #include "tests_join.inc"
 #include "tests_report.inc"
 #include "tests_setup.inc"
@@ -3914,9 +3931,19 @@ int main()
     test_steam();
     test_lobby();
     test_lobby_sides();
+    test_phases_wait();
+    test_battle_start_waits();
+    test_shared_clock();
+    test_slow_game();
+    test_host_lost_clock();
+    test_kick();
+    test_layouts_complete();
+    test_packed_files();
+    test_steam_join_page();
     test_overlay_ui();
     test_opsave();
     test_operation_turn();
+    test_operation_battle_before_tags();
     test_review_fixes();
     test_keep_deployment();
     test_patterns();

@@ -1,14 +1,19 @@
 #include "steam.h"
 #include "../core/log.h"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 
 namespace fl {
 
 // ---------------------------------------------------------------- SteamTransport
 SteamTransport::~SteamTransport()
 {
+    // Closing throws away what is still on its way out: the goodbye was lost, and the other game waited 8 s for an answer
+    // and then kept the place for a player who had left.
+    if (!peers_.empty()) std::this_thread::sleep_for(std::chrono::milliseconds(120));
     for (u64 p : peers_) steam_->close(p);
 }
 

@@ -165,17 +165,22 @@ bool GameLauncher::start_battle(const BattleStart &b, std::string &error)
 namespace {
 BOOL(WINAPI *g_create)(LPCSTR, LPSTR, LPSECURITY_ATTRIBUTES, LPSECURITY_ATTRIBUTES, BOOL, DWORD, LPVOID, LPCSTR,
                        LPSTARTUPINFOA, LPPROCESS_INFORMATION);
-std::function<void(const char *)> g_before;
+std::function<std::string(const char *)> g_before;
 
 BOOL WINAPI create_hook(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES pa, LPSECURITY_ATTRIBUTES ta, BOOL inherit, DWORD flags,
                         LPVOID env, LPCSTR dir, LPSTARTUPINFOA si, LPPROCESS_INFORMATION pi)
 {
-    if (g_before && cmd) g_before(cmd);
+    std::string instead = g_before && cmd ? g_before(cmd) : std::string();
+    if (!instead.empty()) {
+        std::vector<char> own(instead.begin(), instead.end());       // (CreateProcessA may write into it)
+        own.push_back(0);
+        return g_create(nullptr, own.data(), pa, ta, inherit, flags, env, dir, si, pi);
+    }
     return g_create(app, cmd, pa, ta, inherit, flags, env, dir, si, pi);
 }
 }  // namespace
 
-bool hook_program_start(HookManager &hooks, std::function<void(const char *)> before)
+bool hook_program_start(HookManager &hooks, std::function<std::string(const char *)> before)
 {
     HMODULE shell = GetModuleHandleA("base_shell.codelib");
     if (!shell) return false;

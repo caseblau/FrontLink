@@ -37,6 +37,10 @@ enum MsgType : u16 {
 
     MSG_CLOCK = 32,             // host -> all, CH_LATEST: the battle clock
     MSG_PLAYER_WISH = 33,       // client -> host, CH_LATEST: ready / pause / speed the player asks for
+    MSG_PHASE_READY = 35,       // client -> host, CH_EVENTS: the phases its player is through (ready_system.h); older hosts ignore it
+    MSG_PHASE_WAIT = 36,        // host -> all, CH_EVENTS: who deployment / the initial orders wait for
+    MSG_PLAYER_TIME = 37,       // client -> host, CH_LATEST: the battle time its game is at (the host waits for a slower PC)
+    MSG_CLOCK_WISHES = 38,      // host -> all, CH_EVENTS: who asks for a pause or another speed
     MSG_SIDE_NUMBERS = 34,      // CH_LATEST: versus sides' forces as the games that command them count them (endgame.h)
 
     MSG_ENTITY_MANIFEST = 64,   // host -> client, CH_BULK: the units, in the order the index numbers below refer to
@@ -67,6 +71,8 @@ enum MsgType : u16 {
 
     MSG_FILE_BEGIN = 192,       // CH_BULK: a file transfer starts
     MSG_FILE_CHUNK = 193,       // CH_BULK
+    MSG_FILE_TAKES = 194,       // both ways, CH_EVENTS, on joining: this game takes packed files; older games ignore it
+    MSG_FILE_BEGIN_PACKED = 195,   // CH_BULK: as MSG_FILE_BEGIN, the chunks are the packed file (core/pack.h)
 };
 
 // ---------------------------------------------------------------- session
@@ -135,7 +141,7 @@ struct ClockMsg {
 };
 
 struct PlayerWishMsg {
-    u8 ready_phase = 0;         // the phase this player has pressed Start in (deployment / initial orders done)
+    u8 ready_phase = 0;         // not used: MSG_PHASE_READY says it (kept for the message's layout)
     bool want_pause = false;
     float want_speed = 1;
     template <class S> bool serialize(S &s)
@@ -145,6 +151,24 @@ struct PlayerWishMsg {
         FL_SER(s.qfloat(want_speed, 0, 8, 0.01f));
         return true;
     }
+};
+
+struct PlayerTimeMsg {
+    u32 ms = 0;
+    template <class S> bool serialize(S &s) { FL_SER(s.u32_(ms)); return true; }
+};
+
+// bit per slot (slot 0: the host)
+struct ClockWishesMsg {
+    u64 players = 0, pausing = 0, speeding = 0;     // in the battle; asking for a pause; asking for another speed
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.u64_(players));
+        FL_SER(s.u64_(pausing));
+        FL_SER(s.u64_(speeding));
+        return true;
+    }
+    bool operator==(const ClockWishesMsg &o) const { return players == o.players && pausing == o.pausing && speeding == o.speeding; }
 };
 
 // ---------------------------------------------------------------- units

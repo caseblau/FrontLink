@@ -39,6 +39,7 @@ const char *reject_text(RejectReason r)
     case RejectReason::Password: return "wrong password";
     case RejectReason::Banned: return "not allowed";
     case RejectReason::Locked: return "the host has closed the game to new players";
+    case RejectReason::Kicked: return "the host has taken this player out of the game";
     default: return "no reason";
     }
 }
@@ -58,6 +59,7 @@ std::string reject_advice(RejectReason r, u16 host_protocol)
     case RejectReason::Password: return "Wrong password.";
     case RejectReason::Banned: return "The host does not let you join this game.";
     case RejectReason::Locked: return "The host has closed this game to new players.";
+    case RejectReason::Kicked: return "The host has taken you out of the game. You can join again in half a minute.";
     default: return "The host turned you away.";
     }
 }
@@ -336,6 +338,7 @@ void NetServer::handle(const Address &from, const u8 *data, size_t size, double 
         if (cfg_.build_hash && build != cfg_.build_hash) return reply_reject(RejectReason::Build);
         if (!cfg_.password.empty() && proof != password_proof(cfg_.password, ck)) return reply_reject(RejectReason::Password);
         if (is_banned(from, player_id)) return reply_reject(RejectReason::Banned);
+        for (const auto &k : kicked_) if (k.first == player_id && now < k.second) return reply_reject(RejectReason::Kicked);
 
         // the same response again (the client resends until it hears Accept): answer again, change nothing
         int slot = -1;
@@ -454,7 +457,11 @@ void NetServer::drop(int slot, const char *why, bool notify_peer)
 
 void NetServer::kick(int slot)
 {
-    if (slot >= 1 && slot <= (int)peers_.size() && peers_[slot - 1].used) drop(slot, "kicked", true);
+    if (slot < 1 || slot > (int)peers_.size() || !peers_[slot - 1].used) return;
+    const u64 id = peers_[slot - 1].player_id;
+    for (size_t i = kicked_.size(); i-- > 0;) if (kicked_[i].first == id || now_ >= kicked_[i].second) kicked_.erase(kicked_.begin() + i);
+    kicked_.push_back({ id, now_ + kKickedFor });
+    drop(slot, "kicked", true);
 }
 
 void NetServer::shutdown()

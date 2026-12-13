@@ -36,8 +36,9 @@ private:
     bool started_ = false;
 };
 
-// base_shell's CreateProcessA: `before` sees the command line of every program the game starts (on the game's thread)
-bool hook_program_start(HookManager &hooks, std::function<void(const char *command_line)> before);
+// base_shell's CreateProcessA: `before` sees the command line of every program the game starts (on the game's thread);
+// what it returns, when not empty, is started instead
+bool hook_program_start(HookManager &hooks, std::function<std::string(const char *command_line)> before);
 void unhook_program_start();
 
 }  // namespace fl

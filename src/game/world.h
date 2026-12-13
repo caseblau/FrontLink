@@ -47,8 +47,11 @@ public:
     // and the soldier's own update (his death or wound the step after it drops) go by it alone.
     virtual bool read_condition(EntityKey, float & /*out*/) { return false; }
     virtual bool write_condition(EntityKey, float) { return false; }
-    // clock control: the host's clock decides, a client follows (catching up a little faster or slower)
+    // clock control: the host's clock decides, a client follows (catching up a little faster or slower). Set before each
+    // simulation step; the real engine asks ClockSystem::drive itself, every frame (a paused battle has no steps)
     virtual void set_time_scale(float scale, bool paused) = 0;
+    // a client far from the host's battle time takes it over; false: not possible here
+    virtual bool set_sim_time(double /*seconds*/) { return false; }
 };
 
 }  // namespace fl

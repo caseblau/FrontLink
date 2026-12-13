@@ -93,12 +93,7 @@ bool EngineFires::ok() const { return g.manager != nullptr; }
 
 void EngineFires::update()
 {
-    if (g.manager || tries_ >= 20) return;
-    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (tries_ && now < next_try_) return;
-    next_try_ = now + 0.5;
-    tries_++;
-    install();
+    if (!g.manager && search_.due()) install();
 }
 
 void EngineFires::install()
@@ -107,11 +102,11 @@ void EngineFires::install()
                   db_.has_field("fire.slot_start");
     engine::ObjMan *om = world_.objman();
     Object *fm = om && fields ? engine::find_object(om, "i_fireman", "fireman") : nullptr;
-    if (!fm && fields && tries_ < 20) return;
-    tries_ = 20;
+    if (!fm && fields) { search_.not_yet("fires: the fire manager"); return; }
+    search_.end();
     CodeSite vt = db_.code("fireman_vtable"), fn = db_.code("fireman_start");
     if (!fm || !vt.address || (u8 *)fm->vtbl != vt.address || !fn.address) {
-        FL_WARN("fires: the fire manager is not known in this build - each game burns its own fires");
+        FL_WARN("fires: the fire manager is not known in this build (%s) - each game burns its own fires", unknown_reason(fields, fm, vt).c_str());
         return;
     }
     if (!Feature("fires", hooks_).vtable("fireman_start", fm->vtbl, (int)db_.field("fire.slot_start"), fn.address,

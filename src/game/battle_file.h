@@ -44,6 +44,11 @@ public:
     // the two side fields change places. Unit and squad ids stay, so both games name every object alike.
     static bool mirror(std::vector<u8> &bytes);
 
+    // An operation's turn is carried out with both sides player-led (opsave::all_player_led). A battle made before the
+    // tags went back has the opponent's squads under 'USER' too: this file's player would command both sides. They become
+    // 'ENEM'. Returns how many squads that were (0: nothing changed).
+    static u32 opponent_not_user(std::vector<u8> &bytes);
+
     // A number field of a struct node in any AZCF file (the profile's ccombat.cfgpack: "i_opgame:opgame", "hour"):
     // false when the node, the field or a number there is missing.
     static bool get_number(const std::vector<u8> &bytes, const char *node, const char *field, u32 &out);

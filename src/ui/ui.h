@@ -94,6 +94,7 @@ struct UiView {
     // setting the battle up (sim/battle_setup.h)
     bool can_choose = false;         // host: CHOOSE THE BATTLE can open the game's screen for the game type
     std::string setup_banner;        // host on one of those screens: "Setting up a skirmish for the lobby"
+    std::string setup_wait;          // ...and who the battle waits for ("": it may start)
     // a player's side in a skirmish (sim/lobby.h turn_for_side)
     std::string my_side;             // player: "As set up", "Germans", "Soviets" ("": no choice here - not a skirmish)
     std::string side_note;           // what the choice does now (host and player)

@@ -194,12 +194,7 @@ void EngineEndgame::set_manual(bool on) { g.manual = on; }
 
 void EngineEndgame::update()
 {
-    if (g.tm || tries_ >= 20) return;
-    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (tries_ && now < next_try_) return;
-    next_try_ = now + 0.5;
-    tries_++;
-    install();
+    if (!g.tm && search_.due()) install();
 }
 
 void EngineEndgame::install()
@@ -208,8 +203,7 @@ void EngineEndgame::install()
                   g.won && g.done && g.trig_side && g.trig_flag && g.truce_countdown && g.size;
     engine::ObjMan *om = world_.objman();
     Object *tm = om && fields ? engine::find_object(om, "i_trigman", "trigman") : nullptr;
-    if (!tm && fields && tries_ < 20) return;
-    tries_ = 20;
+    if (!tm && fields) { search_.not_yet("endgame: the trigger manager"); return; }
     CodeSite vt = db_.code("trigman_vtable"), evaluate = db_.code("trigman_evaluate"), end = db_.code("trigman_end");
     CodeSite sums = db_.code("trigman_sums");
     void *fn_ai = db_.code("trigman_ai_truce").address, *fn_user = db_.code("trigman_user_truce").address;
@@ -223,9 +217,11 @@ void EngineEndgame::install()
         g.tm = tm;                                 // (sides() reads through it)
         known = sides() != nullptr;
         g.tm = nullptr;
+        if (!known) { search_.not_yet("endgame: the two sides' numbers"); return; }     // (the battle is still being built)
     }
+    search_.end();
     if (!known) {
-        FL_WARN("endgame: the trigger manager is not known in this build - each game ends its own battle");
+        FL_WARN("endgame: the trigger manager is not known in this build (%s) - each game ends its own battle", unknown_reason(fields, tm, vt).c_str());
         return;
     }
     void **v = tm->vtbl;

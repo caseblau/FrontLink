@@ -249,20 +249,11 @@ EngineSight::~EngineSight()
 
 bool EngineSight::ok() const { return g.vm != nullptr; }
 
-static double seconds_now()
-{
-    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
 
-// The manager may come after the battle's objects: looked for again twice a second until it is there (for 20 tries).
+// The manager may come after the battle's objects: looked for until it is there (manager_search.h).
 void EngineSight::update()
 {
-    if (g.vm || tries_ >= 20) return;
-    double now = seconds_now();
-    if (tries_ && now < next_try_) return;
-    next_try_ = now + 0.5;
-    tries_++;
-    install();
+    if (!g.vm && search_.due()) install();
 }
 
 void EngineSight::install()
@@ -271,8 +262,8 @@ void EngineSight::install()
                   g.timer && g.side_list && g.sel_list;
     engine::ObjMan *om = world_.objman();
     Object *vm = om && fields ? engine::find_object(om, "i_visman", "visman") : nullptr;
-    if (!vm && fields && tries_ < 20) return;
-    tries_ = 20;
+    if (!vm && fields) { search_.not_yet("sight: the visibility manager"); return; }
+    search_.end();
     CodeSite vt = db_.code("visman_vtable"), tick = db_.code("visman_tick");
     bool known = vm && vt.address && (u8 *)vm->vtbl == vt.address && tick.address;
     CodeSite step;
@@ -289,7 +280,7 @@ void EngineSight::install()
                 *g.shorter == 2.0f && *g.longer == 10.0f;
     }
     if (!known) {
-        FL_WARN("sight: the visibility manager is not known in this build - each game spots the enemy itself");
+        FL_WARN("sight: the visibility manager is not known in this build (%s) - each game spots the enemy itself", unknown_reason(fields, vm, vt).c_str());
         return;
     }
     Feature f("sight", hooks_);

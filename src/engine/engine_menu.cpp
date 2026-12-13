@@ -11,13 +11,47 @@ using namespace engine;
 namespace {
 
 void (*g_box_result)(Object *, int, u64, u64);
+u64 (*g_start_action)(Object *, u64, u64, u64);
+void (*g_start_key)(Object *, u64, const char *);
+u64 (*g_skirmish)(void *, u64, u64, u64);
 size_t g_box;
+EngineMenu *g_menu;
+bool g_start_on;                     // every way into the Start button is hooked (a half-gated one would let a player skip)
+
+// Start pressed while the battle waits for every player: his mark, not the game's
+bool taken() { return g_start_on && g_menu && g_menu->gate().press && g_menu->gate().press(); }
+int phase_now() { return g_menu && g_menu->gate().phase ? g_menu->gate().phase() : -1; }
+
+u64 start_action_hook(Object *ui, u64 a, u64 b, u64 c)
+{
+    if (taken()) return 0;
+    return g_start_action(ui, a, b, c);
+}
+
+// In deployment this opens the box "end deployment?", answered below; in the initial orders it starts the battle. The
+// engine acts when the button is let go (the event's value below 0).
+void start_key_hook(Object *ui, u64 b, const char *event)
+{
+    if (phase_now() == 1 && readable(event, 0x10) && *(const float *)(event + 8) < 0 && taken()) return;
+    g_start_key(ui, b, event);
+}
+
+// the Skirmish screen's entry: opens the screen, and starts its battle when it is up
+u64 skirmish_hook(void *controller, u64 a, u64 b, u64 d)
+{
+    if (g_menu && g_menu->hold_skirmish(controller)) return 0;
+    return g_skirmish(controller, a, b, d);
+}
 
 // The answer to one of the battle interface's message boxes. Box 0 is "leave the battle?" (the ESC menu's Withdraw):
 // a yes makes the engine flee the player's side - with the manual mark on, which EngineEndgame's flee hook reads.
 void box_result_hook(Object *ui, int result, u64 c, u64 d)
 {
-    bool withdraw = result && g_box && readable((u8 *)ui + g_box, 4) && *(u32 *)((u8 *)ui + g_box) == 0;
+    const u32 box = g_box && readable((u8 *)ui + g_box, 4) ? *(u32 *)((u8 *)ui + g_box) : 0xffffffffu;
+    // box 3, "end deployment?": a yes becomes a no for the engine (the box closes, nothing else happens) and this
+    // player's mark; the phase is stepped once every player has his
+    if (result && box == 3 && phase_now() == 0 && taken()) result = 0;
+    bool withdraw = result && box == 0;
     if (withdraw) {
         FL_INFO("menu: Withdraw chosen in the ESC menu");
         EngineEndgame::set_manual(true);
@@ -41,14 +75,21 @@ EngineMenu::EngineMenu(const GameDb &db, EngineWorld &world, HookManager &hooks,
     setup_ = opt("opmenu.skirmish_setup");
     spec_ = opt("opmenu.skirmish_spec");
     skirmish_event_ = opt("opmenu.skirmish_event") != 0;
+    deferred_ = opt("opmenu.skirmish_deferred");
     show_menu_ = db.code("game_menu").address;
+    g_menu = this;
     if (!battle) {
         screen_switch_ = db.code("menu_screen_switch").address;
         skirmish_ = db.code("menu_skirmish").address;
     }
 }
 
-EngineMenu::~EngineMenu() { g_box = 0; }
+EngineMenu::~EngineMenu()
+{
+    g_box = 0;
+    g_start_on = false;
+    g_menu = nullptr;
+}
 
 void EngineMenu::update()
 {
@@ -71,11 +112,61 @@ void EngineMenu::update()
         f.detour("menu_box_result", box, (void *)box_result_hook, (void **)&g_box_result);
         withdraw_ = f.commit();
         if (withdraw_) FL_INFO("menu: the ESC menu's Withdraw goes through the shared end of battle");
+        CodeSite action = db_.code("interf_start_action"), key = db_.code("interf_start_key");
+        if (withdraw_ && action.address && key.address) {
+            Feature st("start button", hooks_);
+            st.detour("interf_start_action", action, (void *)start_action_hook, (void **)&g_start_action);
+            st.detour("interf_start_key", key, (void *)start_key_hook, (void **)&g_start_key);
+            start_ = g_start_on = st.commit();
+        }
+        if (start_) FL_INFO("menu: deployment and the initial orders end when every player has pressed Start");
+        else FL_WARN("menu: the Start button is not known in this build - each game leaves deployment on its own");
     } else {
         opgame_ = find_object(om, "i_opgame", "opgame");
         if (!opgame_ && ++tries_ < 120) return;
         tried_ = true;
+        if (opgame_ && skirmish_ && screen_) {
+            Feature f("skirmish start", hooks_);
+            f.detour("menu_skirmish", db_.code("menu_skirmish"), (void *)skirmish_hook, (void **)&g_skirmish);
+            if (f.commit()) FL_INFO("menu: the Skirmish screen's start waits for every player's READY");
+        }
     }
+}
+
+bool EngineMenu::step_phase()
+{
+    if (!start_ || !ui_) return false;
+    g_start_action((Object *)ui_, 0, 0, 0);          // the engine's own, past the hook
+    return true;
+}
+
+// The host presses start on the Skirmish screen while somebody is not ready: remembered, and pressed for him when they
+// are; pressed again, he takes it back. (The entry is also called to open the screen, and by the game itself for a start
+// it held back while the menu music faded out: both go through.)
+bool EngineMenu::hold_skirmish(void *controller)
+{
+    u8 *c = (u8 *)controller;
+    if (launching_ || !gate_.blocker || !readable(c, 0x1400) || *(int *)(c + screen_) != 0x11) return false;
+    if (deferred_ && readable(c + deferred_, 1) && *(c + deferred_)) return false;
+    std::string who = gate_.blocker();
+    if (who.empty()) { asked_ = false; return false; }
+    asked_ = !asked_;
+    FL_INFO("lobby: start pressed on the Skirmish screen - %s", asked_ ? who.c_str() : "taken back");
+    return true;
+}
+
+void EngineMenu::tick_start()
+{
+    if (!asked_) return;
+    u8 *c = (u8 *)opgame_controller();
+    if (!c || !g_skirmish || *(int *)(c + screen_) != 0x11) { asked_ = false; return; }       // (left the screen)
+    if (gate_.blocker && !gate_.blocker().empty()) return;
+    asked_ = false;                                  // (once: a start the screen turns down needs another press)
+    FL_INFO("lobby: every player is ready - the battle starts");
+    static const u8 no_event[16] = {};
+    launching_ = true;
+    g_skirmish(c, 0, skirmish_event_ ? (u64)no_event : 0, 0);
+    launching_ = false;
 }
 
 int EngineMenu::esc_menu_open() const

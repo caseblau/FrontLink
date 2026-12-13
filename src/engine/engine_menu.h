@@ -6,18 +6,30 @@
 //     whether his game may withdraw that side). This was the missing piece of the end-of-battle port.
 //   * whether the ESC menu is open (the ceasefire button sits under it) and closing it when the battle is over, so the
 //     statistics come up over the battle and not over the menu;
-//   * whether the player hid the interface (Ctrl+Backspace): the overlay hides too.
+//   * whether the player hid the interface (Ctrl+Backspace): the overlay hides too;
+//   * the Start button (sim/systems/ready_system.h): deployment and the initial orders are left when every player has
+//     pressed it. Three ways in, all detoured or none: the start action, the Start button / key, and the answer to the box
+//     "end deployment?" (box 3).
 // In the menu program (i_opgame): whether the main menu is on screen, for the overlay's MULTIPLAYER entry; which screen
 // is up and what the Skirmish screen is set to (sim/battle_setup.h); opening the Skirmish, Missions or Operations screen
-// for the lobby's CHOOSE THE BATTLE - the game's own screen switch (adv_opgame, MiusPlayer's open_stock_screen).
+// for the lobby's CHOOSE THE BATTLE - the game's own screen switch (adv_opgame, MiusPlayer's open_stock_screen); and the
+// Skirmish screen's start, held until every player is ready.
 #pragma once
 #include "gamedb.h"
 #include "../sim/battle_setup.h"
 #include <string>
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
+#include <functional>
 
 namespace fl {
+
+// Who decides whether a Start goes through (the runtime, from ReadySystem).
+struct StartGate {
+    std::function<int()> phase;              // the battle's phase as the engine said it last
+    std::function<bool()> press;             // Start pressed in the battle; true: taken, the game does nothing now
+    std::function<std::string()> blocker;    // host, in the menus: who the battle waits for ("": nobody)
+};
 
 class EngineMenu {
 public:
@@ -36,11 +48,22 @@ public:
     bool open_setup(LobbyMode mode, std::string &why);
     bool withdraw_hooked() const { return withdraw_; }
 
+    void set_gate(const StartGate &g) { gate_ = g; }
+    bool start_gated() const { return start_; }      // battle: the Start button goes through the gate
+    bool step_phase();               // battle: what the game's Start does (deployment -> initial orders -> battle)
+    bool start_asked() const { return asked_; }      // menus: the host pressed start on the Skirmish screen and waits
+    void tick_start();               // menus: that start, once nobody is waited for
+    bool hold_skirmish(void *controller);            // (the Skirmish entry's hook)
+    const StartGate &gate() const { return gate_; }
+
 private:
     const GameDb &db_;
     EngineWorld &world_;
     HookManager &hooks_;
     bool battle_, withdraw_ = false, tried_ = false;
+    StartGate gate_;
+    bool start_ = false, asked_ = false, launching_ = false;
+    size_t deferred_ = 0;
     void *ui_ = nullptr, *opgame_ = nullptr;
     mutable void *render_ = nullptr;
     size_t menu_open_ = 0, ui_mode_ = 0, box_ = 0, screen_ = 0, game_mode_ = 0, controller_ = 0;

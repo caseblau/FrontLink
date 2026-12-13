@@ -90,15 +90,12 @@ void EnginePoses::install()
 // (for 20 tries), then hooked once.
 void EnginePoses::update()
 {
-    if (anim_ok_ || tries_ >= 20) return;
-    auto now = std::chrono::steady_clock::now();
-    if (tries_ && now < next_try_) return;
-    next_try_ = now + std::chrono::milliseconds(500);
-    tries_++;
+    if (anim_ok_ || !search_.due()) return;
     bool fields = records_ && record_size_ >= kB139 + 1 && handle_ && dir8_ && lie_ && heading1_ && heading2_;
     engine::ObjMan *om = world_.objman();
     Object *mgr = om && fields ? engine::find_object(om, "i_animch", "animch") : nullptr;
-    if (!mgr && fields && tries_ < 20) return;
+    if (!mgr && fields) { search_.not_yet("poses: the animation manager"); return; }
+    search_.end();
     CodeSite vt = db_.code("anim_vtable");
     static const int named[11] = { 4, 8, 10, 11, 12, 13, 14, 16, 20, 21, 26 };
     int slot[11];
@@ -115,8 +112,8 @@ void EnginePoses::update()
     }
     if (known && mgr->vtbl[slot[3]] != fn[3]) known = false;        // (the group pick is called, not hooked: checked here)
     if (!known) {
-        tries_ = 20;
-        FL_WARN("poses: the animation manager is not known in this build - each game animates every soldier for itself");
+        FL_WARN("poses: the animation manager is not known in this build (%s) - each game animates every soldier for itself",
+                unknown_reason(fields, mgr, vt).c_str());
         return;
     }
     g_o11 = (Pick)fn[3];
@@ -133,7 +130,6 @@ void EnginePoses::update()
                    .vtable("anim_set21", v, slot[9], fn[9], (void *)h21, (void **)&g_o21)
                    .vtable("anim_set26", v, slot[10], fn[10], (void *)h26, (void **)&g_o26)
                    .commit();
-    tries_ = 20;
     if (anim_ok_) mgr_ = (char *)mgr;
 }
 

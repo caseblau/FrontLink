@@ -35,6 +35,13 @@ const char *const kModeHelp[3] = {
     "Pick a custom mission on the game's own screens: every player's game starts it with yours",
     "A whole operation together, turn by turn on the operational map" };
 
+// a player's colour in the panel and the lobby, for his name in the chat
+u32 player_colour(const UiView &v, const std::string &name, u32 otherwise)
+{
+    for (size_t i = 0; i < v.players.size(); i++) if (v.players[i].name == name) return kPlayerColours[i % 5];
+    return otherwise;
+}
+
 const char *sides_name(bool versus) { return versus ? "Versus" : "Together (co-op)"; }
 
 bool allowed(Ui::Field f, char c)
@@ -154,6 +161,17 @@ void Ui::frame(const UiInput &in, double now, const UiView &v, IUiActions &act)
     down_ = in.focused && in.down;
     clicked_ = was_down_ && !down_;
     was_down_ = down_;
+
+    // In a session the pages to host or join one give way to the lobby. A game joined through Steam opened the overlay a
+    // frame before the view knew of the session: the player sat on HOST GAME, without a chat, and Enter hosted a game of
+    // his own (the test of 2026-12-11).
+    if ((screen_ == Main || screen_ == Join) && v.role != UiView::None) {
+        screen_ = Lobby;
+        lobby_at_ = now;
+        focus_ = NoField;
+        pending_ = NoAction;
+        message_.clear();
+    }
 
     if (pending_ != NoAction) {
         Action a = pending_;
@@ -560,7 +578,7 @@ void Ui::draw_setup_banner(IDraw &d, float W, float H, const UiView &v)
 {
     (void)H;
     float s = s_, px = 16 * s, pad = 10 * s, bh = 34 * s, gap = 14 * s;
-    std::string text = v.setup_banner + ": start the battle here and every player's game starts it";
+    std::string text = v.setup_wait.empty() ? v.setup_banner + ": start the battle here and every player's game starts it" : v.setup_wait;
     float tw = d.text_width(px, false, text), bw = 96 * s, w = pad + tw + gap + bw + pad;
     float x = W / 2 - w / 2, y = 10 * s;
     d.rect(x, y, w, bh + 2 * pad - 8 * s, kTip);
@@ -763,6 +781,8 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
         for (size_t i = first; i < v.chat.size(); i++) {
             group(d, t, "");
             cell(d, t, 3, v.chat[i].name + ": " + v.chat[i].text);
+            float cpx = 17.5f * t.k;                // the name again, over itself, in its player's colour
+            d.text(t.x + (kLabel1 + 5) * t.k, t.y + kRow * t.k / 2 - cpx * 0.62f, cpx, false, player_colour(v, v.chat[i].name, kText), v.chat[i].name + ":");
             t.y += row;
         }
         group(d, t, "say");
@@ -822,7 +842,10 @@ void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
         return;
     }
     float tw = 250 * s;
-    for (auto &p : v.players) tw = (std::max)(tw, d.text_width(13.5f * s, p.you, p.name + "  [" + p.tag + "]") + 40 * s);
+    // the host in a battle: a player clicked here can be taken out (one who never presses Start holds everyone up)
+    const bool can_kick = v.battle_program && v.role == UiView::Host;
+    for (auto &p : v.players)
+        tw = (std::max)(tw, d.text_width(13.5f * s, p.you, p.name + "  [" + p.tag + "]") + (can_kick && p.slot > 0 && p.slot == selected_ ? 110.0f : 40.0f) * s);
     std::string numbers;
     {
         char t[64];
@@ -850,6 +873,16 @@ void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
         d.rect(x + 10 * s, ry + 6 * s, 9 * s, 9 * s, p.connected ? kPlayerColours[i % 5] : 0xff8a8276);
         std::string t = p.name + "  [" + p.tag + "]";
         d.text(x + 26 * s, ry, 13.5f * s, p.you, 0xfff2e6c8, t);
+        if (can_kick && p.slot > 0) {
+            if (p.slot == selected_) {
+                if (over(x + tw - 66 * s, ry - 2 * s, 58 * s, 20 * s)) tip_ = "Take " + p.name + " out of this battle";
+                button(d, x + tw - 66 * s, ry - 2 * s, 58 * s, 20 * s, "KICK", Kick, 0, 14);
+            }
+            if (over(x, ry - 2 * s, tw, row)) {
+                if (p.slot != selected_) tip_ = "Click to take " + p.name + " out of the battle";
+                if (clicked_) { pending_ = SelectPlayer; pending_arg_ = (u64)p.slot; clicked_ = false; }
+            }
+        }
         ry += row;
     }
     if (!status.empty()) { d.text(x + 10 * s, ry, 13.5f * s, false, 0xffffe9a0, status); ry += row; }
@@ -878,6 +911,7 @@ void Ui::draw_chat(IDraw &d, float, float H, const UiView &v, double now)
             std::string t = (*it)->name + ": " + (*it)->text;
             d.rect(x - 6 * s_, y, d.text_width(16 * s_, false, t) + 12 * s_, row - 2 * s_, 0xa0181410);
             d.text(x, y + 3 * s_, 16 * s_, false, 0xfff2e6c8, t);
+            d.text(x, y + 3 * s_, 16 * s_, false, player_colour(v, (*it)->name, 0xfff2e6c8), (*it)->name + ":");
             y += row;
         }
     if (focus_ == Chat) {

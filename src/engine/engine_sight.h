@@ -16,6 +16,7 @@
 //         put in between the build and the states (the game's code, written out by MiusPlayer from IDA).
 #pragma once
 #include "gamedb.h"
+#include "manager_search.h"
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/sight.h"
@@ -38,8 +39,7 @@ private:
     const GameDb &db_;
     EngineWorld &world_;
     HookManager &hooks_;
-    int tries_ = 0;
-    double next_try_ = 0;
+    ManagerSearch search_;
     float timer_seen_ = 0;
     u32 generation_ = 0;
 };

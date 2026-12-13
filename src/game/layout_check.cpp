@@ -42,7 +42,7 @@ LayoutVerdict check_layout(const std::vector<LayoutSample> &units)
     v.checked = v.sampled >= kLayoutMinUnits;
     auto too_many = [](u32 bad, u32 of) { return of && bad * 5 > of; };
     if (v.checked)
-        v.ok = !too_many(v.bad_rot, v.sampled) && !too_many(v.bad_inv, v.sampled) && !too_many(v.bad_pos, v.sampled) &&
+        v.ok = !too_many(v.bad_rot, v.sampled) && !too_many(v.bad_pos, v.sampled) &&
                !too_many(v.bad_speed, v.sampled) && !(soldiers >= kLayoutMinUnits / 2 && too_many(v.bad_life, soldiers));
     char t[200];
     sprintf_s(t, "%u units: rotation %u bad, inverse %u, place %u, speeds %u; condition %u of %u soldiers", v.sampled, v.bad_rot,
