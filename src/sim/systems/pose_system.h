@@ -52,6 +52,7 @@ private:
         std::unordered_map<EntityKey, SentGuns> guns;
         struct Flight { double at; std::vector<EntityKey> soldiers, vehicles; };
         std::unordered_map<u32, Flight> flight;      // sent, fate not known yet (by delivery token)
+        double allowance = 0;                        // bytes he may still be sent; below zero: a message paid back
     };
     struct WantPose { SoldierPose p; u32 stamp = 0; int from = kNoSlot; };
     struct WantGuns { GunAngles prev, cur; double at = 0, interval = 0; u32 stamp = 0; int from = kNoSlot; };

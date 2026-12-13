@@ -38,6 +38,25 @@ bool EngineWorld::attach(engine::ObjMan *om)
     off_parts_count_ = db_.has_field("unit.parts_count") ? db_.field("unit.parts_count") : 0;
     off_places_ = db_.has_field("objman.places") ? db_.field("objman.places") : 0;
     off_places_count_ = db_.has_field("objman.places_count") ? db_.field("objman.places_count") : 0;
+    auto opt = [this](const char *name) { return db_.has_field(name) ? db_.field(name) : (size_t)0; };
+    off_vehicle_ = opt("human.vehicle");
+    off_station_ = opt("human.station");
+    off_steer_ = opt("techn.steer");
+    off_wheels_ = opt("techn.wheels");
+    wheel_size_ = opt("wheel.size");
+    wheel_links_ = opt("wheel.links_on");
+    wheel_ground_ = opt("wheel.ground");
+    wheel_gone_ = opt("wheel.gone");
+    off_tracks_ = opt("techn.tracks");
+    track_size_ = opt("track.size");
+    track_wheels_ = opt("track.wheels");
+    track_thrown_ = opt("track.flags");
+    track_run_ = opt("track.run");
+    track_total_ = opt("track.total");
+    gear_ = off_wheels_ && wheel_size_ && wheel_links_ && wheel_ground_ && off_tracks_ && track_size_ && track_wheels_ && track_thrown_ &&
+            track_run_ && track_total_;
+    if (!off_vehicle_ || !off_station_) FL_WARN("world: soldiers' seats are not in the layout - seated soldiers are moved as those on foot");
+    if (!gear_) FL_WARN("world: wheels and tracks are not in the layout - other games' vehicles glide");
     return ready_ = true;
 }
 
@@ -235,6 +254,7 @@ void EngineWorld::refresh()
     u32 count;
     Object **all = objects(count);
     if (count == indexed_count_ && !units_.empty()) return;
+    if (count != indexed_count_) engine::readable_forget();
     units_.clear();
     keys_.clear();
     for (u32 i = 0; i < count; i++) {
@@ -255,7 +275,7 @@ void EngineWorld::list_units(std::vector<UnitInfo> &out)
         UnitInfo info;
         info.key = u.first;
         info.side = battle_.side_of(u.first);
-        // TODO(port): seated soldiers ("human.vehicle", "human.station" - MiusPlayer orders.cpp ORD_HUMAN_*)
+        info.seated = key_kind(u.first) == ENTITY_SOLDIER && seated((const char *)u.second);
         out.push_back(info);
     }
 }
@@ -268,6 +288,10 @@ bool EngineWorld::load_battle(const char *path)
     }
     FL_INFO("world: battle description: this player %s, the other side %s, %zu units", side_name(battle_.user_side),
             side_name(battle_.enemy_side), battle_.units.size());
+    by_position_.clear();
+    for (auto &u : battle_.units)
+        if (key_kind(u.first) == ENTITY_VEHICLE && position_only_model(u.second.model)) by_position_.insert(u.first);
+    if (!by_position_.empty()) FL_INFO("world: %zu supply trucks are followed by position only", by_position_.size());
     return true;
 }
 
@@ -308,14 +332,34 @@ bool EngineWorld::read_transform(EntityKey key, Transform &out)
     out.pos = { p[0], p[1], p[2] };
     out.lin = { l[0], l[1], l[2] };
     out.ang = { a[0], a[1], a[2] };
+    out.steer = 0;
+    if (off_steer_ && key_kind(key) == ENTITY_VEHICLE) {
+        const float steer = *(const float *)(b + off_steer_);
+        if (steer > -1 && steer < 1) out.steer = steer;          // (not a number: 0)
+    }
     return true;
+}
+
+// A soldier who sits on a vehicle here is placed by that vehicle, every step. Whether a soldier rides is not the same in two
+// games during deployment and the initial orders: written over, he was pulled 44-91 m to and fro, and the host's game crashed
+// as the game seated and unseated soldiers (MiusPlayer, adv_physic finding a seat's point).
+bool EngineWorld::seated(const char *soldier) const
+{
+    return off_vehicle_ && off_station_ && *(void *const *)(soldier + off_vehicle_) && *(const int *)(soldier + off_station_) != -1;
+}
+
+bool EngineWorld::rides(EntityKey key)
+{
+    if (key_kind(key) != ENTITY_SOLDIER) return false;
+    Object *o = object_of(key);
+    return o && seated((const char *)o);
 }
 
 bool EngineWorld::write_transform(EntityKey key, const Transform &t)
 {
     if (writes_stopped_) return false;
     Object *o = object_of(key);
-    if (!o) return false;
+    if (!o || (key_kind(key) == ENTITY_SOLDIER && seated((const char *)o))) return false;
     char *b = (char *)o;
     float rows[3][4], inv[3][4];
     rows_from_quat(t.rot, rows);
@@ -329,7 +373,121 @@ bool EngineWorld::write_transform(EntityKey key, const Transform &t)
     p[0] = t.pos.x; p[1] = t.pos.y; p[2] = t.pos.z;
     l[0] = t.lin.x; l[1] = t.lin.y; l[2] = t.lin.z;
     a[0] = t.ang.x; a[1] = t.ang.y; a[2] = t.ang.z;
+    // the front wheels of a halftrack or lorry are its driver's: without his word this game's own driver turned them
+    // wherever it would have gone. This command is what the physics turns the wheels to (by a step's worth at most).
+    if (off_steer_ && key_kind(key) == ENTITY_VEHICLE) *(float *)(b + off_steer_) = t.steer;
     return true;
+}
+
+// ---------------------------------------------------------------- wheels and tracks (MiusPlayer session.cpp)
+// A wheel record, the same places in every build: +0x30 its place in the world, +0x100 the way it rolls, +0x130 its track
+// (none: a free wheel), +0x138 the body it belongs to, +0x17c radius, +0x1b0 angle (what is drawn), +0x1b4 spin.
+static const size_t kWheelPos = 0x30, kWheelAxis = 0x100, kWheelTrack = 0x130, kWheelBody = 0x138, kWheelRadius = 0x17c,
+                    kWheelAngle = 0x1b0, kWheelSpin = 0x1b4;
+
+// put at once: the wheels' places go with the body, turned with it (left behind, the vehicle was thrown about)
+bool EngineWorld::place_unit(EntityKey key, const Transform &t)
+{
+    if (writes_stopped_) return false;
+    Object *o = object_of(key);
+    if (!o) return false;
+    char *b = (char *)o;
+    if (key_kind(key) == ENTITY_VEHICLE && off_wheels_ && wheel_size_) {
+        const float *pos = (const float *)(b + off_pos_), *rot = (const float *)(b + off_rot_);
+        char *wheels = *(char **)(b + off_wheels_);
+        const u32 n = *(const u32 *)(b + off_wheels_ + 0xc);
+        float rows[3][4];
+        rows_from_quat(t.rot, rows);
+        const float to[3] = { t.pos.x, t.pos.y, t.pos.z };
+        if (n && n <= 64 && engine::readable(wheels, (size_t)n * wheel_size_))
+            for (u32 i = 0; i < n; i++) {
+                float *wp = (float *)(wheels + (size_t)i * wheel_size_ + kWheelPos), local[3], off[3];
+                for (int k = 0; k < 3; k++) off[k] = wp[k] - pos[k];
+                for (int r = 0; r < 3; r++) local[r] = off[0] * rot[r * 4] + off[1] * rot[r * 4 + 1] + off[2] * rot[r * 4 + 2];
+                for (int k = 0; k < 3; k++) wp[k] = to[k] + local[0] * rows[0][k] + local[1] * rows[1][k] + local[2] * rows[2][k];
+            }
+    }
+    return write_transform(key, t);
+}
+
+// how fast the ground passes under a wheel: the body's speed at the wheel, along the way it rolls
+float EngineWorld::wheel_ground_speed(const char *w) const
+{
+    const char *b = *(const char *const *)(w + kWheelBody);
+    if (!engine::readable(b, off_ang_ + 12)) return 0;
+    const float *bp = (const float *)(b + off_pos_), *lin = (const float *)(b + off_lin_), *ang = (const float *)(b + off_ang_);
+    const float *rot = (const float *)(b + off_rot_);
+    float turn[3];                                        // the turning speed in the world (kept about the body's own axes)
+    for (int k = 0; k < 3; k++) turn[k] = ang[0] * rot[k] + ang[1] * rot[4 + k] + ang[2] * rot[8 + k];
+    const float *wp = (const float *)(w + kWheelPos), *axis = (const float *)(w + kWheelAxis);
+    const float dx = wp[0] - bp[0], dy = wp[1] - bp[1], dz = wp[2] - bp[2];
+    return (turn[1] * dz - turn[2] * dy + lin[0]) * axis[0] + (turn[2] * dx - turn[0] * dz + lin[1]) * axis[1] +
+           (turn[0] * dy - turn[1] * dx + lin[2]) * axis[2];
+}
+
+void EngineWorld::turn_wheel(char *w, float speed, float dt) const
+{
+    const float r = *(const float *)(w + kWheelRadius);
+    if (!(r > 0.05f) || !(speed == speed) || (wheel_gone_ && w[wheel_gone_])) return;
+    float *angle = (float *)(w + kWheelAngle);
+    *angle += speed / r * dt;
+    // (the 2026 builds keep the angle within one turn, the 2024 ones let it grow)
+    if (wheel_gone_ ? (*angle < 0 || *angle >= 6.2831853f) : (*angle > 1000.0f || *angle < -1000.0f)) {
+        *angle = std::fmod(*angle, 6.2831853f);
+        if (wheel_gone_ && *angle < 0) *angle += 6.2831853f;
+    }
+}
+
+// A vehicle's wheels and tracks turn because its own drive turns them; one that another game drives is only put where it is.
+// Here they turn as the engine's drive works it out: a track runs at the mean ground speed of its wheels that bear on the
+// ground and its wheels turn with it, a free wheel by its own ground speed.
+void EngineWorld::turn_running_gear(EntityKey key, float dt)
+{
+    if (!gear_ || writes_stopped_ || !(dt > 0) || key_kind(key) != ENTITY_VEHICLE) return;
+    Object *o = object_of(key);
+    if (!o) return;
+    char *u = (char *)o, *wheels = *(char **)(u + off_wheels_), *tracks = *(char **)(u + off_tracks_);
+    const u32 nw = *(const u32 *)(u + off_wheels_ + 0xc), nt = *(const u32 *)(u + off_tracks_ + 0xc);
+    if (nw > 64 || nt > 8 || (nw && !engine::readable(wheels, (size_t)nw * wheel_size_)) ||
+        (nt && !engine::readable(tracks, (size_t)nt * track_size_))) return;
+    const char *on_track[64];
+    u32 n_on = 0;
+    for (u32 t = 0; t < nt; t++) {
+        char *tr = tracks + (size_t)t * track_size_, *list = *(char **)(tr + track_wheels_);
+        const u32 n = *(const u32 *)(tr + track_wheels_ + 0xc);
+        if (!n || n > 64 || !engine::readable(list, (size_t)n * 16)) continue;
+        const bool thrown = tr[track_thrown_] != 0;           // (its links follow the engine's own counter)
+        float sum = 0;
+        int bearing = 0;
+        for (u32 k = 0; k < n; k++) {
+            char *w = *(char **)(list + (size_t)k * 16);
+            if (engine::readable(w, wheel_size_) && w[wheel_ground_] && w[wheel_links_] && !(wheel_gone_ && w[wheel_gone_]) &&
+                *(void *const *)(w + kWheelTrack) && *(void *const *)(w + kWheelBody)) {
+                sum += wheel_ground_speed(w);
+                bearing++;
+            }
+            if (thrown && n_on < 64) on_track[n_on++] = w;
+        }
+        if (!bearing || thrown) continue;
+        const float speed = sum / bearing;
+        if (!(speed == speed)) continue;
+        *(float *)(tr + track_run_) += speed * dt;
+        *(float *)(tr + track_total_) += std::fabs(speed * dt);
+        for (u32 k = 0; k < n; k++) {
+            char *w = *(char **)(list + (size_t)k * 16);
+            if (!engine::readable(w, wheel_size_)) continue;
+            turn_wheel(w, speed, dt);
+            if (n_on < 64) on_track[n_on++] = w;
+        }
+    }
+    for (u32 i = 0; i < nw; i++) {
+        char *w = wheels + (size_t)i * wheel_size_;
+        bool done = false;
+        for (u32 k = 0; k < n_on && !done; k++) done = on_track[k] == w;
+        if (done || !w[wheel_ground_] || !w[wheel_links_] || (wheel_gone_ && w[wheel_gone_]) || !*(void *const *)(w + kWheelBody)) continue;
+        turn_wheel(w, wheel_ground_speed(w), dt);
+        *(float *)(w + kWheelSpin) = 0;                       // (the engine turned it by what a loaded state left here)
+    }
 }
 
 bool EngineWorld::check_layout_now(bool guard)

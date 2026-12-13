@@ -357,6 +357,7 @@ static void test_operation_turn()
     CHECK(ca.reloads.size() == 3 && ca.reloads.back().carry.stage == OpCarry::View && ca.reloads.back().carry.epoch == 3);
     co->resume(ca.reloads.back().carry);
     run(1);
+    CHECK(co->blocks_map());                                         // (no orders, no battle started on a copy to look at)
     CHECK(!co->next_turn_pressed() && !ho->takes_next_turn());       // nothing to move: the host's turn is his own
     OpEpochMsg forged;
     forged.epoch = 1;

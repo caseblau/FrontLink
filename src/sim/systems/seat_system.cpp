@@ -46,13 +46,12 @@ void SeatSystem::net_tick(Session &s, double now)
             int owner = auth.owner_of(u.key);
             if (s.is_client() && owner != auth.local_slot) continue;      // a joining game sends only its own
             Seat seat;
-            if (!access_->read(u.key, seat)) continue;
+            if (!access_->read(u.key, seat) || seat.station >= (int)kMaxStations) continue;
             for (int slot : s.remote_slots()) {
                 if (slot == owner) continue;                               // never a player's own soldiers back to him
                 auto &sent = sent_[slot];
                 auto it = sent.find(u.key);
                 if (it != sent.end() && it->second == seat) continue;
-                sent[u.key] = seat;
                 out[slot].entries.push_back({ u.key, seat });
             }
         }
@@ -60,7 +59,9 @@ void SeatSystem::net_tick(Session &s, double now)
             for (size_t at = 0; at < kv.second.entries.size(); at += 1024) {
                 SeatsMsg m;
                 m.entries.assign(kv.second.entries.begin() + at, kv.second.entries.begin() + (std::min)(kv.second.entries.size(), at + 1024));
-                if (s.send_msg(kv.first, CH_EVENTS, MSG_SEATS, m)) stats_.sent += m.entries.size();
+                if (!s.send_msg(kv.first, CH_EVENTS, MSG_SEATS, m)) continue;             // (tried again at the next scan)
+                stats_.sent += m.entries.size();
+                for (auto &e : m.entries) sent_[kv.first][e.soldier] = e.seat;
             }
     }
     if (now < next_report_) return;
@@ -94,7 +95,7 @@ bool SeatSystem::on_message(Session &s, int from, const ReceivedMessage &m)
 }
 
 // true: look at him again next step
-bool SeatSystem::visit(Session &s, EntityKey key, const Want &w, bool all_now, double now)
+bool SeatSystem::visit(Session &s, EntityKey key, const Want &w, bool forgive, double now)
 {
     const Authority &auth = s.authority();
     if (auth.is_local(key) || auth.owner_of(key) != w.from) return false;
@@ -102,7 +103,7 @@ bool SeatSystem::visit(Session &s, EntityKey key, const Want &w, bool all_now, d
     bool known = access_->read(key, here);
     if (known && here == w.seat) {
         if (hold_riders && w.seat.vehicle && access_->cancel_leave(key)) stats_.held++;
-        if (all_now) attempts_.erase(key);
+        if (forgive) attempts_.erase(key);                 // (once a second: he has stayed there)
         return w.seat.vehicle != 0;
     }
     Attempt &a = attempts_[key];
@@ -116,26 +117,28 @@ bool SeatSystem::visit(Session &s, EntityKey key, const Want &w, bool all_now, d
     if (r == SeatResult::Failed) stats_.failed++;
     else if (r == SeatResult::Moved) (w.seat.vehicle ? stats_.seated : stats_.taken_out)++;
     // (the engine can take a boarding into the vehicle's stations before the soldier's own fields show it: tried again
-    // a second later, three times at most)
+    // a second later, three times at most. One who sits right for a moment and is put elsewhere again at once counts too:
+    // only the look at everyone, once a second, forgives)
     Seat after;
-    if (access_->read(key, after) && after == w.seat) a.n = 0;
-    else if (a.n >= max_tries) stats_.gave_up++;
+    if (a.n >= max_tries && !(access_->read(key, after) && after == w.seat)) stats_.gave_up++;
     return true;
 }
 
 void SeatSystem::pre_step(Session &s, double)
 {
     IWorld *w = s.world();
-    if (!access_ || !w || !w->in_battle() || want_.empty()) return;
+    if (!access_ || !w || !w->in_battle()) return;
     double now = s.now();
-    bool all_now = look_now_ || now >= next_all_;
-    if (now >= next_all_) next_all_ = now + check_all_every;
+    if (first_step_ < 0) first_step_ = now;
+    if (want_.empty() || now - first_step_ < settle_seconds) return;
+    const bool second = now >= next_all_, all_now = look_now_ || second;
+    if (second) next_all_ = now + check_all_every;
     look_now_ = false;
     Authority::Injecting replaying;
     if (all_now) {
         watch_.clear();
         for (auto &kv : want_)
-            if (visit(s, kv.first, kv.second, all_now, now)) watch_.push_back(kv.first);
+            if (visit(s, kv.first, kv.second, second, now)) watch_.push_back(kv.first);
     } else {
         size_t k = 0;
         for (EntityKey key : watch_) {

@@ -39,6 +39,7 @@ public:
     int max_tries = 3;
     bool hold_riders = true;
     double report_every = 10;
+    double settle_seconds = 0;                 // seats are made only once the battle has been simulated this long, as states (the plugin: 12)
 
 private:
     struct Want {
@@ -50,7 +51,7 @@ private:
         double at = -1e9;
         int n = 0;
     };
-    bool visit(Session &s, EntityKey key, const Want &w, bool all_now, double now);
+    bool visit(Session &s, EntityKey key, const Want &w, bool forgive, double now);
 
     ISeats *access_ = nullptr;
     std::map<int, std::unordered_map<EntityKey, Seat>> sent_;      // per player: what he was last sent
@@ -59,7 +60,7 @@ private:
     std::vector<EntityKey> watch_;
     Phase phase_ = Phase::Menu;
     bool look_now_ = true;
-    double next_scan_ = 0, next_all_ = 0, next_report_ = 0;
+    double next_scan_ = 0, next_all_ = 0, next_report_ = 0, first_step_ = -1;
     Stats stats_, reported_;
 };
 

@@ -16,7 +16,7 @@
 namespace fl {
 
 static const int kNoStation = -1;
-static const u32 kMaxStations = 64;
+static const u32 kMaxStations = 63;        // (on the wire 63 stands for "in the vehicle, at no station")
 
 struct Seat {
     EntityKey vehicle = 0;           // 0: on foot
@@ -42,9 +42,9 @@ struct SeatsMsg {
                 continue;
             }
             FL_SER(ser_key(s, e.seat.vehicle));
-            u32 st = S::writing ? (u32)e.seat.station : 0;
-            FL_SER(s.uint(st, 0, kMaxStations - 1));
-            e.seat.station = (int)st;
+            u32 st = S::writing ? (e.seat.station == kNoStation ? kMaxStations : (u32)e.seat.station) : 0;
+            FL_SER(s.uint(st, 0, kMaxStations));
+            e.seat.station = st == kMaxStations ? kNoStation : (int)st;
             if (key_kind(e.soldier) != ENTITY_SOLDIER || key_kind(e.seat.vehicle) != ENTITY_VEHICLE) return false;
         }
         return true;

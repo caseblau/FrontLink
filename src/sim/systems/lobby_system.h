@@ -67,6 +67,7 @@ public:
     // a player's FrontLink version ("" : not known - a FrontLink older than 0.4, or not said yet)
     std::string version_of(int slot) const;
     const LobbyMsg &state() const { return state_; }
+    bool heard() const { return heard_; }           // player: the state is the host's (not the empty one before it came)
     bool ready(int slot) const { return slot >= 0 && slot < 64 && (state_.ready >> slot & 1); }
 
 private:
@@ -89,6 +90,7 @@ private:
     std::set<int> in_menu_, waiting_, cannot_;
     std::map<int, bool> wish_seen_;
     int refused_ = 0;
+    bool heard_ = false;
     std::map<int, u32> side_wish_;                 // slot -> the side the player asks for
     // client
     bool my_ready_ = false, wish_dirty_ = false;

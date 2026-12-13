@@ -20,6 +20,7 @@ public:
     bool on_message(Session &s, int from, const ReceivedMessage &m) override;
     void pre_step(Session &s, double sim_time) override;
     void net_tick(Session &s, double now) override;
+    void flush(Session &s);                       // host: what was taken so far goes out now (the battle is ending)
 
     void set_access(IStatistics *a);
     const Stats &stats() const { return stats_; }

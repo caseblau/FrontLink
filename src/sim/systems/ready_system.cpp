@@ -62,18 +62,18 @@ std::vector<u64> ReadySystem::parse_players(const std::string &text)
     return ids;
 }
 
-void ReadySystem::on_player_joined(Session &s, int slot, bool resumed)
+void ReadySystem::on_player_joined(Session &s, int slot, bool)
 {
     dirty_ = true;                           // a client tells the host where it is, the host everyone who is waited for
     if (s.is_client()) { wait_ = PhaseWaitMsg(); return; }
-    if (!resumed) told_.erase(slot);
+    told_.erase(slot);                       // (his game says anew where it is: it may be another program)
     joined_[slot] = s.now();
     if (const Peer *p = s.server() ? s.server()->peer(slot) : nullptr)
         expected_.erase(std::remove(expected_.begin(), expected_.end(), p->player_id), expected_.end());
 }
 
 // ---------------------------------------------------------------- the menus: the battle's start
-std::string ReadySystem::start_blocker(Session &s, bool need_ready) const
+std::string ReadySystem::start_blocker(Session &s) const
 {
     auto *lobby = s.system<LobbySystem>();
     if (!s.is_host() || !s.server() || !lobby) return "";
@@ -82,7 +82,6 @@ std::string ReadySystem::start_blocker(Session &s, bool need_ready) const
     for (int slot : places(s)) {
         if (!s.server()->peer(slot)->connected) add(s.player_name(slot) + " (connection lost)");
         else if (!lobby->in_menu(slot)) add(s.player_name(slot) + " (not in the lobby yet)");
-        else if (need_ready && !lobby->ready(slot)) add(s.player_name(slot) + " (not ready)");
     }
     if (u32 n = absent(s)) add(players_word(n) + " still on the way (" + std::to_string((int)std::ceil(expected_until_ - s.now())) + " s)");
     return who.empty() ? "" : "Waiting for " + who;
@@ -102,7 +101,7 @@ u32 ReadySystem::my_done() const
     return (std::max)(pressed_, past);
 }
 
-std::vector<int> ReadySystem::not_done(Session &s) const
+std::vector<int> ReadySystem::not_there(Session &s) const
 {
     std::vector<int> out;
     auto *lobby = s.system<LobbySystem>();
@@ -110,7 +109,8 @@ std::vector<int> ReadySystem::not_done(Session &s) const
         if (lobby && lobby->cannot_start(slot)) continue;
         auto t = told_.find(slot);
         if (t != told_.end()) {
-            if ((int)t->second <= engine_) out.push_back(slot);
+            const Peer *p = s.server()->peer(slot);
+            if ((int)t->second.at <= engine_ || (p && !p->connected)) out.push_back(slot);
             continue;
         }
         auto j = joined_.find(slot);
@@ -132,7 +132,8 @@ bool ReadySystem::press(Session &s)
     if ((int)pressed_ <= engine_) {
         pressed_ = (u32)engine_ + 1;
         dirty_ = true;
-        FL_INFO("ready: this player has finished %s", phase_words(engine_));
+        if (s.is_host()) FL_INFO("ready: the host ends %s", phase_words(engine_));
+        else FL_INFO("ready: this player has finished %s", phase_words(engine_));
     }
     return true;
 }
@@ -143,7 +144,7 @@ bool ReadySystem::step_due(Session &s, double now)
     bool pressed = (int)pressed_ > engine_;
     const char *why = nullptr;
     if (s.is_host()) {
-        if (pressed && !absent(s) && not_done(s).empty()) why = "every player is ready";
+        if (pressed && !absent(s) && not_there(s).empty()) why = "the host's word, every game is in it";
     } else {
         int host = (int)s.authority().phase;
         if (host > engine_ && host <= (int)Phase::Battle) why = "the host's game is further";
@@ -157,22 +158,31 @@ bool ReadySystem::step_due(Session &s, double now)
 
 bool ReadySystem::done(int slot) const
 {
-    return gated_ && in_start_phase() && (int)wait_.phase == engine_ && slot >= 0 && slot < 64 && !(wait_.waiting >> slot & 1);
+    return gated_ && in_start_phase() && (int)wait_.phase == engine_ && slot >= 0 && slot < 64 && (wait_.done >> slot & 1);
 }
 
 std::string ReadySystem::status(Session &s) const
 {
     if (!gated_ || !holds(s)) return "";
-    bool mine = (int)pressed_ > engine_, known = (int)wait_.phase == engine_;
-    std::string who;
-    if (known) {
-        for (int slot = 0; slot < 64; slot++)
-            if (slot != s.local_slot() && (wait_.waiting >> slot & 1)) who += (who.empty() ? "" : ", ") + shown_name(s, slot);
-        if (wait_.absent) who += (who.empty() ? "" : " and ") + players_word(wait_.absent) + " still loading";
+    const bool mine = (int)pressed_ > engine_, known = (int)wait_.phase == engine_;
+    const std::string ends = engine_ == 0 ? "ends deployment" : "starts the battle";
+    if (s.is_client()) {
+        if (gave_up_) return "";
+        return mine ? "You have finished - the host " + ends : "The host " + ends + " for everyone - press Start when you have finished";
     }
-    if (mine) return who.empty() ? "You are ready" : "You are ready - waiting for " + who;
-    if (known && who.empty()) return std::string("Everyone else has finished ") + phase_words(engine_) + " - press Start";
-    return engine_ == 0 ? "Deployment ends when every player has pressed Start" : "The battle begins when every player has pressed Start";
+    std::string away, busy;
+    for (int slot = 1; known && slot < 64; slot++) {
+        const Peer *p = s.server()->peer(slot);
+        if (!p) continue;
+        if (wait_.waiting >> slot & 1) away += (away.empty() ? "" : ", ") + shown_name(s, slot) + (p->connected ? "" : " (connection lost)");
+        else if (!(wait_.done >> slot & 1)) busy += (busy.empty() ? "" : ", ") + shown_name(s, slot);
+    }
+    if (known && wait_.absent) away += (away.empty() ? "" : " and ") + players_word(wait_.absent) + " still loading";
+    if (mine) return away.empty() ? "" : "Start pressed - it goes on once every game is here: " + away;
+    if (!away.empty()) return "Not here yet: " + away + " - your Start waits for that";
+    const std::string press_start = std::string("Press Start: it ") + ends + " for everyone";
+    if (busy.empty()) return known ? "Everyone has finished " + std::string(phase_words(engine_)) + " - press Start" : press_start;
+    return press_start + " (not finished: " + busy + ")";
 }
 
 bool ReadySystem::on_message(Session &s, int from, const ReceivedMessage &m)
@@ -180,10 +190,10 @@ bool ReadySystem::on_message(Session &s, int from, const ReceivedMessage &m)
     if (m.type == MSG_PHASE_READY) {
         PhaseReadyMsg r;
         if (!s.is_host() || from <= 0 || from >= 64 || !decode(m.data, r)) return true;
-        auto was = told_.find(from);
-        if (r.done && (was == told_.end() || was->second < r.done))
-            FL_INFO("ready: %s has finished %s", s.player_name(from).c_str(), phase_words((int)r.done - 1));
-        told_[from] = r.done;
+        const PhaseReadyMsg was = told_.count(from) ? told_[from] : PhaseReadyMsg();
+        if (r.done > was.done) FL_INFO("ready: %s has finished %s", s.player_name(from).c_str(), phase_words((int)r.done - 1));
+        if (r.at != was.at && (r.at == 1 || r.at == 2)) FL_INFO("ready: the game of %s is in %s", s.player_name(from).c_str(), phase_words((int)r.at - 1));
+        told_[from] = r;
         return true;
     }
     if (m.type == MSG_PHASE_WAIT) {
@@ -207,12 +217,12 @@ void ReadySystem::net_tick(Session &s, double now)
             if (gone && !gave_up_) FL_INFO("ready: the host is gone - this game's phases are its own again");
             gave_up_ = gone;
         }
-        u32 d = my_done();
-        if (s.connected() && (dirty_ || d != sent_)) {
+        PhaseReadyMsg r;
+        r.done = my_done();
+        r.at = my_at();
+        if (s.connected() && (dirty_ || r.done != sent_.done || r.at != sent_.at)) {
             dirty_ = false;
-            sent_ = d;
-            PhaseReadyMsg r;
-            r.done = d;
+            sent_ = r;
             s.send_msg(kHostSlot, CH_EVENTS, MSG_PHASE_READY, r);
         }
         return;
@@ -221,8 +231,9 @@ void ReadySystem::net_tick(Session &s, double now)
     PhaseWaitMsg w;
     if (gated_ && in_start_phase()) {
         w.phase = (u32)engine_;
-        if ((int)pressed_ <= engine_) w.waiting |= 1;
-        for (int slot : not_done(s)) if (slot < 64) w.waiting |= 1ull << slot;
+        if ((int)pressed_ > engine_) w.done |= 1;
+        for (auto &t : told_) if (t.first < 64 && (int)t.second.done > engine_) w.done |= 1ull << t.first;
+        for (int slot : not_there(s)) if (slot < 64) w.waiting |= 1ull << slot;
         w.absent = (std::min)(absent(s), 64u);
     }
     if (!dirty_ && w == wait_) return;

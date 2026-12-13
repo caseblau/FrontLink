@@ -175,7 +175,10 @@ void Session::update(double now)
         // (Disconnected too: the host's program ends on purpose when it starts the battle or reloads the operation - its
         // next program has the session again; our own leaving stops the session, which never gets here)
         else if ((st == ClientState::TimedOut || st == ClientState::Disconnected) && ever_connected_) {
-            if (lost_at_ < 0) lost_at_ = now;
+            if (lost_at_ < 0) {
+                lost_at_ = now;
+                host_closed_ = st == ClientState::Disconnected;
+            }
             if (now - lost_at_ < cfg_.server.resume_grace) client_->connect(cfg_.host_address, now);
         }
         else if (st == ClientState::TimedOut && !ever_connected_ && now - started_at_ < cfg_.first_connect_patience)

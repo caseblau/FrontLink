@@ -52,6 +52,13 @@ public:
     bool is_host() const { return cfg_.role == Role::Host; }
     bool is_client() const { return cfg_.role == Role::Client; }
     bool connected() const;
+    // client: the connection was there and is gone; closed_by_host: the host's program ended it (it did not just go silent)
+    bool lost(double &since, bool &closed_by_host) const
+    {
+        since = lost_at_;
+        closed_by_host = host_closed_;
+        return lost_at_ >= 0;
+    }
     int local_slot() const { return auth_.local_slot; }
     std::vector<int> remote_slots() const;      // host: every connected player; client: { kHostSlot } once connected
     bool send(int slot, u8 channel, u16 type, const std::vector<u8> &data);
@@ -101,6 +108,7 @@ private:
     std::unique_ptr<NetClient> client_;
     std::vector<std::unique_ptr<ISystem>> systems_;
     double now_ = 0, next_tick_ = 0, lost_at_ = -1, started_at_ = 0;
+    bool host_closed_ = false;
     bool started_ = false, ever_connected_ = false;
     std::map<u16, MsgCount> counts_;
     std::map<int, u32> wanted_side_;

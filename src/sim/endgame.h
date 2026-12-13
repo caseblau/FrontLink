@@ -143,6 +143,7 @@ public:
     virtual void set_truce(u32 side, bool want) = 0;     // this game's side: the player's routine; the other: the side's
     virtual void shorten(float seconds) = 0;             // the ceasefire's countdown, if it runs and is longer
     virtual void use_numbers(const SideNumbers &n) = 0;  // a side's force as its game counts it, whenever sides are added up
+    virtual void forget_numbers() {}                     // nobody commands another side any more: this game's own count
     virtual void end_now(const EndOver &host) = 0;       // joining game: the host's battle is over - end this one
 };
 

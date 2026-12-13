@@ -7,13 +7,12 @@
 //   * whether the ESC menu is open (the ceasefire button sits under it) and closing it when the battle is over, so the
 //     statistics come up over the battle and not over the menu;
 //   * whether the player hid the interface (Ctrl+Backspace): the overlay hides too;
-//   * the Start button (sim/systems/ready_system.h): deployment and the initial orders are left when every player has
-//     pressed it. Three ways in, all detoured or none: the start action, the Start button / key, and the answer to the box
+//   * the Start button (sim/systems/ready_system.h): the host's ends deployment and the initial orders for everyone. Three ways in, all detoured or none: the start action, the Start button / key, and the answer to the box
 //     "end deployment?" (box 3).
 // In the menu program (i_opgame): whether the main menu is on screen, for the overlay's MULTIPLAYER entry; which screen
 // is up and what the Skirmish screen is set to (sim/battle_setup.h); opening the Skirmish, Missions or Operations screen
 // for the lobby's CHOOSE THE BATTLE - the game's own screen switch (adv_opgame, MiusPlayer's open_stock_screen); and the
-// Skirmish screen's start, held until every player is ready.
+// Skirmish screen's start, held until every player's game is in the lobby.
 #pragma once
 #include "gamedb.h"
 #include "../sim/battle_setup.h"

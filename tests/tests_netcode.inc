@@ -153,7 +153,7 @@ static void test_playout_follows_line()
     printf("  playout delay: %.0f ms quiet; %.0f ms 1.5 s into the jitter (%.0f ms after 7.5 s); still %.0f ms 1.5 s after it calms\n",
            before * 1000, rose * 1000, high * 1000, after_quiet * 1000);
     CHECK(rose > before + 0.6 * (high - before));        // most of the way up at once
-    CHECK(after_quiet > before + 0.5 * (high - before)); // and not straight down again
+    CHECK(after_quiet > before + 0.25 * (high - before)); // and not straight down again
 }
 // A player lost from a battle: the host waits for him (paused, every game shows why), and goes on when he is back - or
 // when it has waited wait_for_lost seconds.

@@ -11,6 +11,9 @@ namespace fl {
 namespace {
 
 volatile bool g_block_all, g_block_clicks, g_enter_ours, g_keep_running;
+bool g_told_active;
+// key presses as the window got them: one shorter than a frame is never seen down by the look at each frame
+volatile bool g_raw_held[256], g_raw_new[256];
 HWND g_window;
 WNDPROC g_old_proc;
 
@@ -35,6 +38,10 @@ UINT WINAPI raw_hook(HRAWINPUT h, UINT cmd, LPVOID data, PUINT size, UINT header
     if (in->header.dwType == RIM_TYPEKEYBOARD) {
         // presses only: a release always reaches the game, so a key held when the overlay took the input is not stuck
         bool release = (in->data.keyboard.Flags & RI_KEY_BREAK) != 0;
+        if (const USHORT vk = in->data.keyboard.VKey; vk > 0 && vk < 255) {
+            if (!release && !g_raw_held[vk]) g_raw_new[vk] = true;
+            g_raw_held[vk] = !release;
+        }
         if (!release && (g_block_all || (g_enter_ours && in->data.keyboard.VKey == VK_RETURN))) {
             in->data.keyboard.VKey = 0xff;            // no key, released
             in->data.keyboard.MakeCode = 0;
@@ -171,6 +178,15 @@ void OverlayInput::set_policy(const Policy &p)
     g_block_clicks = p.block_clicks;
     g_enter_ours = p.enter_is_ours;
     g_keep_running = p.keep_running;
+    if (!p.keep_running) g_told_active = false;
+    else if (g_window && g_old_proc && !g_told_active) {
+        g_told_active = true;
+        if (GetForegroundWindow() != g_window) {            // already behind another window: the game is told it is in front
+            CallWindowProcA(g_old_proc, g_window, WM_ACTIVATEAPP, TRUE, 0);
+            CallWindowProcA(g_old_proc, g_window, WM_ACTIVATE, WA_ACTIVE, 0);
+            CallWindowProcA(g_old_proc, g_window, WM_SETFOCUS, 0, 0);
+        }
+    }
 }
 
 void OverlayInput::poll(UiInput &out, float w, float h)
@@ -188,6 +204,7 @@ void OverlayInput::poll(UiInput &out, float w, float h)
                 if (ours) SetWindowLongPtrA(g_window, GWLP_WNDPROC, (LONG_PTR)g_old_proc);
                 FL_INFO("overlay: the game's window changed");
                 g_window = nullptr;
+                g_told_active = false;
                 g_old_proc = nullptr;
                 memset(g_was, 0, sizeof g_was);
             }
@@ -212,6 +229,7 @@ void OverlayInput::poll(UiInput &out, float w, float h)
     }
     if (!out.focused) {
         memset(g_was, 0, sizeof g_was);
+        for (int vk = 0; vk < 256; vk++) g_raw_held[vk] = g_raw_new[vk] = false;
         return;
     }
     out.down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
@@ -219,7 +237,8 @@ void OverlayInput::poll(UiInput &out, float w, float h)
     for (int vk = 1; vk < 256; vk++) {
         bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
         if (down) state[vk] = 0x80;
-        bool pressed = down && !g_was[vk];
+        bool pressed = !g_was[vk] && (down || g_raw_new[vk]);
+        g_raw_new[vk] = false;
         g_was[vk] = down;
         if (!pressed || is_mouse_button(vk)) continue;
         out.keys.push_back(vk);

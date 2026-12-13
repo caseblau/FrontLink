@@ -2,6 +2,8 @@
 #include "abi.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include <algorithm>
+#include <cmath>
 #include <intrin.h>
 
 namespace fl {
@@ -52,6 +54,7 @@ EngineClock::EngineClock(const GameDb &db, EngineWorld &world, HookManager &hook
     pause_at_ = opt_field(db_, "ctrltimer.pause");
     auto_at_ = opt_field(db_, "ctrltimer.auto");
     render_at_ = opt_field(db_, "ctrltimer.render");
+    quant_at_ = opt_field(db_, "ctrltimer.quant");
     g_clock = this;
 }
 
@@ -99,18 +102,19 @@ void EngineClock::update()
         return;
     }
     timer_ = (char *)timer;
-    FL_INFO("clock: pause, speed and battle time are shared: the battle pauses or runs faster when every player asks for it");
+    FL_INFO("clock: pause, speed and battle time are shared: the host pauses the battle and sets its speed for everyone");
 }
 
 void EngineClock::enter(char *timer)
 {
     shared_ = true;
+    due_ = 0;
     auto_was_ = timer[auto_at_];
     // the speed this player has set is his word; a pause that stands now is not (the engine's own, from the phase before)
     want_speed_ = clamp(float_at(timer, speed_at_), 0.1f, 8.0f);
     want_pause_ = false;
     if (wish) wish(want_pause_, want_speed_);
-    FL_INFO("clock: the battle's clock is every player's now (speed x%.2f here, automatic speed control %s)", want_speed_, auto_was_ ? "on" : "off");
+    FL_INFO("clock: the battle's clock is the host's now, for every player (speed x%.2f here, automatic speed control %s)", want_speed_, auto_was_ ? "on" : "off");
 }
 
 void EngineClock::leave(char *timer)
@@ -133,20 +137,55 @@ bool EngineClock::step(char *timer, float dt, u32 arg)
         else leave(timer);
     }
     if (!shared) return false;
+    // the battle goes on after a pause: what this player asked for before or during it is answered (the host's own pause
+    // cannot stand here - it would still be one)
+    if (paused_ && !d.paused && want_pause_) {
+        want_pause_ = false;
+        if (wish) wish(want_pause_, want_speed_);
+    }
     paused_ = d.paused;
     speed_ = d.speed;
     timer[pause_at_] = d.paused ? 1 : 0;
     timer[auto_at_] = 0;
-    const float rate = d.paused ? d.speed : d.speed * d.scale;
-    const bool still = rate < 0.01f;
-    // A running clock takes at least one 5 ms step however short the frame; at no speed it takes none, but (2026) tells the
-    // renderer that the game is paused, which puts its frame limiter on the paused rate: the link is taken away meanwhile.
-    void **link = still && render_at_ ? (void **)(timer + render_at_) : nullptr;
+    float_at(timer, speed_at_) = float_at(timer, now_at_) = d.speed;         // (what the interface shows)
+    if (d.paused) {
+        due_ = 0;
+        g_step(timer, dt, arg);
+        return true;
+    }
+    // The timer gives a running battle whole steps of 5 ms, at least one however short the frame: a call a frame made it
+    // run the faster the faster the PC draws (5% at 60 frames a second, half as fast again at 144) and unevenly. It also
+    // takes no more real time per call than its max_quant (70 ms). So what is due is kept here and given in whole 5 ms,
+    // under that (MiusPlayer). A hair over: 20 ms as a float is just under 20; the 2024 timer drops the rest, the 2026 one
+    // keeps it for the next call.
+    const double hair = render_at_ ? 1e-6 : 1e-4, tick = 0.005, speed = d.speed;
+    due_ += dt * d.scale * speed;
+    due_ = (std::min)(due_, (double)d.most * (std::max)(speed, 1.0));
+    double take = std::floor(due_ / tick + 1e-6) * tick;
+    if (take >= tick) {
+        const float quant = quant_at_ ? float_at(timer, quant_at_) : 0.07f;
+        const double real = quant > 0.01f && quant < 1 ? quant : 0.07;
+        const double most = (std::max)(std::floor((real - 2 * hair) * speed / tick) * tick, tick);
+        const int calls = (int)clamp(std::ceil(take / most - 1e-6), 1.0, 8.0);
+        for (int i = 0; i < calls && take > tick / 2; i++) {
+            double part = std::floor(take / (calls - i) / tick + 0.5) * tick;           // (even parts)
+            part = clamp(part, tick, most);
+            take -= part;
+            due_ -= part;
+            g_step(timer, (float)(part / speed + hair), arg);
+        }
+        if (due_ < 0) due_ = 0;
+        return true;
+    }
+    // No step due in this frame: the call is made all the same, at no speed (without it vehicles' tracks and wheels
+    // flicker). On 2026 that tells the renderer that the game is paused, which puts its frame limiter on the paused rate:
+    // the link is taken away meanwhile.
+    void **link = render_at_ ? (void **)(timer + render_at_) : nullptr;
     void *render = link ? *link : nullptr;
     if (link) *link = nullptr;
-    float_at(timer, speed_at_) = float_at(timer, now_at_) = still ? 0 : rate;
-    g_step(timer, dt, arg);
-    float_at(timer, speed_at_) = float_at(timer, now_at_) = d.speed;         // (what the interface shows)
+    float_at(timer, speed_at_) = float_at(timer, now_at_) = 0;
+    g_step(timer, 0.0f, arg);
+    float_at(timer, speed_at_) = float_at(timer, now_at_) = d.speed;
     if (link) *link = render;
     return true;
 }

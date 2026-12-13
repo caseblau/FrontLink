@@ -79,6 +79,8 @@ void HitSystem::net_tick(Session &s, double now)
             for (int slot : s.remote_slots()) s.send(slot, CH_EVENTS, MSG_HITS, bytes);
             stats_.sent_hits += msg.hits.size();
             stats_.sent_bytes += bytes.size();
+            // (the player's game lets go of the condition it had: it gets the one after the hit, changed or not)
+            for (const HitEvent &h : msg.hits) if (!h.vehicle) sent_.erase(h.unit);
         }
         // conditions after the hits that changed them: the same channel keeps that order
         if (now >= next_conditions_ && !s.remote_slots().empty()) {
@@ -122,13 +124,14 @@ bool HitSystem::on_message(Session &s, int from, const ReceivedMessage &m)
                 inbox_.pop_front();
                 stats_.overflow++;
             }
-            inbox_.push_back(h);
+            inbox_.push_back({ h, ++order_ });
             stats_.received++;
         }
     } else {
         ConditionsMsg msg;
         if (!decode(m.data, msg)) return true;
-        for (auto &e : msg.entries) want_[e.key] = e.condition;
+        ++order_;
+        for (auto &e : msg.entries) want_[e.key] = { e.condition, order_ };
     }
     return true;
 }
@@ -137,11 +140,15 @@ void HitSystem::pre_step(Session &s, double)
 {
     refresh(s);
     if (!s.is_client()) return;
-    if (!inbox_.empty()) {
-        NumberSystem *numbers = s.system<NumberSystem>();
+    NumberSystem *numbers = s.system<NumberSystem>();
+    if (inbox_.empty()) waiting_since_ = -1;
+    else if (waiting_since_ < 0) waiting_since_ = s.now();
+    // (with the host's numbers not known yet a hit would be refused, or be another shell's)
+    if (!inbox_.empty() && (!numbers || numbers->ready() || s.now() - waiting_since_ >= wait_for_numbers)) {
         Authority::Injecting replaying;
         while (!inbox_.empty()) {
-            HitEvent h = inbox_.front();
+            HitEvent h = inbox_.front().hit;
+            const u64 order = inbox_.front().order;
             inbox_.pop_front();
             if (numbers) {
                 h.ammo = numbers->to_local(h.ammo);
@@ -151,7 +158,8 @@ void HitSystem::pre_step(Session &s, double)
             if (r == IHitExecutor::Result::Done) {
                 stats_.applied++;
                 // the hit has just changed this soldier: the host's value from before it would undo the wound
-                if (!h.vehicle) want_.erase(h.unit);
+                auto w = h.vehicle ? want_.end() : want_.find(h.unit);
+                if (w != want_.end() && w->second.order < order) want_.erase(w);
             } else if ((u32)r < (u32)IHitExecutor::Result::Count) {
                 stats_.refused[(int)r]++;
             }
@@ -162,7 +170,7 @@ void HitSystem::pre_step(Session &s, double)
     IWorld *w = s.world();
     for (auto &kv : want_) {
         float c;
-        if (w->read_condition(kv.first, c) && c != kv.second && w->write_condition(kv.first, kv.second)) stats_.conditions_set++;
+        if (w->read_condition(kv.first, c) && c != kv.second.condition && w->write_condition(kv.first, kv.second.condition)) stats_.conditions_set++;
     }
 }
 

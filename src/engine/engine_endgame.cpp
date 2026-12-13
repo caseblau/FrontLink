@@ -293,6 +293,7 @@ void EngineEndgame::shorten(float seconds)
 }
 
 void EngineEndgame::use_numbers(const SideNumbers &n) { g.peer[n.side] = n; }
+void EngineEndgame::forget_numbers() { g.peer.clear(); }
 
 void EngineEndgame::end_now(const EndOver &host)
 {

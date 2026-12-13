@@ -86,6 +86,7 @@ class Runtime : public IUiActions {
 public:
     void attach(HMODULE self);
     void start(ObjMan *om);
+    void early(ObjMan *om);
     void frame();
     void render();
     void sim_step(u32 ms);
@@ -116,6 +117,8 @@ public:
     SkirmishChoice skirmish_;                 // host: the skirmish options set in the lobby
 
 private:
+    void keep_running(double now);            // in a session the game works on without focus (the engine's own switch)
+    void leave_lost_battle(double now);       // player: the host is out of this battle - back to the menus
     void follow_setup();                      // the host's setup screens -> the lobby (sim/battle_setup.h)
     void setup_reporter();
     void save_report(Report &r);              // out\frontlink_reports\, and to the report server when there is one
@@ -157,6 +160,10 @@ private:
     std::string report_status_, upload_shown_;
     double report_status_at_ = -100;
     u32 offline_reports_ = 0;
+    bool runs_unfocused_ = false, host_fought_ = false;
+    double host_gone_at_ = -1;
+    char lost_focus_was_ = 0;
+    double next_focus_try_ = 0;
     int gamemode_seen_ = -1;                  // the engine's last "gamemode" broadcast (-1: none yet)
     double battle_since_ = -1, next_layout_try_ = 0;   // the layout check (game/layout_check.h)
     SetupHub hub_;
@@ -202,6 +209,9 @@ private:
     std::string title_set_;
     void title_unsupported();
     UpdateCheck update_;
+    bool prepared_ = false, prepared_ok_ = false;
+    bool prepare(ObjMan *om);
+    void start_session();
     bool started_ = false, enabled_ = false, battle_hooked_ = false, closed_menu_ = false;
 };
 
@@ -233,10 +243,29 @@ void Runtime::attach(HMODULE)
     FL_INFO("FrontLink loaded in '%s' (pid %lu)", program_, GetCurrentProcessId());
 }
 
+// The first loading step of a multiplayer battle: the trench manager's hooks go in before the battle is built, so what is
+// put into the ground while it is built is seen too (MiusPlayer).
+void Runtime::early(ObjMan *om)
+{
+    if (!battle() || started_ || prepared_ || !prepare(om)) return;
+    std::string role = lower(cfg_.get_str("session", "role", "off"));
+    if (role != "host" && role != "client") return;
+    trenches_.reset(new EngineTrenches(db_, *world_, hooks_));
+}
+
 void Runtime::start(ObjMan *om)
 {
     if (started_) return;
     started_ = true;
+    if (!prepare(om)) return;
+    start_session();
+}
+
+// Configuration, the game's build, the world: false when FrontLink stays out of this game.
+bool Runtime::prepare(ObjMan *om)
+{
+    if (prepared_) return prepared_ok_;
+    prepared_ = true;
     std::string base = std::string(root_) + "\\frontlink\\";
     if (!cfg_.load_file((base + "frontlink.ini").c_str())) FL_WARN("no frontlink\\frontlink.ini - defaults");
     if (cfg_.get_bool("log", "debug")) log_set_level(LogLevel::Debug);
@@ -255,7 +284,7 @@ void Runtime::start(ObjMan *om)
                 unsupported_ = true;
                 off_reason_ = "it crashed the game twice, so it sits this start out - please send the logs (FrontLinkSetup)";
             }
-            return;
+            return false;
         }
     }
     db_.load((base + cfg_.get_str("database", "file", "offsets\\gtmf.ini")).c_str());
@@ -267,7 +296,7 @@ void Runtime::start(ObjMan *om)
             unsupported_ = true;
             if (cfg_.get_bool("update", "check", true)) update_.start(root_, FL_REPO, FL_VERSION);
         }
-        return;
+        return false;
     }
     if (cfg_.get_bool("log", "crash_dumps", true)) crash_dump_install(std::string(root_) + "\\out", program_);
     {   // a crash last time: its line once more in this log (then kept as "reported", for "Collect logs")
@@ -287,6 +316,11 @@ void Runtime::start(ObjMan *om)
     world_->attach(om);
     // a battle program's description: who commands which unit (sides for the order checks and versus deployment)
     if (battle()) world_->load_battle((std::string(root_) + "\\" + kImagePath).c_str());
+    return prepared_ok_ = true;
+}
+
+void Runtime::start_session()
+{
 
     // one player id for every program this game starts (the host gives a returning player his slot back by it)
     if (env("FL_PLAYER_ID").empty() && !cfg_.get_int("player", "id", 0)) {
@@ -336,8 +370,9 @@ void Runtime::start(ObjMan *om)
     gate.press = [this]() { return session_ && ready_ && ready_->press(*session_); };
     gate.blocker = [this]() { return start_blocker(); };
     menu_->set_gate(gate);
-    if (!battle()) {
+    if (!battle() || (session_ && session_->is_client()))
         hook_program_start(hooks_, [this](const char *cl) { return on_program_start(cl); });
+    if (!battle()) {
         operation_.reset(new EngineOperation(db_, *world_, hooks_, root_));
         bind_operation();
         if (session_) session_->system<OperationSystem>()->resume(EngineOperation::carried());
@@ -434,10 +469,10 @@ bool Runtime::open_session()
     ready_ = session_->add_system<ReadySystem>();
     session_->add_system<OrderSystem>();
     session_->add_system<NumberSystem>();
+    session_->add_system<StateSystem>();                     // (first of a step: shots, hits and damage come on top of a state)
     session_->add_system<ShotSystem>();
     session_->add_system<HitSystem>();
     session_->add_system<DamageSystem>();
-    session_->add_system<StateSystem>();
     session_->add_system<SeatSystem>();
     session_->add_system<SightSystem>();
     session_->add_system<PoseSystem>();
@@ -535,6 +570,8 @@ void Runtime::install_battle_hooks()
     state_.reset(new EngineState(db_, *world_, hooks_));
     state_->install();
     session_->system<StateSystem>()->set_access(state_->mapped() ? state_.get() : nullptr);
+    session_->system<StateSystem>()->settle_seconds = session_->system<SeatSystem>()->settle_seconds = cfg_.get_float("session", "settle_seconds", 12);
+    session_->system<HitSystem>()->wait_for_numbers = 10;
     seats_.reset(new EngineSeats(db_, *world_));
     session_->system<SeatSystem>()->set_access(seats_->ok() ? seats_.get() : nullptr);
     poses_.reset(new EnginePoses(db_, *world_, hooks_));
@@ -547,6 +584,7 @@ void Runtime::install_battle_hooks()
     endgame_->bind(session_->system<EndgameSystem>());
     endgame_->update();
     session_->system<EndgameSystem>()->set_access(endgame_.get());
+    session_->system<EndgameSystem>()->before_end = [this]() { if (menu_) menu_->close_esc_menu(); };     // (the statistics come up over the battle)
     ground_.reset(new EngineGround(db_, *world_, hooks_));
     ground_->update();
     session_->system<GroundSystem>()->set_access(ground_.get());
@@ -556,7 +594,7 @@ void Runtime::install_battle_hooks()
     fires_.reset(new EngineFires(db_, *world_, hooks_));
     fires_->update();
     session_->system<FireSystem>()->set_access(fires_.get());
-    trenches_.reset(new EngineTrenches(db_, *world_, hooks_));
+    if (!trenches_) trenches_.reset(new EngineTrenches(db_, *world_, hooks_));
     session_->system<TrenchSystem>()->set_access(trenches_.get());
     statistics_.reset(new EngineStats(db_, *world_, hooks_));
     session_->system<StatsSystem>()->set_access(statistics_.get());
@@ -579,20 +617,27 @@ void Runtime::install_battle_hooks()
 
 // The game starts a program. The host's menu starting a battle: the battle goes to every player in the menu first, and
 // the host's battle program starts once they all have it (or after [session] launch_wait seconds).
-// No battle starts while a player is not ready. The Skirmish screen's start is held before it gets here
+// No battle starts while a player's game is not in the lobby. The Skirmish screen's start is held before it gets here
 // (EngineMenu::hold_skirmish), the operation's map and the Missions screen take no clicks; one that comes through all the
-// same (a key) is only seen here, where the game stands still: it waits launch_wait seconds for READY, then goes back to the lobby instead.
+// same (a key) is only seen here, where the game stands still: it waits launch_wait seconds for it, then goes back to the lobby instead.
 std::string Runtime::on_program_start(const char *cl)
 {
+    if (battle()) {
+        // A player's battle that belongs to an operation ends by starting that operation's map - but it is the host's
+        // operation, not his: back to the menus instead, where he finds the host again (MiusPlayer).
+        if (!session_ || !session_->is_client() || !strstr(cl, "opgame.progpack")) return "";
+        FL_INFO("lobby: the battle is over - back to the menus, and from there to the host's map");
+        return "\"" + std::string(root_) + "\\starter_x64.exe\"";
+    }
     if (!session_ || !session_->is_host() || !lobby_ || !strstr(cl, "tacgame.progpack")) return "";
     auto *ops = session_->system<OperationSystem>();
     const double wait = cfg_.get_float("session", "launch_wait", 30);
-    // a battle that comes straight out of an operation's turn: every player's "next turn" was his word for it
+    // a battle that comes straight out of an operation's turn, before its command tags went back
     const bool from_turn = lobby_->state().mode == LobbyMode::Operation && ops->tags_pending();
-    auto blocker = [&]() { return ready_->start_blocker(*session_, !from_turn); };
+    auto blocker = [&]() { return ready_->start_blocker(*session_); };
     if (!blocker().empty()) {
         FL_INFO("lobby: the host starts a battle - %s", blocker().c_str());
-        lobby_->set_place(*session_, "The host wants to start the battle: press READY");
+        lobby_->set_place(*session_, "The host starts the battle once every game is in the lobby");
         ops->set_paused(true);
         for (double until = now_seconds() + wait; !blocker().empty() && now_seconds() < until; Sleep(5)) session_->update(now_seconds());
         ops->set_paused(false);
@@ -639,7 +684,7 @@ std::string Runtime::on_program_start(const char *cl)
     }
     // a player asked for the side this battle does not give him: it is turned round before this game's battle program
     // reads it (the players get this one: versus, turned again on their side)
-    if (lobby_->state().mode == LobbyMode::Skirmish && lobby_->side_wish()) {
+    if (!operation && lobby_->side_wish()) {
         BattleFile set;
         u32 want = lobby_->side_wish();
         bool versus = lobby_->state().versus;
@@ -680,6 +725,11 @@ std::string Runtime::on_program_start(const char *cl)
                                        : "The battle did not start: no other player's game could prepare it.");
     save_players();
     SetEnvironmentVariableA("FL_SESSION_ROLE", "host");          // the battle program hosts too
+    if (operation) {
+        // the map after this battle is another state of the operation: the other player is given it anew
+        ops->turn_ran();
+        SetEnvironmentVariableA("FL_OP_EPOCH", std::to_string(ops->epoch()).c_str());
+    }
     return "";
 }
 
@@ -895,7 +945,7 @@ void Runtime::leave()
 
 void Runtime::set_ready(bool ready) { if (session_ && lobby_) lobby_->set_ready(*session_, ready); }
 
-// The side this player asks for in a skirmish: kept for the rest of this game run (the environment goes on to the
+// The side this player asks for in a skirmish or a mission: kept for the rest of this game run (the environment goes on to the
 // battle program and back to the menus with it; [player] side in frontlink.ini sets it from the start).
 void Runtime::next_side()
 {
@@ -969,6 +1019,63 @@ void Runtime::choose_battle(LobbyMode mode)
     }
 }
 
+// A joining game's battle is the host's: when he has left it (closed his game, or gone back to the menus) or has not come
+// back in wait_for_lost seconds, this game goes back to the menus too, as MiusPlayer does - and finds the host from there.
+// Not from a battle that is over: its player leaves it himself, from the statistics.
+void Runtime::leave_lost_battle(double now)
+{
+    if (!battle() || exit_at_ >= 0 || !session_ || !session_->client() || !lobby_) return;
+    auto *eg = session_->system<EndgameSystem>();
+    auto *clock = session_->system<ClockSystem>();
+    const bool here = session_->connected();
+    // (a player may be in his battle program while the host's menu program still sends the battle to the others: that one
+    // closing is not the host leaving)
+    if (here && session_->authority().phase != Phase::Menu) host_fought_ = true;
+    double since = 0;
+    bool closed = false;
+    const char *why = nullptr;
+    if ((eg && eg->over()) || gamemode_seen_ == 3) why = nullptr;
+    else if (here) {
+        if (lobby_->heard() && !lobby_->state().in_battle) why = "The host has left the battle.";
+    } else if (session_->client()->state() == ClientState::Rejected) {
+        why = "The host refused this game's return to the battle.";
+    } else if (session_->lost(since, closed) && host_fought_) {
+        if (closed) why = "The host has left the battle.";
+        else if (clock && now - since >= clock->wait_for_lost) why = "The connection to the host did not come back.";
+    }
+    if (!why) { host_gone_at_ = -1; return; }
+    if (host_gone_at_ < 0) host_gone_at_ = now;
+    if (now - host_gone_at_ < 4) return;
+    host_gone_at_ = now + 30;                            // (should the menus not start: tried again later)
+    FL_INFO("lobby: %s Back to the menus", why);
+    SetEnvironmentVariableA("FL_LOBBY_NOTE", why);
+    SetEnvironmentVariableA("FL_FROM_BATTLE", "1");
+    if (start_program(root_, "")) exit_at_ = now + 1;
+}
+
+// Without this the engine gives an inactive window only a reduced frame: a player who switched to another program held the
+// battle up for everyone (MiusPlayer).
+void Runtime::keep_running(double now)
+{
+    const bool want = session_ != nullptr;
+    if (want == runs_unfocused_ || now < next_focus_try_ || !world_ || !world_->objman()) return;
+    next_focus_try_ = now + 1;
+    if (!db_.has_field("loader.lost_focus") || !db_.has_field("window.slot_lost_focus")) return;
+    Object *loader = engine::find_object(world_->objman(), "i_loader", "loader");
+    Object *window = engine::find_object(world_->objman(), "i_window", "window");
+    const size_t slot = db_.field("window.slot_lost_focus");
+    char *setting = loader ? (char *)loader + db_.field("loader.lost_focus") : nullptr;
+    if (!setting || !window || !engine::readable(setting, 1) || !engine::readable(window->vtbl, (slot + 1) * sizeof(void *))) return;
+    const u8 *base = (const u8 *)GetModuleHandleA("base_main.codelib"), *fn = (const u8 *)window->vtbl[slot];
+    size_t size = 0;
+    if (!engine::module_range(base, size) || fn < base || fn >= base + size) return;
+    if (want) lost_focus_was_ = *setting;
+    *setting = want ? 1 : lost_focus_was_;
+    ((void (*)(Object *, char))fn)(window, *setting);
+    runs_unfocused_ = want;
+    FL_INFO("focus: the game %s", want ? "works on when another window is in front" : "treats a lost focus as the player has it set again");
+}
+
 // Each frame in the menu program: the screen the host is on becomes the lobby's game type and what every player's lobby
 // says; leaving it for the main menu (or coming back from a battle) brings the lobby up.
 void Runtime::follow_setup()
@@ -985,7 +1092,8 @@ void Runtime::follow_setup()
 
 void Runtime::toggle_truce()
 {
-    if (auto *eg = session_ ? session_->system<EndgameSystem>() : nullptr) eg->word(!eg->my_word());
+    auto *eg = session_ ? session_->system<EndgameSystem>() : nullptr;
+    if (eg && eg->truce_state(*session_)) eg->word(!eg->my_word());
 }
 
 void Runtime::panel_docked(bool docked)
@@ -1025,8 +1133,8 @@ void Runtime::build_view(double now)
         LobbyMode m;
         if (hub_.setting_up() && setup_mode(hub_.screen(), m)) v.setup_banner = kWhat[(int)m % 3];
         if (!start_wait_.empty())
-            v.setup_wait = menu_->start_asked() ? "You are ready: the battle starts with the other players. " + start_wait_
-                                                : (hold_missions_ ? "You can pick a mission once everyone is ready. "
+            v.setup_wait = menu_->start_asked() ? "Start pressed: the battle begins once every game is here. " + start_wait_
+                                                : (hold_missions_ ? "You can pick a mission once every player's game is here. "
                                                                   : "The battle cannot start yet. ") + start_wait_;
     }
     v.steam = steam_ != nullptr;
@@ -1088,7 +1196,7 @@ void Runtime::build_view(double now)
             v.sk_size = option_label(skirmish_, SkirmishOption::Size);
             v.sk_hour = option_label(skirmish_, SkirmishOption::Hour);
         }
-        if (ls.mode == LobbyMode::Skirmish && !battle()) {
+        if (ls.mode != LobbyMode::Operation && !battle()) {
             if (s.is_client()) {
                 u32 mine = lobby_->side();
                 v.my_side = side_title(mine);
@@ -1134,8 +1242,6 @@ void Runtime::build_view(double now)
     } else if (!battle() && s.is_host()) {
         if (hold_map_) v.status = (hold_missions_ ? "The mission list waits: " : "The turn's battles: ") + start_wait_;
         else if (v.status.empty()) v.status = start_wait_;
-    } else if (!battle() && lobby_ && v.connected && !v.me_ready && !v.host_in_battle && (v.status.empty() || (ops && ops->viewing()))) {
-        v.status = "The host cannot start until you are ready: F9, then READY";
     }
     if (v.status.empty() && !battle()) v.status = update_.notice();
     if (s.is_client() && !v.connected) v.status = v.connecting ? "Connecting to the host..." : "No answer from the host - trying again";
@@ -1148,8 +1254,9 @@ void Runtime::build_view(double now)
     v.net_detail = net_detail_lines(s);
     if (s.is_host()) {
         std::string ip = local_ip(), port = std::to_string(cfg_.get_int("session", "port", kDefaultPort));
-        v.where = "Players join at " + (ip.empty() ? std::string("this PC's address") : ip) + ":" + port +
-                  (steam_ ? ", or as your Steam friends" : "");
+        // (that address only reaches this PC from its own network)
+        v.where = "Same network: " + (ip.empty() ? std::string("this PC's address") : ip) + ":" + port + ". Over the internet: " +
+                  (steam_ ? "invite through Steam, or " : "") + "your public address, UDP port " + port + " forwarded";
         if (!ip.empty()) v.invite = ip + ":" + port;
         if (s.server()) v.locked = s.server()->locked();
         v.can_invite = steam_ && steam_->can_invite();
@@ -1160,9 +1267,10 @@ void Runtime::build_view(double now)
     }
     if (battle() && s.authority().phase == Phase::Battle) {
         auto *eg = s.system<EndgameSystem>();
-        if (eg && !eg->over() && endgame_ && endgame_->ok()) {
-            u32 others = eg->words() & ~(1u << s.local_slot());
-            v.truce = eg->my_word() ? (others ? 4 : 2) : others ? 3 : 1;
+        if (eg && endgame_ && endgame_->ok()) {
+            v.truce = eg->truce_state(s);
+            v.truce_note = eg->status(s);
+            if (!v.truce_note.empty() && (!s.is_client() || v.connected)) v.status = v.truce_note;
         }
     }
     int off = 0;
@@ -1177,10 +1285,12 @@ void Runtime::frame()
 {
     if (unsupported_) { title_unsupported(); return; }
     if (!enabled_) return;                   // an unknown build: FrontLink stays out of the game, input included
+    engine::readable_new_step();
     double now = now_seconds();
     if (now >= next_crash_check_) { next_crash_check_ = now + 5; crash_dump_keep(); }
     if (exit_at_ >= 0 && now >= exit_at_) {
-        FL_INFO("lobby: this game's battle program has started - the menu program ends");
+        FL_INFO("lobby: this game's %s", battle() ? "menus have been started - the battle program ends"
+                                                  : "battle program has started - the menu program ends");
         stop();
         // (no ExitProcess: its teardown would run D3D and Steam calls under the loader lock after their threads died)
         TerminateProcess(GetCurrentProcess(), 0);
@@ -1204,7 +1314,7 @@ void Runtime::frame()
         }
     }
     if (session_) session_->update(now);
-    // the battle's phases, and a battle's start, wait for every player (sim/systems/ready_system.h)
+    // the battle's phases, and a battle's start, wait for every player's game (sim/systems/ready_system.h)
     if (session_ && ready_ && menu_ && battle()) {
         ready_->set_gated(menu_->start_gated());
         if (menu_->start_gated() && ready_->step_due(*session_, now)) menu_->step_phase();
@@ -1230,7 +1340,7 @@ void Runtime::frame()
     // the session and its systems, so there it is never torn down - the player is told instead.
     if (session_ && session_->client() && battle()) {
         if (session_->client()->state() == ClientState::Rejected && error_.empty())
-            error_ = "The host refused this game's return to the battle - it goes on alone.";
+            error_ = "The host refused this game's return to the battle - back to the menus.";
     } else if (session_ && session_->client()) {
         ClientState cs = session_->client()->state();
         if (cs == ClientState::Rejected || (cs == ClientState::TimedOut && !session_->connected() && !battle() &&
@@ -1259,8 +1369,15 @@ void Runtime::frame()
         if (eg && eg->over()) closed_menu_ = menu_->close_esc_menu() || menu_->esc_menu_open() != 1;
     }
     fps_frames_++;
-    if (now - fps_at_ >= 1) { fps_ = fps_frames_; fps_frames_ = 0; fps_at_ = now; }
+    if (now - fps_at_ >= 1) {
+        fps_ = fps_frames_;
+        fps_frames_ = 0;
+        fps_at_ = now;
+        if (auto *clock = session_ ? session_->system<ClockSystem>() : nullptr) clock->set_fps(fps_);
+    }
 
+    leave_lost_battle(now);
+    keep_running(now);
     find_games(now);
     follow_setup();
     UiInput in;
@@ -1299,7 +1416,9 @@ void Runtime::render()
 void Runtime::sim_step(u32 ms)
 {
     if (!world_) return;
+    engine::readable_new_step();
     world_->add_sim_ms(ms);
+    world_->refresh();                       // (units that came or went since the last step)
     if (shots_) shots_->on_sim_step();
     if (session_) session_->pre_step(world_->sim_time());
 }
@@ -1403,7 +1522,7 @@ void on_ctrl_tick(Object *, void *msg)
     g_runtime.sim_step(*(u32 *)((char *)msg + 0x18));
 }
 void on_render(Object *, void *) { g_runtime.render(); }
-void on_generate(Object *, void *) {}
+void on_generate(Object *o, void *) { g_runtime.early(o->objman); }
 
 void *net_dtor(Network *n, u64 flags)
 {

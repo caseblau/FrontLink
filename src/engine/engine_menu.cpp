@@ -18,7 +18,8 @@ size_t g_box;
 EngineMenu *g_menu;
 bool g_start_on;                     // every way into the Start button is hooked (a half-gated one would let a player skip)
 
-// Start pressed while the battle waits for every player: his mark, not the game's
+// Start pressed with other players in the battle: the phase is stepped when every game is in it (the host's), or the host is
+// told (a player's) - not by the game itself
 bool taken() { return g_start_on && g_menu && g_menu->gate().press && g_menu->gate().press(); }
 int phase_now() { return g_menu && g_menu->gate().phase ? g_menu->gate().phase() : -1; }
 
@@ -49,8 +50,11 @@ void box_result_hook(Object *ui, int result, u64 c, u64 d)
 {
     const u32 box = g_box && readable((u8 *)ui + g_box, 4) ? *(u32 *)((u8 *)ui + g_box) : 0xffffffffu;
     // box 3, "end deployment?": a yes becomes a no for the engine (the box closes, nothing else happens) and this
-    // player's mark; the phase is stepped once every player has his
-    if (result && box == 3 && phase_now() == 0 && taken()) result = 0;
+    // player's mark; the phase is stepped when the host's word counts (ready_system.h)
+    // (the host may have ended deployment while the box was still open here: that answer comes too late and does nothing -
+    // the engine would step the next phase with it, in this game alone)
+    const int phase = phase_now();
+    if (result && box == 3 && g_start_on && (phase > 0 || (phase == 0 && taken()))) result = 0;
     bool withdraw = result && box == 0;
     if (withdraw) {
         FL_INFO("menu: Withdraw chosen in the ESC menu");
@@ -119,7 +123,7 @@ void EngineMenu::update()
             st.detour("interf_start_key", key, (void *)start_key_hook, (void **)&g_start_key);
             start_ = g_start_on = st.commit();
         }
-        if (start_) FL_INFO("menu: deployment and the initial orders end when every player has pressed Start");
+        if (start_) FL_INFO("menu: the host's Start ends deployment and the initial orders for everyone");
         else FL_WARN("menu: the Start button is not known in this build - each game leaves deployment on its own");
     } else {
         opgame_ = find_object(om, "i_opgame", "opgame");
@@ -128,7 +132,7 @@ void EngineMenu::update()
         if (opgame_ && skirmish_ && screen_) {
             Feature f("skirmish start", hooks_);
             f.detour("menu_skirmish", db_.code("menu_skirmish"), (void *)skirmish_hook, (void **)&g_skirmish);
-            if (f.commit()) FL_INFO("menu: the Skirmish screen's start waits for every player's READY");
+            if (f.commit()) FL_INFO("menu: the Skirmish screen's start waits until every player's game is in the lobby");
         }
     }
 }
@@ -140,9 +144,9 @@ bool EngineMenu::step_phase()
     return true;
 }
 
-// The host presses start on the Skirmish screen while somebody is not ready: remembered, and pressed for him when they
-// are; pressed again, he takes it back. (The entry is also called to open the screen, and by the game itself for a start
-// it held back while the menu music faded out: both go through.)
+// The host presses start on the Skirmish screen while somebody's game is not in the lobby: remembered, and pressed for him
+// when it is; pressed again, he takes it back. (The entry is also called to open the screen, and by the game itself for a
+// start it held back while the menu music faded out: both go through.)
 bool EngineMenu::hold_skirmish(void *controller)
 {
     u8 *c = (u8 *)controller;
@@ -162,7 +166,7 @@ void EngineMenu::tick_start()
     if (!c || !g_skirmish || *(int *)(c + screen_) != 0x11) { asked_ = false; return; }       // (left the screen)
     if (gate_.blocker && !gate_.blocker().empty()) return;
     asked_ = false;                                  // (once: a start the screen turns down needs another press)
-    FL_INFO("lobby: every player is ready - the battle starts");
+    FL_INFO("lobby: every player's game is here - the battle starts");
     static const u8 no_event[16] = {};
     launching_ = true;
     g_skirmish(c, 0, skirmish_event_ ? (u64)no_event : 0, 0);

@@ -219,6 +219,12 @@ bool EngineDamage::write(EntityKey key, const VehicleDamage &want)
     return true;
 }
 
+void EngineDamage::set_buttoned(EntityKey key, u8 buttoned)
+{
+    char *v = vehicle(key);
+    if (v && (u8)v[buttoned_] != buttoned) v[buttoned_] = (char)buttoned;
+}
+
 // ---------------------------------------------------------------- tracks
 float EngineDamage::repair_time(EntityKey key)
 {

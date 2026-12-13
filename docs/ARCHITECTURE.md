@@ -82,12 +82,26 @@ packet carried without waiting for the next refresh.
 
 The battle's timer asks `ClockSystem::drive` every frame, paused or not (`engine/engine_clock.*`: `i_ctrltimer`'s step
 detoured, its set speed / set pause / is paused slots hooked; all or none). While other players are in the battle:
-* The interface's pause and speed keys are the player's *wish* (`MSG_PLAYER_WISH`); the host decides (pause when everyone
-  asks, the slowest of the faster speeds) and says who asks for what (`MSG_CLOCK_WISHES`). The pauses the game makes by
+* The host's pause and speed keys are everyone's. Another player's are his *wish* (`MSG_PLAYER_WISH`), a question to the
+  host; the host's game tells everyone who asks for what (`MSG_CLOCK_WISHES`). The pauses the game makes by
   itself (the ESC menu, an event's box) are told apart by where the call comes from and are nobody's.
 * A client runs at 0.25x to 4x the agreed speed to meet the host's time, and takes it over when it is 20 s away or new.
 * Each client says where it is (`MSG_PLAYER_TIME`); the host slows down from 0.4 s of lead and stops at 0.9 s.
 * A client that lost the host stands still for at most `wait_for_lost`.
+* What is due is given to the game's timer in whole steps of 5 ms; a frame with none calls it at no speed. A call a frame
+  made the battle run the faster the faster the PC draws.
+* A speed above normal is worked up to, and held while the host's game or a player's draws 30 frames a second or fewer.
+* Once both sides want a ceasefire no pause holds the last seconds up.
+
+`sim/play_clock.h` follows the host's battle time as its messages arrive. Remote units are shown a little behind it (one
+interval and twice the jitter), each step by the battle time the step covers (`sim/interp.h`). Vehicles another game
+drives also get their steering, and their wheels and tracks are turned here by the speed they have. A standing one is left
+to this game's suspension within 25 cm. A soldier seated here is never written: his vehicle places him.
+
+Asking Windows whether memory can be read is slow, so `engine::readable` keeps its answers for half a second per thread.
+
+A player's battle goes back to the menus when the host has left it (4 s after), or when the host has been lost for
+`wait_for_lost`; from there his game finds the host again by itself.
 
 The host's clock pauses a battle while a player lost from it can still come back (`wait_for_lost`, at most 60 s). The
 clock message says how many are awaited, so every game shows why it stands still.
@@ -194,8 +208,11 @@ What changes from MiusPlayer: no acknowledgement per version, no resend timers, 
 bulk channel is reliable and ordered, so a difference is taken against the version last sent, and a receiver that does
 not hold its base (a forged or stale one, a player back after a drop) asks once for the whole state. One rate controller
 for all traffic instead of a second one for states. Object places are matched once per table on the joining side (MiusPlayer
-matched both tables in both games). A joining game's own states reach the host only while its numbers agree - MiusPlayer
-loaded them with the joining game's numbers in any case. In the headless test (5% loss) every unit in two joining games
+matched both tables in both games). A joining game's own states reach the host only while its numbers agree; otherwise (an
+operation's battle can number things differently) the host has those units by place, seat and animation alone.
+
+As in MiusPlayer: no state goes into a battle in its first 12 seconds (`settle_seconds`, seats too) or before the numbers
+are matched, and supply trucks never get one (the game crashes in its renderer soon after): they go by place alone. In the headless test (5% loss) every unit in two joining games
 and a late joiner ended as the host's, about 15% of the state's bytes on the wire, and a forged difference was answered
 with one whole state.
 
@@ -231,7 +248,7 @@ Not yet done: nothing has been run in the real game yet.
 
 What changes from MiusPlayer: one message for both, about 40 bytes a soldier instead of a fixed 104-byte record. What is
 due is ranked rather than sent in list order, so a slow line still serves every unit and changed orders always go first,
-within a byte budget instead of unpaced. Values from a game that does not decide that unit are refused, and stale ones
+within a byte budget instead of unpaced (saved up over the ticks, so that a share smaller than a message still gets one). Values from a game that does not decide that unit are refused, and stale ones
 (stamp older than what is held) are dropped. Which soldiers are held back is recomputed every second and when the phase
 changes. In versus deployment a joining player's own soldiers and guns go to the host, and the host takes them over as
 deployment ends. In the headless test (5% loss, every soldier turning, every turret traversing at 0.5 rad/s), a joining
@@ -281,7 +298,8 @@ not re-checked here.
 
 What changes from MiusPlayer:
 - **Any number of players.** A ceasefire needs every player's word, and the host settles each side's word; MiusPlayer
-  handled two players. A player who leaves no longer holds the others' word up.
+  handled two players. A player who leaves no longer holds the others' word up; one whose connection dropped does while his
+  place is kept, and his word stands again when he is back.
 - **Sides passed on.** The host passes every side's numbers on, so every game, not only the host, uses the count of
   the game that commands a side.
 - **Checked senders.** A side's withdrawal is accepted only from a game whose player commands that side, and a result
@@ -485,9 +503,9 @@ What changes from MiusPlayer:
 | Preview | `tools/ui_preview.cpp` | The same `Ui` drawn with GDI+ into PNG files, to check a layout without the game |
 | Input | `ui/input.*` | Polled keys and mouse; while the overlay has the input the game gets none (IAT hooks on the four user32 calls in the game modules, a window-procedure subclass) |
 | Game | `engine/game_shell.*`, `engine/engine_menu.*` | The profile, the battle description file, starting programs; base_shell's `CreateProcessA` caught so the host's battle reaches every player first; the ESC menu (open, close) and Withdraw (`menu_box_result`) |
-| Waiting for everyone | `sim/systems/ready_system.*`, `engine/engine_menu.*` | Pure: who a battle's start (`start_blocker`) and a phase's end (`press`, `step_due`) wait for. Each game says how far its player is (`MSG_PHASE_READY`), the host tells everyone who is waited for (`MSG_PHASE_WAIT`). The host's program hands its players' ids to the next one (`FL_SESSION_PLAYERS`), which waits for them while they load (`[session] wait_for_players`). Engine: the battle's Start (`interf_start_action`, `interf_start_key` and box 3 in `menu_box_result`, all or none) and the Skirmish screen's start (`menu_skirmish`) detoured. A FrontLink older than these messages is not waited for in a battle |
+| The host's start, and who it waits for | `sim/systems/ready_system.*`, `engine/engine_menu.*` | Pure: whose game a battle's start (`start_blocker`) and a phase's end (`press`, `step_due`) wait for; then the host's word is enough. Each game says which phase it is in and whether its player has finished (`MSG_PHASE_READY`), the host tells everyone who is waited for (`MSG_PHASE_WAIT`). The host's program hands its players' ids to the next one (`FL_SESSION_PLAYERS`), which waits for them while they load (`[session] wait_for_players`). Engine: the battle's Start (`interf_start_action`, `interf_start_key` and box 3 in `menu_box_result`, all or none) and the Skirmish screen's start (`menu_skirmish`) detoured. A FrontLink older than these messages is not waited for in a battle |
 
-How a battle starts: the host clicks the battle in its menu as always. It goes on once every player has pressed READY
+How a battle starts: the host clicks the battle in its menu as always. It goes on once every player's game is in the lobby
 (the Skirmish screen's start is held; an operation's map takes no clicks; anything else is held at the program start for
 at most `launch_wait`, then the lobby comes back instead). Its game catches the start of the battle program,
 sends the description (and, in an operation, the ground's damage files) to every player in the menu and waits until
@@ -526,7 +544,8 @@ groups his side had fought were identified for him on the next copy.
 
 Not yet done: nothing has been run in the real game yet. Operations are for two players (the host and the first other
 player). The other side's intelligence finds (MiusPlayer's ability-pass hook) are not kept; only groups that fought are.
-After a battle a joining game comes back to its menu and gets the next copy from there.
+After a battle a joining game goes back to the menus, not to the host's operation (the game's own program start is caught),
+and gets the next copy from there. A copy to look at takes no clicks.
 ### Planned additions beyond MiusPlayer
 
 * **Drift reports** (`sim/systems/drift_system.*`, `sim/drift.h`; done): every 10 s the host sends each joining game,

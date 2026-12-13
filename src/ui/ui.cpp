@@ -817,7 +817,7 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
         value(d, t, 2, "SET UP THE BATTLE", Close);
     }
     else {
-        cell(d, t, 2, v.me_ready ? "You are ready" : "Ready for the battle?");
+        cell(d, t, 2, v.me_ready ? "The host sees that you are ready" : "Tell the host you are ready");
         value(d, t, 2, v.me_ready ? "NOT READY" : "READY", Ready);
     }
     t.y += row;
@@ -842,7 +842,7 @@ void Ui::draw_panel(IDraw &d, float W, float H, const UiView &v, double)
         return;
     }
     float tw = 250 * s;
-    // the host in a battle: a player clicked here can be taken out (one who never presses Start holds everyone up)
+    // the host in a battle: a player clicked here can be taken out (a game that never gets there holds everyone up)
     const bool can_kick = v.battle_program && v.role == UiView::Host;
     for (auto &p : v.players)
         tw = (std::max)(tw, d.text_width(13.5f * s, p.you, p.name + "  [" + p.tag + "]") + (can_kick && p.slot > 0 && p.slot == selected_ ? 110.0f : 40.0f) * s);
@@ -960,20 +960,16 @@ void Ui::draw_truce(IDraw &d, float, float H, const UiView &v)
 {
     if (!v.esc_menu_open || !v.truce) return;
     static const char *const kLabels[5] = { "", "CEASEFIRE", "CEASEFIRE PROPOSED", "ACCEPT CEASEFIRE", "CEASEFIRE AGREED" };
-    static const char *const kTips[5] = { "", "Ask the other side to stop the battle", "Click again to take it back",
-                                          "The other side asks to stop the battle", "The battle ends when it can" };
+    static const char *const kTips[5] = { "", "The battle ends once every player agrees", "Click again to take it back",
+                                          "Click to agree", "Click to take it back" };
     float x = 8 * s_, y = H * 0.668f, w = 250 * s_, h = 40 * s_;
     truce_[0] = x; truce_[1] = y; truce_[2] = w; truce_[3] = h;
     truce_hot_ = over(x, y, w, h);
     int t = v.truce < 0 || v.truce > 4 ? 1 : v.truce;
-    if (t == 4) {
-        box(d, x, y, w, h, s_, false, false);
-        d.text(x + (w - d.text_width(17 * s_, false, kLabels[4])) / 2, y + h / 2 - 17 * s_ * 0.62f, 17 * s_, false, kGood, kLabels[4]);
-        truce_hot_ = false;
-        return;
-    }
     button(d, x, y, w, h, kLabels[t], Truce, 0, 19);
-    if (truce_hot_) d.text(x, y + h + 6 * s_, 15 * s_, false, 0xfff2e6c8, kTips[t]);
+    if (!truce_hot_) return;
+    d.text(x, y + h + 6 * s_, 15 * s_, false, 0xfff2e6c8, v.truce_note.empty() ? kTips[t] : v.truce_note);
+    if (!v.truce_note.empty()) d.text(x, y + h + 26 * s_, 15 * s_, false, 0xfff2e6c8, kTips[t]);
 }
 
 }  // namespace fl

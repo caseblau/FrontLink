@@ -1,5 +1,5 @@
-// Nobody runs ahead (included by tests.cpp after tests_lobby.inc): the host's start in the lobby, and the Start button in
-// deployment and the initial orders (sim/systems/ready_system.h).
+// The host's word, once every game is there (included by tests.cpp after tests_lobby.inc): his start in the lobby, and the
+// Start button in deployment and the initial orders (sim/systems/ready_system.h).
 
 // A game with its engine's phase: Start goes through the gate, and the phase steps when the system says so - as the
 // plugin does it. A press that is not taken, or a step too many, would be the engine's own Start.
@@ -28,7 +28,7 @@ struct ReadyGame {
     std::string status() const { return ready->status(*session); }
 };
 
-static ReadyGame ready_game(Net &net, u64 id, Role role, u64 player, bool with_ready = true)
+static ReadyGame ready_game(Net &net, u64 id, Role role, u64 player, bool with_ready = true, int phase = 0)
 {
     ReadyGame g;
     g.world.reset(new MockWorld(role == Role::Host));
@@ -53,7 +53,7 @@ static ReadyGame ready_game(Net &net, u64 id, Role role, u64 player, bool with_r
         g.ready->set_gated(true);
     }
     g.session->start(g_now);
-    g.set_phase(0);
+    g.set_phase(phase);                                 // (-1: its battle is still loading)
     return g;
 }
 
@@ -76,7 +76,7 @@ static void flush_line(Net &net, size_t i)
 
 static void test_phases_wait()
 {
-    printf("ready: deployment and the initial orders end when every player has pressed Start\n");
+    printf("ready: the host's Start ends deployment and the initial orders for everyone, once every game is in them\n");
     CHECK(ReadySystem::parse_players("2bd,2be,,zz,2bd") == std::vector<u64>({ 0x2bd, 0x2be }));
     CHECK(ReadySystem::parse_players("").empty());
     {
@@ -96,32 +96,32 @@ static void test_phases_wait()
         CHECK(host.ready->absent(*host.session) == 2);
         CHECK(host.press() && host.phase == 0);                           // his battle is up first: the players are loading
         run_ready({ &host }, 5);
-        CHECK(host.phase == 0 && host.status() == "You are ready - waiting for 2 players still loading");
+        CHECK(host.phase == 0 && host.status() == "Start pressed - it goes on once every game is here: 2 players still loading");
         CHECK(ReadySystem::parse_players(host.ready->players_text(*host.session)).size() == 2);
 
         c1 = ready_game(net, 2, Role::Client, 701);
-        run_ready({ &host, &c1 }, 3);
-        CHECK(host.ready->absent(*host.session) == 1 && host.status() == "You are ready - waiting for p701 and a player still loading");
-        c2 = ready_game(net, 3, Role::Client, 702);
+        c2 = ready_game(net, 3, Role::Client, 702, true, -1);             // connected, his battle not up yet
         std::vector<ReadyGame *> all = { &host, &c1, &c2 };
-        run_ready(all, 3);
-        CHECK(host.ready->absent(*host.session) == 0 && host.phase == 0);
-        CHECK(c1.press());
-        run_ready(all, 20);                                               // (however long player 2 takes)
-        CHECK(host.phase == 0 && c1.phase == 0 && c2.phase == 0);
-        CHECK(host.status() == "You are ready - waiting for p702" && c1.status() == "You are ready - waiting for p702");
-        CHECK(c2.status() == "Everyone else has finished deployment - press Start");
-        CHECK(host.ready->done(c1.session->local_slot()) && !host.ready->done(c2.session->local_slot()) && c2.ready->done(kHostSlot));
-        CHECK(c2.press());
+        run_ready(all, 20);                                               // (however long that takes)
+        CHECK(host.ready->absent(*host.session) == 0 && host.phase == 0 && c1.phase == 0);
+        CHECK(host.status() == "Start pressed - it goes on once every game is here: p702");
+        CHECK(c1.status() == "The host ends deployment for everyone - press Start when you have finished" && c2.status().empty());
+        c2.set_phase(0);                                                  // his game is there: at once, nobody else pressing
         run_ready(all, 2);
         CHECK(host.phase == 1 && c1.phase == 1 && c2.phase == 1);
         CHECK(host.steps == 1 && c1.steps == 1 && c2.steps == 1);
 
-        // the initial orders: the players first, the host last
-        CHECK(c1.press() && c2.press());
+        // the initial orders: a player's Start only tells the host, the host's ends them
+        run_ready(all, 2);
+        CHECK(c1.press() && c1.phase == 1);
         run_ready(all, 10);
-        CHECK(host.phase == 1 && c1.phase == 1 && c2.phase == 1);         // no game leaves before the host is ready either
-        CHECK(host.status() == "Everyone else has finished the initial orders - press Start");
+        CHECK(host.phase == 1 && c1.phase == 1 && c2.phase == 1);
+        CHECK(c1.status() == "You have finished - the host starts the battle");
+        CHECK(host.status() == "Press Start: it starts the battle for everyone (not finished: p702)");
+        CHECK(host.ready->done(c1.session->local_slot()) && !host.ready->done(c2.session->local_slot()) && !c2.ready->done(kHostSlot));
+        CHECK(c2.press());
+        run_ready(all, 1);
+        CHECK(host.phase == 1 && host.status() == "Everyone has finished the initial orders - press Start");
         CHECK(host.press());
         run_ready(all, 10);
         CHECK(host.phase == 2 && c1.phase == 2 && c2.phase == 2);
@@ -133,23 +133,26 @@ static void test_phases_wait()
         g_now = 0;
         Net net;
         ReadyGame host = ready_game(net, 1, Role::Host, 0), c1 = ready_game(net, 2, Role::Client, 711),
-                  c2 = ready_game(net, 3, Role::Client, 712);
+                  c2 = ready_game(net, 3, Role::Client, 712, true, -1);
         std::vector<ReadyGame *> all = { &host, &c1, &c2 };
         run_ready(all, 3);
-        CHECK(host.press() && c1.press());
+        CHECK(host.status() == "Not here yet: p712 - your Start waits for that");
+        CHECK(host.press());
         run_ready(all, 2);
         CHECK(host.phase == 0);
         c2.session.reset();                                               // left on purpose
         flush_line(net, 2);
         run_ready(all, 3);
         CHECK(host.phase == 1 && c1.phase == 1);
-        CHECK(host.press());
         LinkConditions dead;
         dead.loss = 1;
-        net.sims[1]->set_conditions(dead);                                // player 1's line is cut before he is done
+        net.sims[1]->set_conditions(dead);                                // player 1's line is cut
         net.sims[0]->set_conditions(dead);
         run_ready(all, 14);
+        CHECK(host.press());
+        run_ready(all, 1);
         CHECK(!c1.session->connected() && host.phase == 1 && c1.phase == 1);
+        CHECK(host.status() == "Start pressed - it goes on once every game is here: p711 (connection lost)");
         CHECK(c1.press() && c1.phase == 1);                               // on his side nobody runs ahead of the host either
         run_ready(all, 25);                                               // his place is gone: the host goes on
         CHECK(host.phase == 2);
@@ -190,7 +193,7 @@ static void test_phases_wait()
 
 static void test_battle_start_waits()
 {
-    printf("ready: no battle starts before every player has pressed READY\n");
+    printf("ready: the host starts a battle without anyone's READY, once every game is in the lobby\n");
     g_now = 0;
     Net net;
     LinkConditions lc;
@@ -202,7 +205,7 @@ static void test_battle_start_waits()
     ReadySystem *rs = host->add_system<ReadySystem>();
     CHECK(rs->start_blocker(*host).empty());                // alone: he may play
     std::unique_ptr<Session> c1(lobby_session(net.make(2, lc), &w1, Role::Client, 751, &l1, false));
-    std::unique_ptr<Session> c2(lobby_session(net.make(3, lc), &w2, Role::Client, 752, &l2, false));
+    std::unique_ptr<Session> c2(lobby_session(net.make(3, lc), &w2, Role::Client, 752, &l2, true));       // (his game still in a battle)
     auto run_all = [&](double seconds) {
         for (double t = 0; t < seconds; t += 1.0 / 60) {
             g_now += 1.0 / 60;
@@ -211,20 +214,10 @@ static void test_battle_start_waits()
             if (c2) c2->update(g_now);
         }
     };
-    LobbySystem *hl = host->system<LobbySystem>(), *l1s = c1->system<LobbySystem>(), *l2s = c2->system<LobbySystem>();
+    LobbySystem *hl = host->system<LobbySystem>(), *l1s = c1->system<LobbySystem>();
     run_all(2);
-    std::string who = rs->start_blocker(*host);
-    CHECK(who.find("Waiting for ") == 0 && who.find("p751 (not ready)") != std::string::npos && who.find("p752 (not ready)") != std::string::npos);
-    CHECK(rs->start_blocker(*host, false).empty());         // (a battle out of a turn both have ended: they are there)
-    l1s->set_ready(*c1, true);
-    run_all(1);
-    CHECK(rs->start_blocker(*host) == "Waiting for p752 (not ready)");
-    l2s->set_ready(*c2, true);
-    run_all(1);
-    CHECK(rs->start_blocker(*host).empty());
-    l2s->set_ready(*c2, false);                             // taken back
-    run_all(1);
-    CHECK(rs->start_blocker(*host) == "Waiting for p752 (not ready)");
+    CHECK(rs->start_blocker(*host) == "Waiting for p752 (not in the lobby yet)");
+    CHECK(!hl->ready(c1->local_slot()));                    // (p751 has not pressed READY: it is not asked for)
     c2.reset();                                             // he leaves: the battle is not his any more
     flush_line(net, 2);
     run_all(1);
@@ -235,7 +228,7 @@ static void test_battle_start_waits()
     CHECK(rs->start_blocker(*host).empty());
 
     // a game that cannot prepare the battle says so; the host's next program counts its battles from 1 again, and that
-    // game takes its battle - after another READY
+    // game takes its battle
     hl->set_versus(*host, true);
     run_all(1);
     std::vector<u8> bad = make_battle_file({ { 0x20, { kSideGermans, kTagUser } } }, { "i_techn:tec_00000020" });
@@ -250,10 +243,7 @@ static void test_battle_start_waits()
     hl = host->system<LobbySystem>();
     hl->set_versus(*host, true);
     run_all(30);
-    CHECK(c1->connected() && rs->start_blocker(*host) == "Waiting for p751 (not ready)" && l1s->error().empty());
-    l1s->set_ready(*c1, true);
-    run_all(1);
-    CHECK(rs->start_blocker(*host).empty());
+    CHECK(c1->connected() && rs->start_blocker(*host).empty() && l1s->error().empty());
     std::vector<u8> desc = make_battle_file({ { 0x20, { kSideGermans, kTagUser } }, { 0x40, { kSideSoviets, kTagEnemy } } },
                                             { "i_techn:tec_00000020", "i_human:hum_00000041" });
     hl->start_battle(*host, desc, ExtrasPack(), "*:*, 0, 1");
@@ -265,7 +255,7 @@ static void test_battle_start_waits()
     d.v.role = UiView::Host;
     d.v.connected = true;
     d.v.setup_banner = "Setting up a skirmish for the lobby";
-    d.v.setup_wait = "The battle cannot start yet. Waiting for anna (not ready)";
+    d.v.setup_wait = "The battle cannot start yet. Waiting for anna (not in the lobby yet)";
     d.idle();
-    CHECK(d.last.has("Waiting for anna (not ready)") && !d.last.has("start the battle here"));
+    CHECK(d.last.has("Waiting for anna (not in the lobby yet)") && !d.last.has("start the battle here"));
 }

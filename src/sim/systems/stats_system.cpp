@@ -46,18 +46,21 @@ void StatsSystem::on_player_joined(Session &s, int slot, bool)
     if (s.is_host() && !log_.empty()) send(s, slot, 1);
 }
 
+void StatsSystem::flush(Session &s)
+{
+    if (!access_ || !s.is_host()) return;
+    std::vector<StatEvent> out;
+    access_->taken(out);
+    if (out.empty() || log_.size() >= kMaxLog) return;
+    u32 first = (u32)log_.size() + 1;
+    out.resize(std::min(out.size(), kMaxLog - log_.size()));
+    log_.insert(log_.end(), out.begin(), out.end());
+    if (!s.remote_slots().empty()) send(s, kNoSlot, first);
+}
+
 void StatsSystem::net_tick(Session &s, double now)
 {
-    if (access_ && s.is_host()) {
-        std::vector<StatEvent> out;
-        access_->taken(out);
-        if (!out.empty() && log_.size() < kMaxLog) {
-            u32 first = (u32)log_.size() + 1;
-            out.resize(std::min(out.size(), kMaxLog - log_.size()));
-            log_.insert(log_.end(), out.begin(), out.end());
-            if (!s.remote_slots().empty()) send(s, kNoSlot, first);
-        }
-    }
+    flush(s);
     if (now < next_report_) return;
     next_report_ = now + report_every;
     const Stats &a = stats_, &b = reported_;

@@ -151,6 +151,8 @@ public:
     virtual bool read_tracks(EntityKey vehicle, std::vector<TrackState> &out) = 0;
     // modules, second list, buttoned; false: this game's vehicle has other lengths (another model)
     virtual bool write(EntityKey vehicle, const VehicleDamage &want) = 0;
+    // the hatches alone: the crew's own reaction here moves them at any step
+    virtual void set_buttoned(EntityKey, u8) {}
     virtual float repair_time(EntityKey vehicle) = 0;
     virtual bool set_repair(EntityKey vehicle, u32 track, float progress) = 0;
     // through the engine's own break routine, past the hook

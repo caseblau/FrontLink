@@ -7,6 +7,7 @@
 #include "../engine/abi.h"
 #include "../engine/gamedb.h"
 #include <unordered_map>
+#include <unordered_set>
 
 namespace fl {
 
@@ -23,12 +24,16 @@ public:
     void list_units(std::vector<UnitInfo> &out) override;
     bool read_transform(EntityKey key, Transform &out) override;
     bool write_transform(EntityKey key, const Transform &t) override;
+    bool place_unit(EntityKey key, const Transform &t) override;
+    bool rides(EntityKey key) override;
+    void turn_running_gear(EntityKey key, float dt) override;
     double sim_time() const override { return sim_ms_ / 1000.0; }
     void set_time_scale(float, bool) override {}          // (engine_clock.h does it, at the game's own timer)
     bool set_sim_time(double t) override { sim_ms_ = (u64)(t * 1000.0 + 0.5); return true; }
     u32 user_side() const override { return battle_.user_side; }
     u32 enemy_side() const override { return battle_.enemy_side; }
     u32 unit_side(EntityKey key) const override { return battle_.side_of(key); }
+    bool position_only(EntityKey key) const override { return by_position_.count(key) != 0; }
     bool descriptions(std::vector<DescEntry> &out) override;
     u32 description_count() override;
     bool object_places(std::vector<DescEntry> &out) override;
@@ -67,6 +72,9 @@ public:
 
 private:
     engine::Object **objects(u32 &count) const;
+    bool seated(const char *soldier) const;
+    float wheel_ground_speed(const char *wheel) const;
+    void turn_wheel(char *wheel, float speed, float dt) const;
 
     const GameDb &db_;
     engine::ObjMan *om_ = nullptr;
@@ -76,10 +84,16 @@ private:
     int slot_desc_id_ = -1, slot_desc_ptr_ = -1;
     size_t off_desc_rows_ = 0, off_desc_count_ = 0, off_ammo_code_ = 0;
     size_t off_life_ = 0, off_parts_ = 0, off_parts_count_ = 0, off_places_ = 0, off_places_count_ = 0;
+    size_t off_vehicle_ = 0, off_station_ = 0, off_steer_ = 0;
+    // wheels and tracks (all or none: gear_)
+    size_t off_wheels_ = 0, wheel_size_ = 0, wheel_links_ = 0, wheel_ground_ = 0, wheel_gone_ = 0;
+    size_t off_tracks_ = 0, track_size_ = 0, track_wheels_ = 0, track_thrown_ = 0, track_run_ = 0, track_total_ = 0;
+    bool gear_ = false;
     std::unordered_map<EntityKey, engine::Object *> units_;
     std::unordered_map<const void *, EntityKey> keys_;
     u32 indexed_count_ = 0;
     BattleFile battle_;
+    std::unordered_set<EntityKey> by_position_;
     LayoutVerdict layout_;
     bool layout_checked_ = false, writes_stopped_ = false;
 };

@@ -288,18 +288,20 @@ Second part of this round:
     operation they belong to (`sidecar_op` note). The ceasefire offered at once was probably the same cause.
     From the same test: the uncompressed save, the layout check's false alarm and the chat's name colours are item 30. When
     the only other player's game cannot start the battle, the host is back in the lobby with the reason (item 28).
-28. **Written, not tested yet: nobody runs ahead** (`sim/systems/ready_system.*`). The host cannot start a battle, and
-    no game leaves deployment or the initial orders, until every player is ready. Up to 0.5.3 READY was only shown, and
-    each game's Start button was its own.
-    - *In a battle* Start marks the player as done. The host's game steps the phase when everyone is, the others follow.
-      Players still loading count too. A player whose connection is lost is waited for as long as his place is kept.
-    - *Skirmish:* the host's start is held on the screen and carried out once everyone has pressed READY.
-    - *Operation:* the map takes no clicks while the turn's battles wait for a READY. A battle that comes straight out of
-      a turn needs none: "next turn" was the player's word.
+28. **Tested without the game only: the host decides, once every game is there** (`sim/systems/ready_system.*`). When the
+    host starts a battle, or ends deployment or the initial orders, it happens for everyone. Only a game that is not there
+    yet holds it back. Up to 0.5.3 READY was only shown, and each game's Start button was its own. (A first version, never
+    released, asked every player for READY and Start, as MiusPlayer does for its two; the user wants the host's word.)
+    - *In a battle* the host's Start steps the phase once every game is in it (not loading, not lost), the others follow. A
+      player's Start tells the host that he has finished. A player whose connection is lost is waited for as long as his
+      place is kept; KICK ends it.
+    - *Skirmish:* the host's start is held on the screen while a game is not in the lobby, and carried out when it is.
+    - *Operation:* the map takes no clicks while the turn's battles wait for such a game. The turn itself still needs "next
+      turn" from both: the other player's moves are collected then.
     - *Mission:* the start is only seen when the game starts its battle program, so the game stands still for up to 30 s
       (`launch_wait`), then the host is back in the lobby with the reason. The same when no player's game can prepare the
-      battle. So the Missions screen takes no clicks until everyone is ready (item 30). To find: the screen's own start,
-      to let the host browse meanwhile and hold only the start, as for a skirmish.
+      battle. So the Missions screen takes no clicks until every game is there (item 30). To find: the screen's own start.
+    - *Pause and speed* are the host's too (item 29); a player's keys ask him.
     - To check in the real game: the three Start hooks on 26834468 (MiusPlayer's addresses), the held skirmish start, the
       way back to the lobby (above all from an operation), and that the map's clicks come back.
 29. **Written, not tested yet: what was off without anyone noticing.**
@@ -313,10 +315,9 @@ Second part of this round:
       (no cells, sides or objects yet) is asked again instead of given up.
     - *The battle clock* (`engine/engine_clock.*`): pause, speed and battle time shared on 2026 too - up to 0.5.3 each game
       ran on its own time and the pause for a lost player did nothing. To check: the pause key with two players, the ESC
-      menu (it must not pause), x2, a slow PC, and that the timer is the game's own again after the end.
+      menu (it must not pause), a player's pause key (it only asks), x2, a slow PC, and that the timer is the game's own again after the end.
     - *KICK in a battle*, from the players panel. A kicked game took it for a lost connection and was back within seconds,
       from the lobby too: it is now turned away for 30 s, which ends its retries (`RejectReason::Kicked`).
-    - Not carried over from MiusPlayer: working up to a high speed slowly and holding it below 30 frames a second.
 30. **Written, not tested yet: the rest of the 2026-12-11 test.**
     - *The chat that did not work.* A game joined in Steam opened the overlay a frame before its view had the session: the
       player sat on HOST GAME, which has no chat, and Enter hosted a game of his own (his log: five lines said to nobody).
@@ -327,9 +328,27 @@ Second part of this round:
       player's units showed their state, plan and ammunition. Units of an unknown side stay selectable.
     - *Files travel packed* (`core/pack.*`: Windows' MSZIP) to games that said they take it: operation saves, ground files,
       recordings. To measure: how small a 20 MB save gets, and the hitch while it is packed.
-    - *Missions:* no clicks on the Missions screen until everyone is ready, instead of a game that stands still for 30 s.
+    - *Missions:* no clicks on the Missions screen until every player's game is in the lobby, instead of a game that stands still for 30 s.
     - *The layout check* no longer judges by the stored inverse: on an unknown build it would have stopped FrontLink from
       moving units for nothing. Names in the chat have their player's colour.
+
+31. **Tested without the game only: everything MiusPlayer did better.** FrontLink compared with it part by part; only the
+    host's control of start, phases, pause and speed stays different on purpose.
+    - *Movement:* units shown by the host's battle time instead of this PC's, steering, wheels and tracks, standing
+      vehicles left to their springs, seated soldiers never moved (a crash).
+    - *Clock:* whole 5 ms steps, a speed worked up to and held when a PC cannot follow.
+    - *Start of a battle:* no states or seats in the first 12 s, trucks by place alone (a crash), trenches and craters made
+      while the battle is built are seen, memory checks no longer a quarter of the frame in big battles.
+    - *Ceasefire:* the button's text was wrong (it said AGREED after one word); it names who is missing, works in a paused
+      battle and counts a player whose connection dropped. A line says who proposes it and who withdraws.
+    - *Leaving:* when the host leaves a battle the other players go back to the menus after 4 s; the battle runs on while
+      another window is in front.
+    - *Operations:* the copy was sent again and again in some phases; the end of its
+      battle no longer tries to open the host's operation in the other player's game; moves that never come no longer lock the host's "next turn".
+    - Smaller: a slow line's animation, a wound undone by an older condition, vehicles that began the battle different,
+      orders refused for numbers the interface leaves unused, short key presses, sides in missions.
+    - Not taken: the joining side's scouting finds on the operation's map, 13 save slots.
+    - To check in the real game: all of the above, first the start of a battle, then movement, then the ceasefire.
 
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in
@@ -342,8 +361,8 @@ Still to do from the review:
 ## From MiusPlayer's latest fixes (unreleased after 2.8.7)
 
 - The joining player's off-map artillery and aircraft: FrontLink already sends the support call to the host.
-- A gun or tank turning on the spot: FrontLink's receiving game applies every unit every step, so it has no
-  "standing" shortcut to get wrong; turning counts as moving when sending.
+- A gun or tank turning on the spot: turning counts as moving, when sending and in the rule that leaves a standing vehicle
+  to the game's own suspension.
 - Kept deployment: added. When versus deployment ends, the host puts each of the joining player's units back where his
   game had it for 8 s (`keep_deploy_seconds`), as it already did for seats.
 - Not taken: the host treating the joining player's squads as computer squads (crews acting on their own). MiusPlayer

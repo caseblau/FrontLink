@@ -99,7 +99,7 @@ public:
     bool next_turn_pressed();                        // the control let go; false: taken here
     bool is_host() const { return host_; }
     void turn_ran();                                 // host: the game carries a turn out
-    bool blocks_map() const;                         // the map must take no clicks now (moves travelling, a turn ending)
+    bool blocks_map() const;                         // the map must take no clicks now (moves travelling, a turn ending, a copy to look at)
     // host: the turn's command tags have not gone back yet. A battle starting now takes the program with it, so the
     // program after the battle has to do it (OpCarry::FixTags)
     bool tags_pending() const { return host_ && (stage_ == Stage::EndTurn || stage_ == Stage::FixTags); }
@@ -133,6 +133,9 @@ private:
     u32 offered_epoch_ = 0;
     int offered_to_ = -1;
     bool view_only_ = false;
+    bool battles_at_give_ = false;               // the copy's: were the turn's battles pending
+    double battles_moved_at_ = -1, ran_at_ = -1; // since when they are not as then; the host's turn began to be carried out
+    bool without_partner_ = false;               // his moves never came: this turn ends without him
     std::vector<u8> base_;
     std::string file_;
     opsave::Sidecar sidecar_;

@@ -9,6 +9,8 @@ namespace fl {
 static u32 offer_file_id(u32 epoch) { return 0x03000000u | (epoch & 0xffffff); }
 static u32 moves_file_id(u32 epoch) { return 0x04000000u | (epoch & 0xffffff); }
 static const double kSettle = 4.0;          // the map has been up this long: the game is done setting it up
+static const double kTurnRuns = 12.0;       // a turn the game carries out itself: no copy of the map before this
+static const double kBattlesSteady = 3.0;
 static const double kTurnFix = 6.0;         // after the turn was ended: the save is first looked at
 static const double kTurnRecheck = 2.0;     // the turn not carried out yet: looked at again this much later
 static const double kTurnLimit = 90.0;      // ...until this long after it was ended (then the tags go back regardless)
@@ -74,6 +76,7 @@ void OperationSystem::resume(const OpCarry &c)
         stage_ = c.stage == OpCarry::EndTurn ? Stage::EndTurn : Stage::FixTags;
         epoch_ = c.epoch ? c.epoch : 1;
         fix_at_ = 0;
+        ran_at_ = -1;
         my_done_ = false;
         offered_epoch_ = 0;
     } else if (c.epoch) {
@@ -203,7 +206,9 @@ void OperationSystem::give(Session &s, int slot, double now)
         return;
     }
     access_->set_note("known_" + op, known.text());
-    view_only_ = opsave::turn_phase(save) != 0 || access_->battles_pending();
+    battles_at_give_ = access_->battles_pending();
+    battles_moved_at_ = -1;
+    view_only_ = opsave::turn_phase(save) != 0 || battles_at_give_;
     base_ = save;
     file_ = file;
     OpOfferMsg o;
@@ -261,6 +266,7 @@ bool OperationSystem::takes_next_turn() const
     if (!session_ || !access_ || !operation_mode(*session_)) return false;
     if (!host_) return map_epoch_ != 0;                     // on a copy of the host's operation: never the game's own turn
     if (stage_ != Stage::Idle) return true;                 // the turn is being ended already
+    if (without_partner_) return false;
     return partner_slot_ >= 0 && partner_.on_map && partner_.epoch == epoch_ && offered_epoch_ == epoch_ && !view_only_;
 }
 
@@ -280,13 +286,15 @@ void OperationSystem::turn_ran()
     if (!epoch_) epoch_ = 1;
     my_done_ = false;
     partner_.done = false;
+    without_partner_ = false;
+    ran_at_ = now_;
     status_dirty_ = true;
     stats_.turns++;
 }
 
 bool OperationSystem::blocks_map() const
 {
-    if (!host_) return map_epoch_ && (moves_sent_ || loading_);
+    if (!host_) return map_epoch_ && (moves_sent_ || loading_ || map_view_);    // (a copy to look at: no orders, no battle started on it)
     // (after a battle the tags may still have to go back: the menus in between keep their clicks)
     return stage_ != Stage::Idle && (!access_ || access_->on_map());
 }
@@ -413,6 +421,7 @@ void OperationSystem::net_tick(Session &s, double now)
             FL_WARN("operation: no moves from the other player in two minutes - next turn ends the turn without him");
             stage_ = Stage::Idle;
             my_done_ = false;
+            without_partner_ = true;
             note_ = "No moves came from the other player - next turn ends the turn without him.";
         }
         return;
@@ -423,7 +432,13 @@ void OperationSystem::net_tick(Session &s, double now)
     if (partner_slot_ < 0) partner_slot_ = partner(s);
     if (partner_slot_ < 0 || !settled) return;
     // the operation moved on by itself (its battles began or ended): the other player's copy is of the past
-    if (offered_epoch_ == epoch_ && view_only_ != access_->battles_pending()) turn_ran();
+    if (offered_epoch_ != epoch_ || battles_at_give_ == access_->battles_pending()) battles_moved_at_ = -1;
+    else if (battles_moved_at_ < 0) battles_moved_at_ = now;
+    else if (now - battles_moved_at_ >= kBattlesSteady) {
+        turn_ran();
+        ran_at_ = -1;
+    }
+    if (ran_at_ >= 0 && now - ran_at_ < kTurnRuns) return;     // (a save now would still be the turn before)
     // a copy for the other player: he has none of this state (again after 30 s, should it not arrive)
     if (partner_.epoch != epoch_ && (offered_epoch_ != epoch_ || offered_to_ != partner_slot_ || now - offered_at_ > 30))
         give(s, partner_slot_, now);

@@ -9,7 +9,8 @@
 // What multiplayer needs:
 //   i_gamespec:gamespec  user_side / enemy_side   four-character side codes ('USSR', 'GER')
 //   squads               a row per squad: id in column 1, its side code and its command tag ('USER': the player's)
-//   units                a row per soldier or vehicle, "i_techn:tec_<id>" / "i_human:hum_<id>", in squad (id & ~0x1f)
+//   units                a row per soldier or vehicle, "i_techn:tec_<id>" / "i_human:hum_<id>", in squad (id & ~0x1f);
+//                        its model in column 2
 #pragma once
 #include "../core/types.h"
 #include <string>
@@ -24,7 +25,12 @@ static const u32 kSideGermans = 0x00524547, kSideSoviets = 0x52535355;  // 'GER'
 struct BattleUnit {
     u32 side = 0;      // side code of its squad
     u32 tag = 0;       // command tag of its squad ('USER' = this file's player)
+    std::string model; // "opel_blitz_36"
 };
+
+// Supply trucks do not survive another game's saved state: the game crashes in its renderer soon after (MiusPlayer, seen in
+// operation battles). They are followed by their position only.
+bool position_only_model(const std::string &model);
 
 class BattleFile {
 public:

@@ -104,16 +104,13 @@ void DamageSystem::scan(Session &s)
         msg.vehicles.clear();
     };
     VehicleDamage now;
+    u32 whole = 0;
     for (const UnitInfo &u : units) {
         if (key_kind(u.key) != ENTITY_VEHICLE || !access_->read(u.key, now)) continue;
-        auto st = start_.find(u.key);
-        if (st == start_.end()) {                           // as the battle began: both games have it so
-            start_[u.key] = now;
-            continue;
-        }
         auto it = sent_.find(u.key);
         const VehicleDamage *was = it != sent_.end() ? &it->second : nullptr;
-        if (!differs(was ? *was : st->second, now)) continue;
+        if (was ? !differs(*was, now) : whole >= whole_per_scan) continue;       // (the first time: a few a look)
+        whole += !was;
         DamageUpdate up = damage_diff(u.key, was, now);
         if (up.full) stats_.full_sent++;
         stats_.vehicles_sent++;
@@ -258,6 +255,7 @@ void DamageSystem::pre_step(Session &s, double)
     for (auto &kv : want_) {
         Want &w = kv.second;
         reconcile_tracks(s, kv.first, w);
+        access_->set_buttoned(kv.first, w.d.buttoned);
         if (!w.fresh && now - w.put_at < put_every) continue;
         w.fresh = false;
         w.put_at = now;

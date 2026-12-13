@@ -233,6 +233,7 @@ bool LobbySystem::on_message(Session &s, int from, const ReceivedMessage &m)
         LobbyMsg msg;
         if (!s.is_client() || from != kHostSlot || !decode(m.data, msg)) return true;
         state_ = msg;
+        heard_ = true;
         s.set_versus(msg.versus);
         return true;
     }

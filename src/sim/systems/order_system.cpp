@@ -44,6 +44,26 @@ static bool sane(const float *f, int n)
     return true;
 }
 
+void OrderSystem::tidy(Order &o)
+{
+    auto clean = [](float *f) { if (!sane(f, 1)) *f = 0; };
+    if (o.kind == OrderKind::Issue) {
+        for (int at : { 3, 7, 8, 9 }) {
+            if (o.issue.unit_words & (1u << (at / 2))) continue;
+            float f;
+            memcpy(&f, o.issue.record + at * 4, 4);
+            clean(&f);
+            memcpy(o.issue.record + at * 4, &f, 4);
+        }
+    } else if (o.kind == OrderKind::Sector || o.kind == OrderKind::GroundTarget) {
+        clean(&o.aim.vec[3]);
+        clean(&o.aim.point[3]);
+    } else if (o.kind == OrderKind::Support) {
+        clean(&o.support.strip[3]);
+        clean(&o.support.strip[7]);
+    }
+}
+
 OrderRefusal OrderSystem::check_form(const Order &o)
 {
     if (o.kind >= OrderKind::Count) return OrderRefusal::Malformed;
@@ -67,7 +87,7 @@ OrderRefusal OrderSystem::check_form(const Order &o)
         if (!sane(o.aim.point, 4) || !sane(o.aim.vec, 4)) return OrderRefusal::Malformed;
         break;
     case OrderKind::Support:
-        if (!sane(o.support.strip, 8) || !sane(&o.support.arg, 1)) return OrderRefusal::Malformed;
+        if (!sane(o.support.strip, 8)) return OrderRefusal::Malformed;
         break;
     default:
         break;
@@ -85,13 +105,17 @@ bool OrderSystem::submit(Session &s, Order order)
     if (order.kind != OrderKind::Support && mine.empty()) return false;
     order.units.swap(mine);
     order.serial = ++next_serial_;
+    tidy(order);
     OrderRefusal form = check_form(order);
     if (form != OrderRefusal::None) {
         stats_.refused_here++;
         FL_WARN("orders: not sent - %s is %s", order_kind_name(order.kind), order_refusal_text(form));
         return false;
     }
-    if (!s.send_msg(kHostSlot, CH_EVENTS, MSG_ORDER, order)) return false;
+    if (!s.send_msg(kHostSlot, CH_EVENTS, MSG_ORDER, order)) {
+        FL_WARN("orders: %s could not be sent", order_kind_name(order.kind));
+        return false;
+    }
     stats_.sent++;
     FL_DEBUG("orders: %s%s%s for %zu units sent (serial %u)", order_kind_name(order.kind), order.kind == OrderKind::Issue ? " " : "",
              order.kind == OrderKind::Issue ? issue_kind_name(order.issue.kind()) : "", order.units.size(), order.serial);
@@ -148,6 +172,7 @@ void OrderSystem::handle(Session &s, int from, Order &o)
     b.tokens -= 1;
 
     // 2. form, then 3. whose units
+    tidy(o);
     OrderRefusal form = check_form(o);
     if (form != OrderRefusal::None) return refuse(form);
     Phase ph = s.authority().phase;

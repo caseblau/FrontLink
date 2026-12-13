@@ -6,6 +6,9 @@
 //   while every number it saves means the same in the host's game (a skirmish), else its units go by position alone.
 //   A player's states are taken only while its bulk channel has few messages waiting, within a share of its connection's
 //   rate: the connection's controller paces them with everything else.
+//   A state is loaded only once this game has simulated the battle for settle_seconds (a battle that has only just
+//   appeared is still setting its units up: loading one then crashed the renderer, MiusPlayer) and knows what the host's
+//   numbers mean here; until then the newest of each unit is kept. Supply trucks go without (IWorld::position_only).
 //   The receiving game loads each newest state into its unit before the next step, inside Authority::Injecting, with
 //   the host's numbers made its own (NumberSystem) and what is its own kept (IUnitState::load).
 #pragma once
@@ -53,6 +56,7 @@ public:
     size_t max_queued = 24;                    // bulk messages waiting on a connection beyond which no state is taken
     double rate_share = 0.6;                   // of the connection's rate
     double report_every = 10;
+    double settle_seconds = 0;                 // (the plugin: 12)
 
 private:
     struct Out {
@@ -85,7 +89,7 @@ private:
     std::unordered_map<EntityKey, In> in_;
     std::vector<EntityKey> order_;
     size_t cursor_ = 0;
-    double last_tick_ = -1, next_report_ = 0;
+    double last_tick_ = -1, next_report_ = 0, first_step_ = -1;
     Stats stats_, reported_;
     Blob scratch_, delta_;
 };

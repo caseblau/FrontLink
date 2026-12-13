@@ -49,7 +49,7 @@ inline float quat_angle(const Quat &a, const Quat &b)
     return d >= 1 ? 0.0f : 2.0f * std::acos(d);
 }
 
-// Integrate an angular velocity (rad/s, world frame) over dt.
+// Integrate an angular velocity (rad/s, world frame) over dt. (Not for a unit's: the engine keeps that about its own axes.)
 inline Quat integrate(const Quat &q, const Vec3 &w, float dt)
 {
     Quat dq{ w.x * dt * 0.5f, w.y * dt * 0.5f, w.z * dt * 0.5f, 0 };

@@ -33,6 +33,9 @@ static void test_review_fixes()
         host.reset();
         run(1);
         CHECK(!cl->connected());
+        double since = 0;
+        bool closed = false;
+        CHECK(cl->lost(since, closed) && closed && since > 1.5);            // (it knows the host closed it: no drop of the line)
         host.reset(lobby_session(ht, &hw, Role::Host, 0, nullptr, true));
         run(5);
         CHECK(cl->connected());

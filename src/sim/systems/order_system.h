@@ -34,6 +34,9 @@ public:
     double rate = 20, burst = 60;
 
     // checks that need no game: the order's kind, its values, its size (also used by tests)
+    // The fourth number of a place or a direction, and the fifth word of an issued order, mean nothing: the interface
+    // leaves what was on its stack there. Not a sane number: nought.
+    static void tidy(Order &o);
     static OrderRefusal check_form(const Order &o);
 
 private:

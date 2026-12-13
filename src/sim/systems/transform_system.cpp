@@ -29,13 +29,17 @@ void TransformSystem::on_phase(Session &s, Phase p)
     // the unit list is taken when the battle scene exists; a new battle gets a new list
     if (s.is_host() && p == Phase::Deployment) {
         deployed_.clear();
+        kept_.clear();
         keep_until_ = -1;
         build_manifest(s);
     }
-    if (s.is_host() && was == Phase::Deployment && p != Phase::Deployment && !deployed_.empty() && keep_deploy_seconds > 0) {
+    if (s.is_host() && was == Phase::Deployment && p == Phase::InitialOrders && !deployed_.empty() && keep_deploy_seconds > 0) {
         keep_until_ = s.now() + keep_deploy_seconds;
         FL_INFO("transforms: deployment over - %zu of the joining players' units are kept where they placed them for %.0f s",
                 deployed_.size(), keep_deploy_seconds);
+    } else if (p != Phase::Deployment && p != Phase::InitialOrders) {
+        deployed_.clear();                    // the battle: from here on they move
+        keep_until_ = -1;
     }
 }
 
@@ -50,14 +54,44 @@ void TransformSystem::keep_deployment(Session &s, IWorld &w)
     for (auto &kv : deployed_) {
         if (kv.first >= keys_.size()) continue;
         Transform cur, want = kv.second;
+        int &tries = kept_[kv.first];
+        // (a soldier seated in his game stands far off the map there, and one seated here goes with his vehicle)
+        if (tries >= keep_deploy_tries || std::fabs(want.pos.x) > 15000 || std::fabs(want.pos.z) > 15000 || w.rides(keys_[kv.first])) continue;
         if (!w.read_transform(keys_[kv.first], cur)) continue;
         if ((cur.pos - want.pos).length() <= keep_deploy_distance && quat_angle(cur.rot, want.rot) <= 0.1f) continue;
         want.lin = Transform().lin;              // placed, standing
         want.ang = Transform().ang;
-        if (w.write_transform(keys_[kv.first], want)) deploy_put_back_++;
+        tries++;
+        if (w.place_unit(keys_[kv.first], want)) deploy_put_back_++;
     }
 }
 
+void TransformSystem::take_units()
+{
+    index_of_.clear();
+    for (u32 i = 0; i < keys_.size(); i++) index_of_[keys_[i]] = i;
+    buffers_.assign(keys_.size(), InterpBuffer());
+    rest_.assign(keys_.size(), RestRule());
+    ground_.assign(keys_.size(), Ground());
+    current_.assign(keys_.size(), Transform());
+    have_current_.assign(keys_.size(), false);
+}
+
+void TransformSystem::start_peer(PeerState &p) const
+{
+    p.priority.assign(keys_.size(), 1.0f);
+    p.last_sent.assign(keys_.size(), Transform());
+    p.last_sent_at.assign(keys_.size(), -1.0);
+    p.last_sent_sim.assign(keys_.size(), 0.0);
+    p.flight.clear();
+}
+
+// How long a unit goes on past its newest place, in battle seconds: until the next one is due (max_interval of real time
+// apart at most) and as much longer as messages wander.
+double TransformSystem::run_on(double rate, double interval, double dev, double max_interval)
+{
+    return (std::max)(0.25, max_interval * (std::max)(rate, 1.0) + 2 * interval + 2 * dev + 0.05);
+}
 
 void TransformSystem::build_manifest(Session &s)
 {
@@ -67,11 +101,7 @@ void TransformSystem::build_manifest(Session &s)
     for (const UnitInfo &u : units) keys_.push_back(u.key);
     std::sort(keys_.begin(), keys_.end());
     epoch_++;
-    index_of_.clear();
-    for (u32 i = 0; i < keys_.size(); i++) index_of_[keys_[i]] = i;
-    buffers_.assign(keys_.size(), InterpBuffer());
-    current_.assign(keys_.size(), Transform());
-    have_current_.assign(keys_.size(), false);
+    take_units();
     for (auto &p : peers_) p.second = PeerState();
     FL_INFO("transforms: manifest %u with %zu units", epoch_, keys_.size());
     for (int slot : s.remote_slots()) send_manifest(s, slot);
@@ -85,10 +115,7 @@ void TransformSystem::send_manifest(Session &s, int slot)
     m.keys = keys_;
     PeerState &p = peers_[slot];
     p.manifest_sent = s.send_msg(slot, CH_BULK, MSG_ENTITY_MANIFEST, m);
-    p.priority.assign(keys_.size(), 1.0f);
-    p.last_sent.assign(keys_.size(), Transform());
-    p.last_sent_at.assign(keys_.size(), -1.0);
-    p.flight.clear();
+    start_peer(p);
 }
 
 void TransformSystem::on_player_joined(Session &s, int slot, bool)
@@ -109,19 +136,13 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
         if (!decode(m.data, man)) return true;
         keys_ = man.keys;
         epoch_ = man.epoch;
-        index_of_.clear();
-        for (u32 i = 0; i < keys_.size(); i++) index_of_[keys_[i]] = i;
-        buffers_.assign(keys_.size(), InterpBuffer());
-        current_.assign(keys_.size(), Transform());
-        have_current_.assign(keys_.size(), false);
+        take_units();
         placed_.clear();
         written_.clear();
         PeerState &p = peers_[kHostSlot];
         p = PeerState();
         p.manifest_sent = true;
-        p.priority.assign(keys_.size(), 1.0f);
-        p.last_sent.assign(keys_.size(), Transform());
-        p.last_sent_at.assign(keys_.size(), -1.0);
+        start_peer(p);
         FL_INFO("transforms: manifest %u with %zu units from the host", epoch_, keys_.size());
         return true;
     }
@@ -129,6 +150,8 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
         TransformsMsg msg;
         if (!decode(m.data, msg) || msg.epoch != epoch_) return true;
         const Authority &auth = s.authority();
+        // in the running battle a place counts by its battle time, otherwise by its arrival
+        const double sim = s.is_client() && phase_ == Phase::Battle && clock_ && !clock_->paused() && msg.host_time > 0 ? msg.host_time : -1;
         for (const TransformEntry &e : msg.entries) {
             if (e.index >= keys_.size()) continue;
             EntityKey key = keys_[e.index];
@@ -140,13 +163,13 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
                 Transform t = e.t;
                 t.lin = Transform().lin;                 // placed, standing
                 t.ang = Transform().ang;
-                if (s.world() && s.world()->write_transform(key, t)) {
+                if (s.world() && s.world()->place_unit(key, t)) {
                     if (!deployed_.count(e.index)) placements_taken_++;
                     deployed_[e.index] = t;
                 }
                 continue;
             }
-            buffers_[e.index].push(msg.host_time, e.t);
+            buffers_[e.index].push(sim, s.now(), e.t);
             if (s.is_host() && phase_ == Phase::Deployment) deployed_[e.index] = e.t;
         }
         return true;
@@ -154,47 +177,63 @@ bool TransformSystem::on_message(Session &s, int from, const ReceivedMessage &m)
     return false;
 }
 
-void TransformSystem::pre_step(Session &s, double)
+void TransformSystem::pre_step(Session &s, double sim_time)
 {
     if (keys_.empty() || !s.world()) return;
-    // playout delay: one send interval + 2x jitter + 20 ms, between 60 and 500 ms. It rises fast when the line gets worse
-    // (units would be drawn guessing ahead) and falls slowly (a quiet second is not a quiet line).
-    Connection *c = s.connection(s.is_host() ? (s.remote_slots().empty() ? kNoSlot : s.remote_slots()[0]) : kHostSlot);
-    double target = 1.0 / s.config().net_hz + (c ? 2 * c->stats().jitter : 0) + 0.02;
-    target = clamp(target, 0.06, 0.5);
-    // (by time, not by frame: 0.15 s to rise most of the way, 8 s to fall)
-    double dt = last_playout_at_ < 0 ? 0 : clamp(s.now() - last_playout_at_, 0.0, 0.5);
-    last_playout_at_ = s.now();
-    playout_delay_ += (target - playout_delay_) * (1 - std::exp(-dt / (target > playout_delay_ ? 0.15 : 8.0)));
-    double now_host = clock_ && s.is_client() ? clock_->host_time(s.now()) : s.world()->sim_time();
-    double show = now_host - playout_delay_;
+    IWorld &w = *s.world();
     const Authority &auth = s.authority();
-    bool coop_deploy = s.is_client() && phase_ == Phase::Deployment && !auth.versus;
+    InterpTimes q;
+    q.now = s.now();
+    q.battle = s.is_client() && phase_ == Phase::Battle && clock_ && clock_->play_clock().have();
+    if (q.battle) {
+        const PlayClock &c = clock_->play_clock();
+        q.play = shown_.step(c, s.now(), sim_time);
+        // (in battle seconds: they grow with the battle's speed)
+        q.interval = c.interval();
+        q.run_on = run_on(c.rate(), c.interval(), c.dev(), moving_max_interval);
+        q.gap = (std::max)((std::max)(0.6, 4 * c.interval()), q.run_on);
+    } else {
+        shown_.stop();
+    }
+    // running gear turns by the battle time this step covers
+    const float gear_dt = last_step_sim_ < 0 || sim_time < last_step_sim_ ? 0.0f : (float)(std::min)(sim_time - last_step_sim_, 0.1);
+    last_step_sim_ = sim_time;
+    const bool coop_deploy = s.is_client() && phase_ == Phase::Deployment && !auth.versus;
     for (u32 i = 0; i < keys_.size(); i++) {
-        if (buffers_[i].empty() || auth.is_local(keys_[i]) || placed_.count(keys_[i])) continue;
+        const EntityKey key = keys_[i];
+        if (buffers_[i].empty() || auth.is_local(key) || placed_.count(key)) continue;
         // co-op deployment: a unit of this player's that is no longer where the host's place was last written was placed
         // here (the deployment screen moves it at once) - before the host's place goes over it again
-        if (coop_deploy && auth.commands(auth.local_slot, keys_[i])) {
+        if (coop_deploy && auth.commands(auth.local_slot, key) && !w.rides(key)) {
             auto it = written_.find(i);
             Transform cur;
-            if (it != written_.end() && s.world()->read_transform(keys_[i], cur) &&
+            if (it != written_.end() && w.read_transform(key, cur) &&
                 ((cur.pos - it->second.pos).length() > place_distance || quat_angle(cur.rot, it->second.rot) > 0.2f)) {
-                placed_.insert(keys_[i]);
-                FL_DEBUG("transforms: unit %08x placed here in deployment - sent to the host", (unsigned)key_id(keys_[i]));
+                placed_.insert(key);
+                FL_DEBUG("transforms: unit %08x placed here in deployment - sent to the host", (unsigned)key_id(key));
                 continue;
             }
         }
-        Transform t;
-        bool ahead = false;
-        if (!buffers_[i].sample(show, t, 0.25, &ahead)) continue;
-        s.world()->write_transform(keys_[i], t);
+        InterpShown shown;
+        if (!buffers_[i].sample(q, shown)) continue;
+        const bool vehicle = key_kind(key) == ENTITY_VEHICLE;
+        bool written = false;
+        if (vehicle && shown.still) {
+            Transform here;
+            if (w.read_transform(key, here) && rest_[i].leave(here, shown.t)) left_resting_++;
+            else written = w.write_transform(key, shown.t);
+        } else {
+            rest_[i].moved();
+            written = w.write_transform(key, shown.t);
+        }
+        if (written && vehicle && phase_ == Phase::Battle) w.turn_running_gear(key, gear_dt);
         if (coop_deploy) {
             Transform now_there;                        // (what the game made of it: compared from here on)
-            written_[i] = s.world()->read_transform(keys_[i], now_there) ? now_there : t;
+            written_[i] = w.read_transform(key, now_there) ? now_there : shown.t;
         }
-        if (t.lin.length() > 0.05f) {
+        if (shown.moving && shown.t.lin.length() > 0.05f) {
             drawn_moving_++;
-            extrapolated_ += ahead;
+            extrapolated_ += shown.ahead;
         }
     }
 }
@@ -236,12 +275,32 @@ void TransformSystem::net_tick(Session &s, double)
     if (epoch_ == 0 && s.is_host()) build_manifest(s);
     if (keep_until_ >= 0) keep_deployment(s, *w);
     if (keys_.empty()) return;
-    double t_now = s.is_client() && clock_ ? clock_->host_time(s.now()) : w->sim_time();
-    double dt = last_tick_time_ < 0 ? 1.0 / s.config().net_hz : clamp(t_now - last_tick_time_, 0.0, 0.5);
-    last_tick_time_ = t_now;
+    // battle time, for guessing a place ahead; how often a unit goes is by this PC's time (the battle's stands still in
+    // deployment, the initial orders and a pause)
+    const double t_now = s.is_client() && clock_ ? clock_->host_time(s.now()) : w->sim_time(), real = s.now();
+    const double dt = last_tick_time_ < 0 ? 1.0 / s.config().net_hz : clamp(real - last_tick_time_, 0.0, 0.5);
+    last_tick_time_ = real;
+    const double rate = clock_ ? clock_->speed() : 1.0;
+    const double guessed = run_on(rate, (std::max)(rate, 1.0) / s.config().net_hz, 0, moving_max_interval);
 
     // read every unit once per tick, whoever it goes to
-    for (u32 i = 0; i < keys_.size(); i++) have_current_[i] = w->read_transform(keys_[i], current_[i]);
+    for (u32 i = 0; i < keys_.size(); i++) {
+        have_current_[i] = w->read_transform(keys_[i], current_[i]);
+        if (!have_current_[i] || phase_ != Phase::Battle || key_kind(keys_[i]) != ENTITY_SOLDIER) continue;
+        Ground &g = ground_[i];
+        const double passed = t_now - g.at;
+        if (g.at < 0 || passed < 0 || passed > 1.0) {
+            g.have = false;
+            g.pos = current_[i].pos;
+            g.at = t_now;
+        } else if (passed >= 0.06) {
+            g.speed = (current_[i].pos - g.pos) * (float)(1.0 / passed);
+            g.have = g.speed.length() < 12.0f;       // (faster: he was put somewhere, into or out of a seat)
+            g.pos = current_[i].pos;
+            g.at = t_now;
+        }
+        if (g.have) current_[i].lin = g.speed;
+    }
 
     for (int slot : s.remote_slots()) {
         auto pit = peers_.find(slot);
@@ -254,14 +313,14 @@ void TransformSystem::net_tick(Session &s, double)
         for (u32 i = 0; i < keys_.size(); i++) {
             if (!have_current_[i] || !shown_to(s, slot, keys_[i])) continue;
             const Transform &cur = current_[i];
-            double since = p.last_sent_at[i] < 0 ? 1e9 : t_now - p.last_sent_at[i];
+            double since = p.last_sent_at[i] < 0 ? 1e9 : real - p.last_sent_at[i];
             bool moving = cur.lin.length() > 0.05f || cur.ang.length() > 0.02f;
             float err_pos = 1e3f, err_ang = 1e3f;
             if (p.last_sent_at[i] >= 0) {
                 const Transform &ls = p.last_sent[i];
-                float e = (float)(std::min)(since, 0.25);       // the receiver extrapolates at most 250 ms
+                float e = (float)clamp(t_now - p.last_sent_sim[i], 0.0, guessed);     // the receiver guesses on for so long
                 err_pos = (cur.pos - (ls.pos + ls.lin * e)).length();
-                err_ang = quat_angle(cur.rot, integrate(ls.rot, ls.ang, e));
+                err_ang = quat_angle(cur.rot, ls.rot);          // (turning is not guessed)
             }
             bool predicted = err_pos < position_tolerance && err_ang < angle_tolerance;
             bool overdue = since >= (moving ? moving_max_interval : resting_max_interval);
@@ -293,11 +352,12 @@ void TransformSystem::net_tick(Session &s, double)
             u32 token = s.send_msg_tracked(slot, CH_STATE, MSG_TRANSFORMS, msg);
             if (token) {
                 PeerState::Flight f;
-                f.at = t_now;
+                f.at = real;
                 for (const TransformEntry &e : msg.entries) {
                     p.priority[e.index] = 0;
                     p.last_sent[e.index] = e.t;
-                    p.last_sent_at[e.index] = t_now;
+                    p.last_sent_at[e.index] = real;
+                    p.last_sent_sim[e.index] = t_now;
                     f.index.push_back(e.index);
                     units_sent_++;
                 }

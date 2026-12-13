@@ -162,8 +162,10 @@ static void crater_hook(char *trencher, void *ctx, float *pos, int kind, float *
 {
     g.trencher = trencher;
     if (!g.f.crater_variant) variant = 0xffffffffu;               // (the 2024 function has no 8th argument)
-    if (g.crater_injecting || !g.policy || !on_main_thread()) { g.crater(trencher, ctx, pos, kind, vec, flags, size, variant); return; }
-    Verdict v = g.policy->crater();
+    if (g.crater_injecting || !on_main_thread()) { g.crater(trencher, ctx, pos, kind, vec, flags, size, variant); return; }
+    // (no session yet: the battle is being built - the host tells of it later, a joining game has made it already)
+    const bool early = !g.policy;
+    Verdict v = early ? Verdict::RunLocal : g.policy->crater();
     if (v == Verdict::Drop) { g.craters_dropped++; return; }       // the host's game makes it and says so
     Crater c;
     if (readable(pos, 16)) memcpy(c.pos, pos, 16);
@@ -174,9 +176,8 @@ static void crater_hook(char *trencher, void *ctx, float *pos, int kind, float *
     c.variant = variant;
     c.seed = *(u32 *)(trencher + g.f.seed);
     g.crater(trencher, ctx, pos, kind, vec, flags, size, variant);
-    if (v == Verdict::RunAndReplicate) {
-        if (g.craters.size() < 60000) g.craters.push_back(c);
-    } else {
+    if ((v == Verdict::RunAndReplicate || early) && g.craters.size() < 60000) g.craters.push_back(c);
+    if (v != Verdict::RunAndReplicate) {
         g.craters_mine[c.key()]++;                 // (made before connecting: the host's own of it is not made twice)
     }
 }

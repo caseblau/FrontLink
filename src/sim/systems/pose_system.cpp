@@ -48,8 +48,10 @@ void PoseSystem::net_tick(Session &s, double now)
             if (!c) continue;
             // a share of the line's rate for one tick, whatever the transforms have left of the tokens: they adapt to what is
             // spent, and the connection's pacing holds the sum to the rate
-            size_t budget = (size_t)(c->stats().rate / s.config().net_hz * budget_share);
+            // (saved up over the ticks, a message at a time: on a slow line a tick's share is less than one message)
             Peer &peer = sent_[slot];
+            const double share = c->stats().rate / s.config().net_hz * budget_share;
+            peer.allowance = (std::min)(peer.allowance + share, (std::max)(share, 2.0 * kMaxMessageBytes));
             PosesMsg msg;
             msg.stamp = stamp;
             std::vector<std::function<void()>> commit;
@@ -58,10 +60,10 @@ void PoseSystem::net_tick(Session &s, double now)
             auto flush = [&]() -> bool {
                 if (msg.soldiers.empty() && msg.guns.empty()) return true;
                 std::vector<u8> bytes = encode(msg);
-                u32 token = !bytes.empty() && bytes.size() <= budget ? s.send_tracked(slot, CH_STATE, MSG_POSES, bytes) : 0;
+                u32 token = !bytes.empty() && peer.allowance > 0 ? s.send_tracked(slot, CH_STATE, MSG_POSES, bytes) : 0;
                 bool ok = token != 0;
                 if (ok) {
-                    budget -= bytes.size();
+                    peer.allowance -= (double)bytes.size();
                     for (auto &f : commit) f();
                     Peer::Flight fl;
                     fl.at = now;

@@ -1,12 +1,12 @@
 // Vehicle damage between games (damage.h).
-//   Host: four times a second reads every vehicle; the first time one differs from how the battle began it is sent
-//         whole, then only its changes (reliable, in order). Track breaks (from the break hook, any thread) go out at
+//   Host: four times a second reads every vehicle; each is sent whole once (two games of one battle need not have begun
+//         it alike), then only its changes (reliable, in order). Track breaks (from the break hook, any thread) go out at
 //         each tick, before the damage that shows them. A player who joins gets every vehicle sent so far, whole.
 //   Joining game, before every step: the host's breaks made through the engine's routine; then per vehicle the tracks
 //         reconciled with the host's (repair progress taken, kept short of done; a repair the host finished done here;
 //         a break that never came made after 2 s at the first wheel - as after joining late); the modules, the second
-//         list and the hatches put in when new ones came and every half second (nothing here changes them otherwise:
-//         this game's own hits are dropped).
+//         list put in when new ones came and every half second (nothing here changes them otherwise: this game's own
+//         hits are dropped); the hatches at every step.
 #pragma once
 #include "../authority.h"
 #include "../system.h"
@@ -45,6 +45,7 @@ public:
     u64 dropped_breaks() const { return dropped_breaks_.load(); }
     bool has_host_state(EntityKey k) const { return want_.count(k) != 0; }
 
+    u32 whole_per_scan = 32;
     double scan_every = 0.25, put_every = 0.5, missing_break_after = 2, repair_fallback_after = 0.5;
     double report_every = 10;
 
@@ -63,7 +64,6 @@ private:
     std::mutex lock_;
     std::vector<TrackBreak> breaks_out_;                       // under lock_
     std::vector<TrackBreak> breaks_in_;
-    std::unordered_map<EntityKey, VehicleDamage> start_;       // host: each vehicle as the battle began (never sent)
     std::map<EntityKey, VehicleDamage> sent_;                  // host: as last sent to everybody
     std::unordered_map<EntityKey, Want> want_;                 // joining game: the host's
     std::unordered_map<u64, double> missing_since_, finishing_since_;     // (vehicle, track) timers, joining game

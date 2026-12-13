@@ -22,7 +22,7 @@ std::string profile_id(const std::string &root);                       // "cloud
 bool read_file(const std::string &path, std::vector<u8> &out, size_t max = 128u << 20);
 bool write_file(const std::string &path, const std::vector<u8> &data);   // through a temporary file, then renamed
 ExtrasPack collect_extras(const std::string &root, const std::string &profile, const std::string &battle_of);
-bool start_program(const std::string &root, const std::string &arguments);   // "root\programs\x.progpack, ..."
+bool start_program(const std::string &root, const std::string &arguments);   // "root\programs\x.progpack, ..."; "": the menus
 std::string local_ip();                                                   // this PC's address on its network
 
 // What a joining game does with the battle it was sent.

@@ -5,9 +5,11 @@
 //     Drop (connected joining game) note_dropped() and return: the host's arrives
 //     RunLocal                offline, or a joining game that has lost its host
 //   Host: sends the recorded hits each network tick; looks at its soldiers' conditions four times a second and sends
-//         those that changed (another band, or by 0.02), and all of them to a player who joins.
+//         those that changed (another band, or by 0.02), that of every soldier just hit, and all of them to a player who
+//         joins.
 //   Joining game: carries out the host's hits before the next simulation step, in order, with description numbers made
-//         this game's; then puts the host's condition back into every soldier whose condition it has.
+//         this game's; then puts the host's condition back into every soldier whose condition it has (after a hit: the one
+//         the host sends after it).
 #pragma once
 #include "../authority.h"
 #include "../system.h"
@@ -48,6 +50,7 @@ public:
 
     double condition_every = 0.25;   // host: seconds between looks at the soldiers
     size_t max_waiting = 16384;
+    double wait_for_numbers = 0;     // joining game: seconds the first hits wait for the host's number tables (the plugin: 10)
     double report_every = 10;
 
 private:
@@ -58,9 +61,13 @@ private:
     std::atomic<u64> dropped_{ 0 };
     std::mutex lock_;
     std::vector<HitEvent> outbox_;              // under lock_
-    std::deque<HitEvent> inbox_;
+    struct Incoming { HitEvent hit; u64 order; };
+    struct Want { float condition = 0; u64 order = 0; };
+    std::deque<Incoming> inbox_;
+    u64 order_ = 0;                              // joining game: hits and conditions in the order they came
+    double waiting_since_ = -1;
     std::unordered_map<EntityKey, float> sent_;  // host: the condition last sent of each soldier
-    std::unordered_map<EntityKey, float> want_;  // joining game: the host's condition of each soldier
+    std::unordered_map<EntityKey, Want> want_;   // joining game: the host's condition of each soldier
     IHitExecutor *executor_ = nullptr;
     Stats stats_, reported_;
     u64 reported_dropped_ = 0;

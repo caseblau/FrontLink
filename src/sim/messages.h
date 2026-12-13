@@ -36,8 +36,8 @@ enum MsgType : u16 {
     MSG_REPORT_ANSWER = 21,     // client -> host, CH_EVENTS: sent (the file follows on CH_BULK) or declined
 
     MSG_CLOCK = 32,             // host -> all, CH_LATEST: the battle clock
-    MSG_PLAYER_WISH = 33,       // client -> host, CH_LATEST: ready / pause / speed the player asks for
-    MSG_PHASE_READY = 35,       // client -> host, CH_EVENTS: the phases its player is through (ready_system.h); older hosts ignore it
+    MSG_PLAYER_WISH = 33,       // client -> host, CH_LATEST: the pause / speed the player asks the host for
+    MSG_PHASE_READY = 35,       // client -> host, CH_EVENTS: the phase its game is in, the phases its player is through (ready_system.h); older hosts ignore it
     MSG_PHASE_WAIT = 36,        // host -> all, CH_EVENTS: who deployment / the initial orders wait for
     MSG_PLAYER_TIME = 37,       // client -> host, CH_LATEST: the battle time its game is at (the host waits for a slower PC)
     MSG_CLOCK_WISHES = 38,      // host -> all, CH_EVENTS: who asks for a pause or another speed
@@ -155,7 +155,13 @@ struct PlayerWishMsg {
 
 struct PlayerTimeMsg {
     u32 ms = 0;
-    template <class S> bool serialize(S &s) { FL_SER(s.u32_(ms)); return true; }
+    u32 fps = 0;                // frames a second his game draws (0: not counted yet)
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.u32_(ms));
+        FL_SER(s.uint(fps, 0, 255));
+        return true;
+    }
 };
 
 // bit per slot (slot 0: the host)

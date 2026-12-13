@@ -39,6 +39,7 @@ public:
     void set_truce(u32 side, bool want) override;
     void shorten(float seconds) override;
     void use_numbers(const SideNumbers &n) override;
+    void forget_numbers() override;
     void end_now(const EndOver &host) override;
 
 private:

@@ -84,6 +84,7 @@ struct UiView {
     // the battle
     bool esc_menu_open = false;
     int truce = 0;                   // 0: no ceasefire to offer, 1: nobody asked, 2: I asked, 3: they asked, 4: agreed
+    std::string truce_note;          // under the button, the mouse on it: whose word is missing, how long is left
     bool interface_hidden = false;
     std::vector<UiChatLine> chat;
     std::string problem;             // features the game build switched off, shown once in the panel
@@ -95,8 +96,8 @@ struct UiView {
     bool can_choose = false;         // host: CHOOSE THE BATTLE can open the game's screen for the game type
     std::string setup_banner;        // host on one of those screens: "Setting up a skirmish for the lobby"
     std::string setup_wait;          // ...and who the battle waits for ("": it may start)
-    // a player's side in a skirmish (sim/lobby.h turn_for_side)
-    std::string my_side;             // player: "As set up", "Germans", "Soviets" ("": no choice here - not a skirmish)
+    // a player's side in a skirmish or a mission (sim/lobby.h turn_for_side)
+    std::string my_side;             // player: "As set up", "Germans", "Soviets" ("": no choice here - an operation)
     std::string side_note;           // what the choice does now (host and player)
     // host, skirmish: the options set from the lobby (battle_setup.h SkirmishChoice), labels; empty: no rows
     std::string sk_side, sk_size, sk_hour;

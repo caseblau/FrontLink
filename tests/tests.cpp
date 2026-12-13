@@ -114,6 +114,8 @@ public:
     }
     std::set<EntityKey> held;                   // units this game's own simulation leaves where they are
     std::set<EntityKey> stuck;                  // units whose places from the network do not take here
+    EntityKey truck = 0;                        // goes by its place alone
+    bool position_only(EntityKey k) const override { return truck && k == truck; }
     bool in_battle() const override { return battle; }
     void list_units(std::vector<UnitInfo> &out) override
     {
@@ -449,10 +451,10 @@ static Game make_game(Net &net, u64 id, Role role, const LinkConditions &lc, int
     g.session->add_system<FileTransferSystem>();
     g.session->add_system<OrderSystem>();
     g.session->add_system<NumberSystem>();
+    g.session->add_system<StateSystem>();
     g.session->add_system<ShotSystem>();
     g.session->add_system<HitSystem>();
     g.session->add_system<DamageSystem>();
-    g.session->add_system<StateSystem>();
     g.session->add_system<SeatSystem>();
     g.session->add_system<SightSystem>();
     g.session->add_system<PoseSystem>();
@@ -466,6 +468,15 @@ static Game make_game(Net &net, u64 id, Role role, const LinkConditions &lc, int
     g.session->set_versus(versus);
     g.session->start(g_now);
     return g;
+}
+
+static u32 mix32(u32 x);
+static void fill_tables(Game &g)                // the descriptions and objects of a game's world, numbered alike in all
+{
+    for (u32 i = 0; i < 50; i++) {
+        g.world->descs.push_back({ i + 1, mix32(i) });
+        g.world->places.push_back({ i, mix32(i + 5000) });
+    }
 }
 
 static void run(std::vector<Game *> games, double seconds, double fps = 60)
@@ -508,8 +519,7 @@ static void test_session()
     CHECK(std::fabs(c2.world->t - host.world->t) < 0.25);
 
     // positions: what client 1 shows against where the unit really was at the time shown
-    auto *clock = c1.session->system<ClockSystem>();
-    double shown = clock->host_time(g_now) - t1->playout_delay();
+    double shown = t1->shown_time();
     double sum = 0, worst = 0;
     int n = 0;
     for (auto &u : c1.world->units) {
@@ -597,25 +607,7 @@ static void test_reconnect()
 // ---------------------------------------------------------------- rules
 static void test_rules()
 {
-    printf("clock consensus and authority\n");
-    float speed;
-    bool paused;
-    PlayerWishMsg a, b;
-    a.want_pause = true;
-    ClockSystem::decide({ a, b }, speed, paused);
-    CHECK(!paused && speed == 1);                // one player pausing does not stop the battle for the other
-    b.want_pause = true;
-    ClockSystem::decide({ a, b }, speed, paused);
-    CHECK(paused);
-    a = b = PlayerWishMsg();
-    a.want_speed = 4;
-    b.want_speed = 2;
-    ClockSystem::decide({ a, b }, speed, paused);
-    CHECK(speed == 2);                           // only as fast as everyone asks
-    b.want_speed = 0.5f;
-    ClockSystem::decide({ a, b }, speed, paused);
-    CHECK(speed == 1);
-
+    printf("authority: who decides what\n");
     Authority auth;
     auth.role = Role::Client;
     auth.local_slot = 1;
@@ -804,7 +796,8 @@ static void test_order_messages()
 }
 
 // A tiny AZCF writer: gamespec, squads, units - enough for the reader and the mirror.
-static std::vector<u8> make_battle_file(const std::vector<std::pair<u32, std::pair<u32, u32>>> &squads, const std::vector<std::string> &unit_names)
+static std::vector<u8> make_battle_file(const std::vector<std::pair<u32, std::pair<u32, u32>>> &squads, const std::vector<std::string> &unit_names,
+                                        const std::vector<std::string> &models = {})
 {
     std::vector<u8> b(0x40 + 3 * 0x80, 0);
     memcpy(b.data(), "AZCF", 4);
@@ -837,13 +830,19 @@ static std::vector<u8> make_battle_file(const std::vector<std::pair<u32, std::pa
     }
     node(1, "squads", 2, 4, (u32)squads.size());
     for (auto &s : squads) { cell(0, 4); cell(s.first, 4); cell(s.second.first, 4); cell(s.second.second, 4); }
-    node(2, "units", 2, 1, (u32)unit_names.size());
+    const size_t cols = models.empty() ? 1 : 3;            // (name, a number, model)
+    node(2, "units", 2, (u32)cols, (u32)unit_names.size());
     size_t first_cell = b.size();
-    for (size_t i = 0; i < unit_names.size(); i++) cell(0, 2);
-    for (size_t i = 0; i < unit_names.size(); i++) {
-        put32(first_cell + i * 0x20 + 4, (u32)b.size());
-        b.insert(b.end(), unit_names[i].begin(), unit_names[i].end());
+    for (size_t i = 0; i < unit_names.size(); i++)
+        for (size_t c = 0; c < cols; c++) cell(0, c == 1 ? 4 : 2);
+    auto text = [&](size_t at, const std::string &t) {
+        put32(first_cell + at * 0x20 + 4, (u32)b.size());
+        b.insert(b.end(), t.begin(), t.end());
         b.push_back(0);
+    };
+    for (size_t i = 0; i < unit_names.size(); i++) {
+        text(i * cols, unit_names[i]);
+        if (cols == 3) text(i * cols + 2, models[i]);
     }
     return b;
 }
@@ -1421,7 +1420,7 @@ static void test_hits_session()
         // once the hit has been carried out in a joining game, the soldier is never put back to unhurt there
         for (auto *r : { &r1, &r2 }) {
             bool applied = false;
-            for (auto &h : r->got) if (h.unit == wounded) applied = true;
+            for (auto &h : r->got) if (h.unit == wounded && h.number >= 300) applied = true;      // (the ones before: no wound in the host's game)
             float c = 1;
             r->world->read_condition(wounded, c);
             if (applied && c > 0.5f) reverted = true;
@@ -1799,6 +1798,7 @@ static void test_state_session()
     Game c2 = make_game(net, 3, Role::Client, lc, 90, 702);
     MockStates sh(*host.world, 1), s1(*c1.world, 2), s2(*c2.world, 3);
     s1.expect_numbers = s2.expect_numbers = true;
+    for (Game *g : { &host, &c1, &c2 }) fill_tables(*g);    // (no state is loaded before the numbers are matched)
     StateSystem *th = host.session->system<StateSystem>(), *t1 = c1.session->system<StateSystem>(), *t2 = c2.session->system<StateSystem>();
     th->set_access(&sh);
     t1->set_access(&s1);
@@ -1853,6 +1853,7 @@ static void test_state_session()
 
     // a player who joins later: every unit whole
     Game c3 = make_game(net, 4, Role::Client, lc, 90, 703);
+    fill_tables(c3);
     MockStates s3(*c3.world, 4);
     s3.expect_numbers = true;
     c3.session->system<StateSystem>()->set_access(&s3);
@@ -1874,11 +1875,16 @@ static void test_coop_deployment()
         Transform a, c;
         a.pos.x = 1;
         c.pos.x = 7;
-        b.push(5, a);
-        b.push(5, c);
-        b.push(4, a);                                           // (older: still dropped)
-        Transform out;
-        CHECK(b.sample(4.9, out) && out.pos.x == 7 && b.sample(5, out) && out.pos.x == 7);
+        b.push(5, 1, a);
+        b.push(5, 1.1, c);
+        b.push(4, 1.2, a);                                      // (older: still dropped)
+        InterpTimes q;
+        InterpShown out;
+        q.battle = true;
+        q.play = 4.9;
+        CHECK(b.sample(q, out) && out.t.pos.x == 7);
+        q.play = 5;
+        CHECK(b.sample(q, out) && out.t.pos.x == 7);
     }
     g_now = 0;
     Net net;
@@ -3878,6 +3884,7 @@ static void test_stats_session()
 #include "tests_fixes.inc"
 #include "tests_patterns.inc"
 #include "tests_netcode.inc"
+#include "tests_parity.inc"
 #include "tests_fuzz.inc"
 #include "tests_soak.inc"
 
@@ -3962,6 +3969,14 @@ int main()
     test_rest_after_loss();
     test_playout_follows_line();
     test_wait_for_lost();
+    test_play_clock();
+    test_places_between();
+    test_speed_worked_up();
+    test_state_settles();
+    test_poses_slow_line();
+    test_hits_order();
+    test_seats_and_orders_odds();
+    test_ceasefire();
     test_soak();
     test_fuzz_decoders();
     test_session();

@@ -14,7 +14,9 @@
 #include "../messages.h"
 #include "../endgame.h"
 #include <deque>
+#include <functional>
 #include <map>
+#include <string>
 
 namespace fl {
 
@@ -52,6 +54,13 @@ public:
     bool my_word() const { return my_word_; }
     u32 words() const { return words_bits_; }
     bool over() const { return over_; }
+    // The ceasefire button of the ESC menu: 0 no ceasefire to be had now (nobody else in the battle, a side leaving it, the
+    // battle over), 1 nobody has asked, 2 this player has, 3 others have and he has not, 4 both sides want it (his word
+    // can still be taken back until the countdown is through)
+    int truce_state(Session &s) const;
+    // a line for the player: who proposes a ceasefire, whose word is missing, a side withdrawing, how long is left ("": none)
+    std::string status(Session &s) const;
+    std::function<void()> before_end;                           // joining game: just before its battle is ended by the host's word
 
     double numbers_every = 0.5, numbers_every_late = 0.1;      // (late: the countdown is under 8 s)
     float agreed_seconds = 5;                                   // from every side's word to the end of the battle
@@ -59,6 +68,10 @@ public:
 
 private:
     bool active() const;
+    std::vector<int> players(Session &s) const;     // everyone in the battle, a lost player whose place is kept too
+    bool agreed() const;                            // both sides want the ceasefire
+    void look_at_players(Session &s);
+    void work(Session &s, bool may_end);
     int index_of(u32 side);                          // 0 this game's player's side, 1 the other, -1 neither
     int slot_index(int slot) const;                  // host: the side (as an index here) a player commands
     void settle(Session &s);                         // host: each side's word from the players'
@@ -74,6 +87,7 @@ private:
     u32 words_bits_ = 0;
     std::map<u32, bool> settled_;                    // host: each side's word as last sent
     bool settle_due_ = false;
+    std::vector<int> players_;                       // host: as last looked at
     bool over_ = false, host_over_ = false;
     EndOver last_over_, host_said_;
     std::map<u32, SideNumbers> numbers_;             // host: every side's numbers as its game counts them

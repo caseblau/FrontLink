@@ -24,7 +24,7 @@ static void ask(Game &g, bool pause, float speed)
 
 static void test_shared_clock()
 {
-    printf("clock: driven every frame - the host's time taken over, pause and speed when every player asks\n");
+    printf("clock: driven every frame - the host's time taken over, his pause and speed for everyone\n");
     g_now = 0;
     Net net;
     LinkConditions lc;
@@ -49,38 +49,40 @@ static void test_shared_clock()
     CHECK(both && std::fabs(host.world->t - c1.world->t) < 0.1);
     CHECK(hc->status(*host.session).empty() && cc->status(*c1.session).empty());
 
-    ask(host, true, 1);                                    // the host alone: the battle goes on, and both are told
+    ask(c1, true, 1);                                      // a player's pause key is a question: the battle goes on
     play(1);
     double t0 = host.world->t;
     play(1);
     CHECK(host.world->t - t0 > 0.9);
-    CHECK(hc->status(*host.session).find("You ask for a pause") == 0 && hc->status(*host.session).find("p1501") != std::string::npos);
-    CHECK(cc->status(*c1.session).find("asks for a pause") != std::string::npos);
-    ask(c1, true, 1);                                      // both: it stands still, in both games
+    CHECK(hc->status(*host.session).find("p1501 asks for a pause") == 0 && cc->status(*c1.session).find("You asked ") == 0);
+    ask(host, true, 1);                                    // the host's: it stands still, in both games
     play(1);
     t0 = host.world->t;
     double t1 = c1.world->t;
     play(2);
     CHECK(host.world->t == t0 && c1.world->t == t1 && std::fabs(t0 - t1) < 0.3);
-    CHECK(cc->status(*c1.session).find("Paused by every player") == 0);
-    ask(host, false, 1);                                   // one of them: it goes on (a standing timer is asked too)
+    CHECK(hc->status(*host.session).find("You paused the battle") == 0 && cc->status(*c1.session).find("paused the battle") != std::string::npos);
+    ask(c1, false, 1);                                     // the player cannot end it
+    play(1);
+    CHECK(host.world->t == t0);
+    ask(host, false, 1);                                   // the host does (a standing timer is asked too)
     play(1);
     t0 = host.world->t;
     play(2);
     CHECK(host.world->t - t0 > 1.9 && std::fabs(host.world->t - c1.world->t) < 0.15);
 
-    ask(host, false, 4);
-    ask(c1, false, 1);
+    ask(c1, false, 4);
     play(1);
-    CHECK(hc->speed() == 1 && cc->status(*c1.session).find("another speed") != std::string::npos);
-    ask(c1, false, 2);                                     // as fast as both want it
-    play(3);
+    CHECK(hc->speed() == 1 && hc->status(*host.session).find("p1501 asks for another speed") == 0);
+    ask(c1, false, 1);
+    ask(host, false, 2);                                   // the host's speed, whatever the player has set (worked up to)
+    play(20);
     t0 = host.world->t;
     play(2);
-    printf("  the host asks for x4, the player for x2: the battle ran %.2f s in 2 s, the games are %.3f s apart\n", host.world->t - t0,
+    printf("  the host sets x2: the battle ran %.2f s in 2 s, the games are %.3f s apart\n", host.world->t - t0,
            std::fabs(host.world->t - c1.world->t));
     CHECK(host.world->t - t0 > 3.8 && host.world->t - t0 < 4.2 && std::fabs(host.world->t - c1.world->t) < 0.3);
-    CHECK(cc->status(*c1.session).empty());
+    CHECK(hc->status(*host.session).empty() && cc->status(*c1.session).empty());
 
     c1.session->stop();                                    // he leaves: the host's clock is its own again
     flush_line(net, 1);

@@ -30,13 +30,21 @@ public:
     virtual bool in_battle() const = 0;
     virtual void list_units(std::vector<UnitInfo> &out) = 0;
     virtual bool read_transform(EntityKey key, Transform &out) = 0;
+    // false: not there, or a soldier seated on a vehicle here (his seat places him - written over, the game crashed)
     virtual bool write_transform(EntityKey key, const Transform &t) = 0;
+    // the same for a unit put somewhere else at once (deployment): a vehicle's wheels go with it
+    virtual bool place_unit(EntityKey key, const Transform &t) { return write_transform(key, t); }
+    virtual bool rides(EntityKey) { return false; }          // a soldier seated on a vehicle in this game
+    // a vehicle another game drives: its wheels and tracks turned for dt battle seconds by the speed it has
+    virtual void turn_running_gear(EntityKey, float /*dt*/) {}
     virtual double sim_time() const = 0;          // battle seconds so far
     // sides from this game's battle description: the side its own player commands, the other one, and a unit's.
     // (A versus joiner's description is mirrored, so his user_side is his own.) 0: not known.
     virtual u32 user_side() const { return 0; }
     virtual u32 enemy_side() const { return 0; }
     virtual u32 unit_side(EntityKey) const { return 0; }
+    // its saved state must not be loaded from another game (supply trucks: battle_file.h): its place and motion only
+    virtual bool position_only(EntityKey) const { return false; }
     // this game's descriptions, sorted by number; false when they cannot be read here
     virtual bool descriptions(std::vector<DescEntry> & /*out*/) { return false; }
     virtual u32 description_count() { return 0; }

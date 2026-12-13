@@ -111,7 +111,7 @@ static void test_soak()
         if (!p.g->session->connected()) continue;
         connected++;
         auto *tr = p.g->session->system<TransformSystem>();
-        double shown = p.g->session->system<ClockSystem>()->host_time(g_now) - tr->playout_delay();
+        double shown = tr->shown_time();
         double w = 0;
         for (auto &u : p.g->world->units) w = (std::max)(w, (double)(u.second.pos - MockWorld::at(u.first, shown).pos).length());
         worst = (std::max)(worst, w);

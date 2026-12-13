@@ -7,7 +7,9 @@
 #pragma once
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <atomic>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include "../core/types.h"
 
@@ -83,13 +85,66 @@ inline u32 engine_hash(const char **key, u32 n)
 struct EngList { Object **data; u32 a8, count, cap, pad; };
 static_assert(offsetof(EngList, count) == 0xc, "layout");
 
-// Memory that can be read now (committed, not a guard page).
+// Memory that can be read (committed, not a guard page). Asking the system takes as long as the region is large - MiusPlayer
+// measured 55 microseconds a call where the game keeps its units, and a quarter of a joining game's time in a battle of
+// 1280 units - so each thread keeps the regions it found readable for half a second (readable_new_step, every frame and
+// step) or until the game's objects change (readable_forget). The game gives none of that memory back in between. For a
+// value that may be no pointer at all: readable_span, which always asks.
+inline std::atomic<u32> g_readable_generation{ 1 };
+inline std::atomic<u32> g_readable_since{ 0 };
+
+inline void readable_forget()
+{
+    g_readable_since = (u32)GetTickCount();
+    g_readable_generation++;
+}
+
+inline void readable_new_step()
+{
+    if ((u32)GetTickCount() - g_readable_since >= 500) readable_forget();
+}
+
+struct ReadableRegion { const u8 *from, *to; };
+static const u32 kReadableRegions = 4096;
+inline thread_local ReadableRegion *t_readable = nullptr;        // sorted, none overlapping (one block a thread, never freed)
+inline thread_local u32 t_readable_n = 0, t_readable_generation = 0;
+
 inline bool readable(const void *p, size_t n)
 {
+    const u8 *a = (const u8 *)p, *b = a + n;
+    if (!p || b < a) return false;
+    const u32 generation = g_readable_generation.load(std::memory_order_relaxed);
+    if (t_readable_generation != generation) {
+        t_readable_n = 0;
+        t_readable_generation = generation;
+    }
+    u32 lo = 0, hi = t_readable_n;                 // the first region that starts after a
+    while (lo < hi) {
+        u32 m = (lo + hi) / 2;
+        if (t_readable[m].from <= a) lo = m + 1;
+        else hi = m;
+    }
+    if (lo && b <= t_readable[lo - 1].to) return true;
     MEMORY_BASIC_INFORMATION mbi;
-    if (!p || !VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return false;
-    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
-    return (const u8 *)p + n <= (const u8 *)mbi.BaseAddress + mbi.RegionSize;
+    if (!VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    const ReadableRegion r = { (const u8 *)mbi.BaseAddress, (const u8 *)mbi.BaseAddress + mbi.RegionSize };
+    if (b > r.to) return false;
+    if (!t_readable && !(t_readable = (ReadableRegion *)malloc(kReadableRegions * sizeof(ReadableRegion)))) return true;
+    if (t_readable_n == kReadableRegions) t_readable_n = lo = 0;
+    // (the system says where a region starts as the address's own page: one already here from a later page grows down)
+    if (lo && t_readable[lo - 1].to > r.from) {
+        t_readable[lo - 1].to = r.to > t_readable[lo - 1].to ? r.to : t_readable[lo - 1].to;
+        return true;
+    }
+    if (lo < t_readable_n && t_readable[lo].from < r.to) {
+        t_readable[lo].from = r.from;
+        t_readable[lo].to = r.to > t_readable[lo].to ? r.to : t_readable[lo].to;
+        return true;
+    }
+    memmove(t_readable + lo + 1, t_readable + lo, (t_readable_n - lo) * sizeof(ReadableRegion));
+    t_readable[lo] = r;
+    t_readable_n++;
+    return true;
 }
 
 // How many of the n bytes at p can be read now, asked of the system at once (no cache: a page freed a moment ago is not

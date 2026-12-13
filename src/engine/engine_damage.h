@@ -35,6 +35,7 @@ public:
     bool read(EntityKey vehicle, VehicleDamage &out) override;
     bool read_tracks(EntityKey vehicle, std::vector<TrackState> &out) override;
     bool write(EntityKey vehicle, const VehicleDamage &want) override;
+    void set_buttoned(EntityKey vehicle, u8 buttoned) override;
     float repair_time(EntityKey vehicle) override;
     bool set_repair(EntityKey vehicle, u32 track, float progress) override;
     bool make_break(EntityKey vehicle, u32 track, u32 wheel) override;

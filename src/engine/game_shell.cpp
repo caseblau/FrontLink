@@ -84,7 +84,7 @@ ExtrasPack collect_extras(const std::string &root, const std::string &profile, c
 
 bool start_program(const std::string &root, const std::string &arguments)
 {
-    std::string cmd = "\"" + root + "\\starter_x64.exe\" " + arguments;
+    std::string cmd = "\"" + root + "\\starter_x64.exe\"" + (arguments.empty() ? "" : " " + arguments);
     std::vector<char> line(cmd.begin(), cmd.end());
     line.push_back(0);
     STARTUPINFOA si = { sizeof si };
@@ -95,7 +95,7 @@ bool start_program(const std::string &root, const std::string &arguments)
     }
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
-    FL_INFO("shell: started %s", arguments.c_str());
+    FL_INFO("shell: started %s", arguments.empty() ? "the menu program" : arguments.c_str());
     return true;
 }
 
@@ -131,7 +131,8 @@ bool GameLauncher::start_battle(const BattleStart &b, std::string &error)
     std::string own = profile_id(root_), profile = own, of = "*:*, 0, 1";
     // An operation's battle: the ground as earlier battles left it, in a profile of its own (the player's settings
     // copied in), so both games build the same scene. MiusPlayer's guest profile, the same way.
-    if (!b.extras.files.empty() && safe_battle_of(b.battle_of) && _stricmp(own.c_str(), kGuestProfile)) {
+    // (also when there are no such files yet: the battle still belongs to the operation)
+    if (!extras_prefix(b.battle_of).empty() && safe_battle_of(b.battle_of) && _stricmp(own.c_str(), kGuestProfile)) {
         std::string dir = root_ + "\\users\\profiles\\" + kGuestProfile;
         CreateDirectoryA(dir.c_str(), nullptr);
         WIN32_FIND_DATAA fd;

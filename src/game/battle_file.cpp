@@ -123,9 +123,24 @@ bool BattleFile::parse(const std::vector<u8> &bytes)
         EntityKey key;
         if (!name || !unit_name_key(name, key)) continue;
         auto it = squads.find(key_id(key) & ~0x1fu);
-        if (it != squads.end()) units[key] = it->second;
+        if (it == squads.end()) continue;
+        BattleUnit &unit = units[key];
+        unit = it->second;
+        if (u.cols < 3) continue;
+        size_t m = v.cell(u, r, 2);
+        const char *model = v.u32_at(m + 16) == 2 ? v.str_at(v.u32_at(m + 4)) : nullptr;
+        if (model) unit.model.assign(model, strnlen(model, 64));
     }
     return true;
+}
+
+bool position_only_model(const std::string &model)
+{
+    std::string m;
+    for (char c : model) m += c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+    for (const char *part : { "opel", "zis5", "zis_5", "gaz_aa", "gaz_mm", "truck" })
+        if (m.find(part) != std::string::npos) return true;
+    return false;
 }
 
 bool BattleFile::load(const char *path)

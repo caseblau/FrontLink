@@ -111,7 +111,12 @@ struct Order {
             FL_SER(serialize_floats(s, support.strip, 8));
             FL_SER(s.u32_(support.target_u32));
             FL_SER(s.uint(support.target_byte, 0, 255));
-            FL_SER(s.f32(support.arg));
+            {
+                u32 raw;                           // (what it means is not known: passed on bit for bit)
+                memcpy(&raw, &support.arg, 4);
+                FL_SER(s.u32_(raw));
+                memcpy(&support.arg, &raw, 4);
+            }
             break;
         default:
             break;

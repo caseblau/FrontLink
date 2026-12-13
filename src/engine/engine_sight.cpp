@@ -123,8 +123,7 @@ static u32 collect(u32 side)
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g.collect_failed++;
-        return 0;
+        g.collect_failed++;                        // (what was found until then stands: an empty list would hide everything)
     }
     return count;
 }

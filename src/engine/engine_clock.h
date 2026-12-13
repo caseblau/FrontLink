@@ -43,7 +43,8 @@ private:
     const GameDb &db_;
     EngineWorld &world_;
     HookManager &hooks_;
-    size_t speed_at_ = 0, now_at_ = 0, pause_at_ = 0, auto_at_ = 0, render_at_ = 0;
+    size_t speed_at_ = 0, now_at_ = 0, pause_at_ = 0, auto_at_ = 0, render_at_ = 0, quant_at_ = 0;
+    double due_ = 0;                                     // battle seconds the timer has not been given yet
     char *timer_ = nullptr;
     bool done_ = false, shared_ = false;
     double next_try_ = 0;

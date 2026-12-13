@@ -106,14 +106,18 @@ whether your FrontLink fits theirs). In the lobby every player's FrontLink versi
 to give out, INVITE a Steam friend, close the game to new players, and click a player to KICK or BAN him; everyone can
 chat (Enter: in the lobby, on the game's menus and in a battle, in any alphabet), and anyone can report a problem (F8). After hosting, the host picks the game type in the lobby and presses **CHOOSE THE BATTLE**: the game's own Skirmish,
 Missions or Operations screen opens, with a LOBBY button over it (F9 too). The Missions screen takes no clicks until
-every player is READY. Every player's lobby shows what the host is
-setting up (for a skirmish: the sides, battle size and hour), and in a skirmish a player picks his side there (YOUR
+every player's game is in the lobby. Every player's lobby shows what the host is
+setting up (for a skirmish: the sides, battle size and hour), and in a skirmish or a mission a player picks his side there (YOUR
 SIDE: Germans or Soviets; together everyone plays it, versus the host gets the other), and when the host starts the battle there every player's
-game starts it. Nobody runs ahead: the battle starts only once every player has pressed **READY** in the lobby, and
-deployment and the initial orders end only once everyone has pressed the game's Start button (the players panel says who
-is waited for). The host can KICK a player who does not answer: in the lobby, or in a battle by clicking his name in the
-players panel. In a battle the clock is everyone's: it pauses, or runs at another speed, when every player asks for it with
-the game's own keys (the panel says who asks), and it slows down for a PC that cannot keep up. The lobby comes back by itself when the host leaves that screen, and for everyone after a battle. Settings are in
+game starts it. **The host decides:** when he starts the battle, or ends deployment or the initial orders with the game's
+Start button, it happens for everyone. It only waits while a player's game is not there yet - not back in the lobby, still
+loading, not in that phase, or its connection lost - and then goes on by itself (the players panel says who is waited for).
+READY, and a player's own Start button, tell the host that he has finished; they hold nothing up. The host can KICK a player who does not answer: in the lobby, or in a battle by clicking his name in the
+players panel. In a battle the host's pause and
+speed keys count for everyone; a player's ask the host (the panel says so), and it slows down for a PC that cannot keep up.
+**Ceasefire:** everyone has the button under the ESC menu, host and players; the battle ends once every player has agreed,
+and a line says who proposes it and who is still missing. If the host leaves a battle, the other players go back to the
+menus and find him there. The lobby comes back by itself when the host leaves that screen, and for everyone after a battle. Settings are in
 `<game>\frontlink\frontlink.ini`; logs go to `<game>\out\frontlink_*.log`.
 What comes next, and what is still untested in the real game: [docs/PLAN.md](docs/PLAN.md).
 
