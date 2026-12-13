@@ -52,5 +52,5 @@ exit /b %errorlevel%
 :asan
 rem every read and write checked: the fuzzing in the tests finds out-of-bounds reads this way (slower, about 3x)
 if not exist build\asan mkdir build\asan
-cl %FLAGS% /fsanitize=address /Zi /Fobuild\asan\ /Fdbuild\asan\ %CORE% %SIM% src\engine\gamedb.cpp src\engine\patterns.cpp src\engine\crash_dump.cpp src\engine\update_check.cpp tests\tests.cpp /link /OUT:build\asan\frontlink_tests.exe ws2_32.lib bcrypt.lib winhttp.lib psapi.lib || exit /b 1
+cl %FLAGS% /bigobj /fsanitize=address /Zi /Fobuild\asan\ /Fdbuild\asan\ %CORE% %SIM% src\engine\gamedb.cpp src\engine\patterns.cpp src\engine\crash_dump.cpp src\engine\update_check.cpp tests\tests.cpp /link /OUT:build\asan\frontlink_tests.exe ws2_32.lib bcrypt.lib winhttp.lib psapi.lib || exit /b 1
 build\asan\frontlink_tests.exe
