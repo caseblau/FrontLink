@@ -143,8 +143,8 @@ checked only to hold an `adv_game` function until its address is mapped; nothing
 |---|---|---|
 | Message | `sim/shots.h` | `ShotEvent`: launch (record with its pointers as description numbers and unit keys, zero words left out), explosion, flare. `ShotsMsg`: a network tick's events, times as gaps |
 | System | `sim/systems/shot_system.*` | `verdict()` for the hooks (`Authority::host_outcome`): the host runs and records, a connected joining game drops its own - also what follows inside a replayed one, which the host sends too - and one that lost its host runs its own. Joining game: replays the host's events in order before the next step, inside `Authority::Injecting`, past the hooks |
-| Numbers | `sim/numbers.*`, `sim/systems/number_system.*` | the host's description table (number + fingerprint) to each joining game, which matches it with its own: anchors (unique fingerprints), then places in a run. Shots' description numbers go through it |
-| Engine | `engine/engine_shots.*` | detours of the launch, the explosion, the crew's detonation (whose explosion it is) and the flare; `replay()` turns numbers and keys back into this game's pointers and refuses ammunition that does not match its check |
+| Numbers | `sim/numbers.*`, `sim/systems/number_system.*` | the host's description table (number + fingerprint) to each joining game, which matches it with its own: anchors (unique fingerprints), then places in a run. The table is followed by every description's contents in 24 hashed pieces (`MSG_DESC_WORDS`): on the builds of late 2026 nearly every fingerprint holds a value of that run alone (13 anchors for 5690), so `match_words` first finds which pieces mean the same in both games. Shots' description numbers go through it |
+| Engine | `engine/engine_shots.*` | detours of the launch, the explosion, the crew's detonation (whose explosion it is) and the flare; `replay()` turns numbers and keys back into this game's pointers ; ammunition that does not match its check is looked for by the check (`EngineWorld::ammo_ptr`) and refused if this game has none like it, or if the shot's other numbers (weapon) are not known to be the same thing here (`NumberSystem::sure`) |
 | Sites | `offsets/gtmf.ini` | `code.shellphys_launch/explode`, `code.vehicle_detonate`, `code.divisions_flare`; layout `objman.slot_desc_*`, `objman.desc_rows/count`, `ammo.code`, `flare.params` |
 
 What changes from MiusPlayer: one game decides every shot (MiusPlayer split them by unit owner), so a modified joining
@@ -292,7 +292,7 @@ not re-checked here.
 | Piece | File | Does |
 |---|---|---|
 | Messages | `sim/endgame.h` | `EndEventMsg` (reliable): a side leaves (`Flee`), a player's ceasefire word (`Word`), a side's word as the host settled it (`Truce`, with every player's word as a bit per slot), the host's battle is over (`Over`: result, who left, the trigger, both sides' numbers). `SideNumbersMsg` (latest-only): versus sides' forces; `IEndgame` |
-| System | `sim/systems/endgame_system.*` | The engine's hooks ask it before the trigger manager acts. A side leaves when the host's game decides, or in versus a player's own game for his side, or in co-op a player's own press of Withdraw; it is carried out everywhere with the same countdown. The host holds every player's ceasefire word: a side wants a ceasefire once every player who commands it does (in co-op the computer side then accepts), and every game sets each side's word through the engine's routines; once both sides want it the countdown is cut to 5 s. Only the host's game ends the battle; a joining game whose countdown runs out waits, then ends its battle with the host's numbers and shows the host's verdict from its side. In versus each game's count of its own side's force goes to the host, and the host passes on every side's |
+| System | `sim/systems/endgame_system.*` | The engine's hooks ask it before the trigger manager acts. A side leaves when the host's game decides, or in versus a player's own game for his side, or in co-op a player's own press of Withdraw; it is carried out everywhere with the same countdown. The host holds every player's ceasefire word: a side wants a ceasefire once every player who commands it does (in co-op the computer side then accepts), and every game sets each side's word through the engine's routines; once both sides want it the countdown is cut to 5 s. Only the host's game ends the battle; a joining game whose countdown runs out waits, then ends its battle with the host's numbers and shows the host's verdict from its side. In versus the host's count of both sides' force is every game's |
 | Engine | `engine/engine_endgame.*` | Hooks the trigger manager's three routines in its vtable (each only when the slot holds this build's function), detours its evaluation, its end and the sides' adding-up; on a joining game writes the host's verdict and the scores it makes. Looked for again until it exists |
 | Sites | `offsets/gtmf.ini` | `code.trigman_vtable/ai_truce/user_truce/flee/evaluate/end/sums/scores_own/scores_enemy`; layout `trig.*` |
 
@@ -300,8 +300,22 @@ What changes from MiusPlayer:
 - **Any number of players.** A ceasefire needs every player's word, and the host settles each side's word; MiusPlayer
   handled two players. A player who leaves no longer holds the others' word up; one whose connection dropped does while his
   place is kept, and his word stands again when he is back.
-- **Sides passed on.** The host passes every side's numbers on, so every game, not only the host, uses the count of
-  the game that commands a side.
+- **The host counts both sides.** MiusPlayer took each side's force from the game of the player who commands it. All losses
+  are worked out in the host's game, and a joining game that could not carry out many of its hits counted its side nearly
+  whole: a ceasefire was then the host's total defeat. The log has both sides' force and ground when the battle ends.
+
+What an operation makes of the battle (read in build 26834468; the same with and without the mods, all of it by the
+host's game - MiusPlayer does not touch it either):
+- **Victory or defeat does not move a battle group; the squares do.** At the end the battle names the holder of every square
+  of the map, and the operation takes that over. While the battle runs, each side's weight on a square is its fit squads
+  within 256 m, times the key points it holds there. A square passes to the side with at least 1.25 times the holder's
+  weight, kept up for 20 s. Squads that retreat or have fewer than two men weigh nothing. Squares cut off from a side's rear
+  pass to the other side at the end, and all of them do when a side withdraws.
+- **A battle group stands on one square.** If that square is the enemy's at the end, it falls back to a free square of its
+  side next to it; with none free, it is taken off the map, however few losses it had. So a ceasefire called while the
+  enemy holds the square under attack is a failed attack.
+- Seen on 2026-12-16 (Kolomak, saves from before and after): the tanks of the 219th brigade attacked a neutral square, the
+  Germans held it when the ceasefire ended the battle, and all six Soviet squares next to it were taken.
 - **Checked senders.** A side's withdrawal is accepted only from a game whose player commands that side, and a result
   only from the host.
 - **Its own messages.** The events travel as messages of their own (50 bytes for the last word, with both sides'
@@ -312,12 +326,31 @@ In the headless tests:
   countdown to 5 s.
 - **Co-op end:** a joining game whose countdown ran out waited. Every game showed the host's result, and the game that
   had guessed the enemy's force otherwise worked the same verdict out from the host's numbers.
-- **Versus forces:** each game used the other game's count of a side (55, not its own guess of 70).
+- **Versus forces:** the joining game used the host's count of both sides (70, not the 99 it counted for its own).
 - **Versus withdrawal:** the host's own wish for the Soviets to withdraw was not acted on. The Soviet game's withdrawal
   reached the host with the same countdown.
 - **Versus result:** the joining game's result was 6 minus the host's.
 
-Not yet done: the Withdraw button's own press (`EngineEndgame::set_manual`) needs the menu hook, which comes with the UI;
+### The AI commander and the gun crews (`sim/commander.h`, `engine/engine_commander.*`)
+
+The game's AI commander (`i_aicolonel`) orders the "enemy" side of its own game about. In versus that is another player's
+side, so it is off in every game, from deployment on (MiusPlayer `update_ai_commander`). Where the host's side has
+computer-led allies (an operation) it goes on in the host's game for them only. A host who begins the battle alone has it back.
+Co-op is as the game has it.
+
+The second half is not in MiusPlayer. The game watches each gun's and vehicle's crew (`code.crew_watch`): with no able man near
+for 60 s, a crew its own player does not lead has its orders cancelled and walks back. In the host's game that was the joining
+player's crews. That time is kept at zero for the other side's squads, so they are treated as a player's. Known only in
+`public_beta-26834468` so far.
+
+`EngineOrders::count_engine_order` writes to the host's log how many orders the game itself gave another player's units, and
+from which code: 0 (no line) is right in versus.
+
+Sites: `code.aicol_step/group_a/group_b/enemy_groups/squads`, `code.crew_watch`; layout `aicol.*`, `crew.*`.
+
+### End of battle: not yet done
+
+The Withdraw button's own press (`EngineEndgame::set_manual`) needs the menu hook, which comes with the UI;
 until then a co-op joining player's Withdraw is not acted on. MiusPlayer also closed the menu over the statistics (UI).
 The ground as it stands at the end goes before the host's result (see Ground below). Nothing has been run in the real game
 yet.
@@ -532,6 +565,8 @@ What changes from MiusPlayer:
 - **Pure and tested.** The whole turn - offer, both done, moves fetched, merge, end of turn, tags back, the next copy,
   a copy to look at while battles are fought - runs headless with two games on a lossy line.
 - **Bounds-checked saves.** A save from the other PC can no longer make the merge read or write past its end.
+- **"Undo changes" goes back to the same turn.** The game takes it from `<operation>.opsave_`, which a reload left as it was -
+  another turn's, or the player's own older operation, his side then led by the computer. Both files are written now.
 - **The tags go back when the turn is done**, not after a fixed 6 s. Done means the save has a new turn, or its turn
   phase has changed. It is checked every 2 s, for at most 90 s.
 - **A battle may start before that.** Its description then has both sides under `USER`: the host's game takes the other

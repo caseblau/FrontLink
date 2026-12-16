@@ -19,6 +19,8 @@
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/orders.h"
+#include <map>
+#include <mutex>
 
 namespace fl {
 
@@ -41,6 +43,8 @@ public:
     void support_given(void *ret, char *divisions, u32 squad, u64 flags, u32 kind, u32 rounds, float arg);
     void note_formation(char *f) { formation_ = f; }
     void own_only(engine::EngList *units);     // a new selection, in versus: without the other player's units
+    // versus, host: an order for another player's units that no player gave (counted, for the log)
+    void count_engine_order(void *ret, engine::EngList *units);
 
 private:
     enum class State { NotTried, On, Off };
@@ -62,6 +66,9 @@ private:
     size_t interf_size_ = 0;
     const u8 *reverse_return_ = nullptr;
     char *formation_ = nullptr, *divisions_ = nullptr;
+    std::mutex engine_orders_mutex_;
+    std::map<const void *, u32> engine_orders_;      // by the code that gave them, since the last line in the log
+    double next_engine_report_ = 0;
 };
 
 }  // namespace fl

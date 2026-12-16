@@ -7,7 +7,9 @@
 //   most three tries a second apart for the same seat (MiusPlayer: tried every step, a game that joined a running
 //   battle hung putting the same men into their seats again and again). A soldier seated as his deciding game has him
 //   whom this game's own simulation is about to take out stays (MiusPlayer: riders were seen popping out and back in).
-//   When versus deployment ends the host puts each of the joining player's soldiers where that player's game last had him.
+//   When versus deployment ends the host puts each of the joining player's soldiers where that player's game last had him,
+//   and back there once more if its own game moves him in the first steps of the initial orders (it places the side it does
+//   not lead again: gun crews left their guns; MiusPlayer, keep_his_placement).
 #pragma once
 #include "../authority.h"
 #include "../system.h"
@@ -39,6 +41,7 @@ public:
     int max_tries = 3;
     bool hold_riders = true;
     double report_every = 10;
+    double keep_deploy_seconds = 8;            // host, versus deployment over: how long a soldier is put back (0: only at once)
     double settle_seconds = 0;                 // seats are made only once the battle has been simulated this long, as states (the plugin: 12)
 
 private:
@@ -58,6 +61,8 @@ private:
     std::unordered_map<EntityKey, Want> want_;
     std::unordered_map<EntityKey, Attempt> attempts_;
     std::vector<EntityKey> watch_;
+    std::map<EntityKey, Seat> deployed_;       // host: where the joining players had their soldiers as deployment ended
+    double keep_until_ = -1;
     Phase phase_ = Phase::Menu;
     bool look_now_ = true;
     double next_scan_ = 0, next_all_ = 0, next_report_ = 0, first_step_ = -1;

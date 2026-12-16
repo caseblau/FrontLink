@@ -159,6 +159,11 @@ public:
         return !descs.empty();
     }
     u32 description_count() override { return (u32)descs.size(); }
+    bool description_words(std::vector<DescWords> &out) override
+    {
+        out = words;
+        return !words.empty();
+    }
     bool read_condition(EntityKey k, float &out) override
     {
         if (key_kind(k) != ENTITY_SOLDIER || !units.count(k)) return false;
@@ -182,6 +187,7 @@ public:
 
     u32 user = kSideGermans, enemy = kSideSoviets;
     std::vector<DescEntry> descs, places;
+    std::vector<DescWords> words;
     std::map<EntityKey, Transform> units;
     double t = 0;
     float scale = 1;
@@ -2174,6 +2180,13 @@ static void test_seats_versus()
     CHECK(mh.read(soviet, h) && h == tank_seat && host.session->system<SeatSystem>()->stats().put_back == 1);
     run(all, 1);
     CHECK(m1.read(soviet, c) && c == h);           // and from now on the host's word goes for him in both games
+    // the host's game places the other side again as the initial orders begin: back once more, and then he is free to go
+    mh.put(soviet, Seat());
+    run(all, 0.5);
+    CHECK(mh.read(soviet, h) && h == tank_seat && host.session->system<SeatSystem>()->stats().put_back == 2);
+    mh.put(soviet, Seat());
+    run(all, 0.5);
+    CHECK(mh.read(soviet, h) && !h.vehicle && host.session->system<SeatSystem>()->stats().put_back == 2);
 }
 
 // ---------------------------------------------------------------- animation and guns
@@ -2673,7 +2686,7 @@ static void test_endgame_messages()
 }
 
 // A game's trigger manager. The "routines" change it as the engine's do; the "hooks" ask the system as EngineEndgame's do.
-// forces[i]: what this game counts of side i (this player's first) - exact for its own, its own guess for the other.
+// forces[i]: what this game counts of side i (this player's first).
 struct MockTrigman : IEndgame {
     EndgameSystem *sys = nullptr;
     u32 code[2];
@@ -2694,11 +2707,11 @@ struct MockTrigman : IEndgame {
         mask_ = want ? mask_ | 1u << i : mask_ & ~(1u << i);
         if ((mask_ & 3) == 3 && !truce_count) { count = 30; truce_count = true; }
     }
-    float side_force(int i) const               // the adding-up: another game's count of a side this player does not command
+    float side_force(int i) const               // the adding-up: the host's count where it has said one
     {
         if (have_final) return fin[i].end[0];
         auto it = peer.find(code[i]);
-        return i == 1 && it != peer.end() ? it->second.end[0] : forces[i];
+        return it != peer.end() ? it->second.end[0] : forces[i];
     }
     void evaluate_routine()
     {
@@ -2831,7 +2844,7 @@ static void test_endgame_coop()
 
 static void test_endgame_versus()
 {
-    printf("endgame: versus - each game counts its own side's force, withdraws its own side; the host ends the battle\n");
+    printf("endgame: versus - the host's game counts both sides' force, each game withdraws its own side; the host ends the battle\n");
     g_now = 0;
     Net net;
     LinkConditions lc;
@@ -2848,15 +2861,23 @@ static void test_endgame_versus()
     std::vector<Game *> all = { &host, &c1 };
     std::vector<MockTrigman *> tms = { &th, &t1 };
     run_battle(all, tms, 2);
-    // each game's picture of the other side is its own guess: 70 vs the side's own count of 55 (and 90 vs 80)
+    // the host's count is every game's: the joining game has not carried out every hit (99 for the 70 left of its own side)
     th.forces[0] = 80;
     th.forces[1] = 70;
-    t1.forces[0] = 55;
+    t1.forces[0] = 99;
     t1.forces[1] = 90;
     run_battle(all, tms, 1.5);
-    printf("  the host counts the Soviet force as %.0f (its own guess 70), the joining game the German as %.0f (guess 90)\n",
-           th.side_force(1), t1.side_force(1));
-    CHECK(th.side_force(1) == 55 && t1.side_force(1) == 80);
+    printf("  the host counts the Soviet force as %.0f; the joining game has %.0f for its own side (99 by its own count) and %.0f\n",
+           th.side_force(1), t1.side_force(0), t1.side_force(1));
+    CHECK(th.side_force(1) == 70 && t1.side_force(0) == 70 && t1.side_force(1) == 80);
+    // a joining game of an older version still sends its own count: not used
+    SideNumbersMsg old;
+    SideNumbers its;
+    t1.numbers(kSideSoviets, its);
+    old.sides.push_back(its);
+    c1.session->send_msg(kHostSlot, CH_LATEST, MSG_SIDE_NUMBERS, old);
+    run_battle(all, tms, 0.5);
+    CHECK(th.peer.empty() && th.side_force(1) == 70);
     // the host's trigger manager would have the Soviets withdraw: theirs to decide
     th.flee_hook(1, false);
     run_battle(all, tms, 0.5);
@@ -2876,7 +2897,7 @@ static void test_endgame_versus()
     printf("  over: host result %u (the Soviets left), joining game %u (6 - the host's), its final German force %.0f\n", th.result,
            t1.result, t1.side_force(1));
     CHECK(eh->stats().not_host == 1 && th.done && t1.done && th.result == 6 && t1.result == 0 && t1.ended_by_host == 1);
-    CHECK(t1.side_force(1) == 80 && t1.side_force(0) == 55);
+    CHECK(t1.side_force(1) == 80 && t1.side_force(0) == 70);
     // should its own numbers have given another verdict, the host's stands
     CHECK(e1->result_here(4) == 0 && e1->stats().verdicts_replaced == 1);
 }
@@ -3915,6 +3936,7 @@ static void test_stats_session()
 #include "tests_patterns.inc"
 #include "tests_netcode.inc"
 #include "tests_parity.inc"
+#include "tests_crews.inc"
 #include "tests_fuzz.inc"
 #include "tests_soak.inc"
 
@@ -4009,6 +4031,8 @@ int main()
     test_hits_order();
     test_seats_and_orders_odds();
     test_numbers_late();
+    test_number_words();
+    test_commander_mode();
     test_rate_recovers();
     test_ceasefire();
     test_soak();

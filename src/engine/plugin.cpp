@@ -19,6 +19,7 @@
 #include "engine_seats.h"
 #include "engine_poses.h"
 #include "engine_sight.h"
+#include "engine_commander.h"
 #include "engine_endgame.h"
 #include "engine_ground.h"
 #include "engine_mapobj.h"
@@ -179,6 +180,7 @@ private:
     std::unique_ptr<EnginePoses> poses_;
     std::unique_ptr<EngineSight> sight_;
     std::unique_ptr<EngineEndgame> endgame_;
+    std::unique_ptr<EngineCommander> commander_;
     std::unique_ptr<EngineGround> ground_;
     std::unique_ptr<EngineMapObjects> objects_;
     std::unique_ptr<EngineFires> fires_;
@@ -581,6 +583,8 @@ void Runtime::install_battle_hooks()
     sight_.reset(new EngineSight(db_, *world_, hooks_));
     sight_->update();
     session_->system<SightSystem>()->set_access(sight_.get());
+    commander_.reset(new EngineCommander(db_, *world_, hooks_));
+    commander_->install();
     endgame_.reset(new EngineEndgame(db_, *world_, hooks_));
     endgame_->bind(session_->system<EndgameSystem>());
     endgame_->update();
@@ -1304,6 +1308,7 @@ void Runtime::frame()
     if (poses_) poses_->update();            // (and the animation manager's)
     if (sight_) sight_->update();            // (and the visibility manager's)
     if (endgame_) endgame_->update();        // (and the trigger manager's)
+    if (commander_ && session_ && battle()) commander_->update(*session_, now);
     if (ground_) ground_->update();
     if (objects_) objects_->update();
     if (fires_) fires_->update();
@@ -1463,6 +1468,7 @@ void Runtime::stop()
     sight_.reset();
     if (session_) if (auto *eg = session_->system<EndgameSystem>()) eg->set_access(nullptr);
     endgame_.reset();
+    commander_.reset();
     if (session_) if (auto *gr = session_->system<GroundSystem>()) gr->set_access(nullptr);
     ground_.reset();
     if (session_) if (auto *mo = session_->system<MapObjectSystem>()) mo->set_access(nullptr);

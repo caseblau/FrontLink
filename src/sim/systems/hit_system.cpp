@@ -94,13 +94,19 @@ void HitSystem::net_tick(Session &s, double now)
     const Stats &a = stats_, &b = reported_;
     if (a.made == b.made && a.received == b.received && dropped == reported_dropped_ && a.conditions_set == b.conditions_set) return;
     u64 refused = 0;
-    for (int i = 1; i < (int)IHitExecutor::Result::Count; i++) refused += a.refused[i] - b.refused[i];
+    std::string why;
+    for (int i = 1; i < (int)IHitExecutor::Result::Count; i++) {
+        const u64 n = a.refused[i] - b.refused[i];
+        refused += n;
+        if (n) why += (why.empty() ? " (" : "; ") + std::to_string(n) + ": " + hit_result_text((IHitExecutor::Result)i);
+    }
+    if (!why.empty()) why += ")";
     if (s.is_host())
         FL_INFO("hits: %.0f s: %llu worked out here and sent (%.1f KB/s), %llu soldiers' conditions sent", report_every,
                 a.made - b.made, (a.sent_bytes - b.sent_bytes) / 1024.0 / report_every, a.conditions_sent - b.conditions_sent);
     else
-        FL_INFO("hits: %.0f s: %llu of the host's carried out here, %llu refused, %llu of this game's own dropped; %llu conditions set to the host's",
-                report_every, a.applied - b.applied, refused, dropped - reported_dropped_, a.conditions_set - b.conditions_set);
+        FL_INFO("hits: %.0f s: %llu of the host's carried out here, %llu refused%s, %llu of this game's own dropped; %llu conditions set to the host's",
+                report_every, a.applied - b.applied, refused, why.c_str(), dropped - reported_dropped_, a.conditions_set - b.conditions_set);
     reported_ = stats_;
     reported_dropped_ = dropped;
 }
@@ -151,6 +157,7 @@ void HitSystem::pre_step(Session &s, double)
             const u64 order = inbox_.front().order;
             inbox_.pop_front();
             if (numbers) {
+                h.by_look = numbers->sure(h.desc2);
                 h.ammo = numbers->to_local(h.ammo);
                 h.desc2 = numbers->to_local(h.desc2);
             }

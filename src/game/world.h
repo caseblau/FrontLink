@@ -23,6 +23,13 @@ struct DescEntry {
     u32 id = 0;
     u32 fingerprint = 0;
 };
+// The same description in pieces: its first bytes as 24 values of four bytes, each as a short hash (0: nothing there). What
+// a value holds that only this run of the game has (a handle, a counter) spoils the fingerprint, but only its own piece here.
+static const int kDescPieces = 24;
+struct DescWords {
+    u32 id = 0;
+    u16 w[kDescPieces] = {};
+};
 
 class IWorld {
 public:
@@ -48,6 +55,7 @@ public:
     // this game's descriptions, sorted by number; false when they cannot be read here
     virtual bool descriptions(std::vector<DescEntry> & /*out*/) { return false; }
     virtual u32 description_count() { return 0; }
+    virtual bool description_words(std::vector<DescWords> & /*out*/) { return false; }
     // the object manager's list of objects as a saved state names them (by place), with a hash of each one's name
     virtual bool object_places(std::vector<DescEntry> & /*out*/) { return false; }
     virtual u32 object_place_count() { return 0; }

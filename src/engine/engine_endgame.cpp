@@ -37,7 +37,7 @@ struct Globals {
     size_t level = 0, result = 0, score_own = 0, score_enemy = 0, won = 0, done = 0, trig_side = 0, trig_flag = 0;
     size_t truce_countdown = 0, size = 0;
     const u32 *table_own = nullptr, *table_enemy = nullptr;
-    std::map<u32, SideNumbers> peer;               // sides' numbers as the games that command them count them
+    std::map<u32, SideNumbers> peer;               // joining game: both sides' numbers as the host counts them
     bool have_final = false;
     SideNumbers final_[2];                         // joining game, battle over: the host's, by this game's side order
 };
@@ -147,8 +147,8 @@ static void end_phase_hook(Object *tm, u32 result, u64 c, u64 d)
     g.end_phase(tm, result, c, d);
 }
 
-// After the engine has added the sides up: a side this game's player does not command is what its own game says (its
-// force; the ground held comes from who holds each square, the same everywhere) - and at the end, the host's numbers.
+// After the engine has added the sides up: on a joining game both sides' force is what the host counts (the ground held
+// comes from who holds each square, the same everywhere) - and at the end, all of the host's numbers.
 static void recalc_hook(Object *tm, float dt, u64 force, u64 mode)
 {
     g.recalc(tm, dt, force, mode);
@@ -162,8 +162,10 @@ static void recalc_hook(Object *tm, float dt, u64 force, u64 mode)
         }
         return;
     }
-    auto it = g.peer.find(side_code(1));
-    if (it != g.peer.end()) memcpy(s + kSdRec + kSdEnd, it->second.end, 4);
+    for (int i = 0; i < 2; i++) {
+        auto it = g.peer.find(side_code(i));
+        if (it != g.peer.end()) memcpy(s + i * kSdRec + kSdEnd, it->second.end, 4);
+    }
 }
 
 // ---------------------------------------------------------------- setup

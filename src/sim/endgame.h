@@ -26,10 +26,10 @@
 //     result arrives it ends its battle in that step, from its own point of view, with what the host knew about who left,
 //     which trigger ended it and the sides' numbers its result was made from. Its verdict is the host's seen from its
 //     side (6 - result on the other side); should its own numbers have given another, the host's stands.
-//   - What is left of a side's force is what a game of a player who commands it says: in versus each game sends its own
-//     side's numbers a few times a second, and the host passes every side's on, so each game uses another game's count of
-//     a side it does not command (its own picture of the other side's squads is not exact: MiusPlayer saw 16 points of
-//     losses on the host where the side's own game had 4, and two different end screens).
+//   - What is left of each side's force is what the HOST's game counts: in versus it sends both sides' numbers a few times
+//     a second and every game uses them. All losses are worked out there - shots, hits, wounds, wrecks. (MiusPlayer took
+//     each side's count from the game of the player who commands it, and FrontLink did up to 0.5.5: a joining game that could
+//     not carry out many of the host's hits counted its side nearly whole, and a ceasefire was the host's total defeat.)
 #pragma once
 #include "event_codec.h"
 #include <cmath>
@@ -142,8 +142,8 @@ public:
     virtual void flee(u32 side, float countdown) = 0;
     virtual void set_truce(u32 side, bool want) = 0;     // this game's side: the player's routine; the other: the side's
     virtual void shorten(float seconds) = 0;             // the ceasefire's countdown, if it runs and is longer
-    virtual void use_numbers(const SideNumbers &n) = 0;  // a side's force as its game counts it, whenever sides are added up
-    virtual void forget_numbers() {}                     // nobody commands another side any more: this game's own count
+    virtual void use_numbers(const SideNumbers &n) = 0;  // a side's force as the host counts it, whenever sides are added up
+    virtual void forget_numbers() {}                     // no host to say any more: this game's own count
     virtual void end_now(const EndOver &host) = 0;       // joining game: the host's battle is over - end this one
 };
 

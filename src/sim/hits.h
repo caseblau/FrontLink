@@ -45,6 +45,7 @@ struct HitEvent {
     u32 part_value = 0;              // Index: the node (handle & 0x3ff) as a check; Raw: the handle as it is
     u32 ammo = kNoDesc, desc2 = kNoDesc;
     AmmoCheck check;
+    bool by_look = false;            // joining game, not sent: see ShotEvent
     EntityKey attacker = 0, shooter = 0;
 
     template <class S> bool serialize(S &s)

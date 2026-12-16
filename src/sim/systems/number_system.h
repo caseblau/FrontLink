@@ -2,6 +2,7 @@
 // manager's list (a saved unit state names other objects by place - state.h).
 //   Host:   sends both tables to each player who joins, and again to all when they grew (checked every few seconds: an
 //           operation battle registers reinforcements' equipment and objects later).
+//           The descriptions' table is followed by their contents in pieces, which match better.
 //   Client: matches each table it gets with its own; to_local() / object_place() then give this game's number. One that
 //           could not be matched whole is tried again as this game's own grows (a battle still being built has few).
 // Until a table has arrived, or where this game cannot read its own, numbers are taken as they are - right in a skirmish.
@@ -21,6 +22,8 @@ public:
     void net_tick(Session &s, double now) override;
 
     u32 to_local(u32 host_number) const { return look(map_, ready_, host_number); }
+    // is this game's description of that number known to be the same thing? (none at all: nothing to be wrong)
+    bool sure(u32 host_number) const { return host_number == 0xffffffffu || sure_.count(host_number) != 0; }
     u32 description(u32 theirs) const override { return to_local(theirs); }
     u32 object_place(u32 theirs) const override { return look(obj_map_, obj_ready_, theirs); }
     bool ready() const { return ready_; }
@@ -41,9 +44,13 @@ private:
     }
     bool read_table(Session &s, DescTableMsg &t, bool objects);
     void take(Session &s, const DescTableMsg &theirs, bool objects);
+    bool send_descriptions(Session &s, const std::vector<int> &to, u32 &count);
     u32 count_here(Session &s, bool objects) const;
     struct Theirs { DescTableMsg table; u32 matched_with = 0; double again = 0, every = 3; };
     Theirs theirs_[2];               // client: the host's tables as they came (descriptions, objects)
+    std::vector<DescWords> words_;   // client: the host's descriptions in pieces, as far as they have come
+    u32 words_generation_ = 0, words_total_ = 0;
+    std::unordered_set<u32> sure_;   // the host's numbers whose contents are the same here
     std::unordered_map<u32, u32> map_, obj_map_;
     MatchStats stats_, obj_stats_;
     bool ready_ = false, obj_ready_ = false, identical_ = false, obj_identical_ = false;

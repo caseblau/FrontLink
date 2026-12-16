@@ -1,9 +1,12 @@
 #include "engine_orders.h"
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../sim/session.h"
 #include "../sim/systems/order_system.h"
 #include <intrin.h>
+#include <cstdio>
 #include <cstring>
+#include <string>
 
 #pragma intrinsic(_ReturnAddress)
 
@@ -45,6 +48,7 @@ static u32 issue_hook(char *formation, char *record, EngList *units, char *setti
     u32 id = g_issue(formation, record, units, settings, queue, arg);
     if (g_self && !in_replay()) {
         g_self->note_formation(formation);
+        g_self->count_engine_order(_ReturnAddress(), units);
         g_self->issue_given(_ReturnAddress(), record, units, settings, queue, arg, id);
     }
     return id;
@@ -119,6 +123,38 @@ void EngineOrders::update()
     if (!world_.objman()) return;
     if (aim_ == State::NotTried) install_aim();
     if (support_ == State::NotTried) install_support();
+    const double now = now_seconds();
+    if (now < next_engine_report_) return;
+    next_engine_report_ = now + 10;
+    std::map<const void *, u32> given;
+    {
+        std::lock_guard<std::mutex> lock(engine_orders_mutex_);
+        given.swap(engine_orders_);
+    }
+    if (given.empty()) return;
+    const u8 *adv = db_.module("adv_game.codelib");
+    u32 n = 0;
+    std::string from;
+    int listed = 0;
+    for (auto &kv : given) {
+        n += kv.second;
+        if (listed++ >= 4) continue;
+        char t[48];
+        snprintf(t, sizeof t, "%s%llx x%u", from.empty() ? "" : ", ", (unsigned long long)((const u8 *)kv.first - adv), kv.second);
+        from += t;
+    }
+    FL_INFO("orders: 10 s: the game itself gave another player's units %u orders (adv_game+%s)", n, from.c_str());
+}
+
+void EngineOrders::count_engine_order(void *ret, EngList *units)
+{
+    if (!session_ || !session_->is_host() || !session_->authority().versus || from_interface(ret)) return;
+    if (!readable(units, sizeof *units) || !units->count || !readable(units->data, sizeof(Object *))) return;
+    EntityKey k;
+    const u32 side = world_.object_key(units->data[0], k) ? world_.unit_side(k) : 0;
+    if (!side || side == world_.user_side()) return;
+    std::lock_guard<std::mutex> lock(engine_orders_mutex_);
+    if (engine_orders_.size() < 64 || engine_orders_.count(ret)) engine_orders_[ret]++;
 }
 
 void EngineOrders::install_issue()

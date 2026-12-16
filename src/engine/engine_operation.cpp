@@ -195,12 +195,19 @@ bool EngineOperation::reload(const std::string &file_in, const std::vector<u8> &
         std::string keep = root_ + "\\users\\frontlink_ops\\replaced";
         CreateDirectoryA(keep.c_str(), nullptr);
         CopyFileA((dir + file).c_str(), (keep + "\\" + file).c_str(), TRUE);
+        CopyFileA((dir + file + "_").c_str(), (keep + "\\" + file + "_").c_str(), TRUE);
     } else {
         CopyFileA((dir + file).c_str(), (dir + file + ".before_frontlink").c_str(), FALSE);
     }
     if (!write_file(dir + file, bytes)) {
         FL_WARN("operation: could not write %s", file.c_str());
         return false;
+    }
+    // "Undo changes" on the map takes the turn back to <file>_ , which the game writes at its own start of a turn. Left as it
+    // was it is another turn's, or the player's own older operation, his side then led by the computer: the same state there.
+    if (!write_file(dir + file + "_", bytes)) {
+        DeleteFileA((dir + file + "_").c_str());                // (without it the game offers no undo)
+        FL_WARN("operation: could not write %s_ - \"undo changes\" is not to be used this turn", file.c_str());
     }
     SetEnvironmentVariableA("FL_OP_STAGE", std::to_string((int)carry.stage).c_str());
     SetEnvironmentVariableA("FL_OP_EPOCH", std::to_string(carry.epoch).c_str());

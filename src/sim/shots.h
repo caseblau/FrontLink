@@ -37,6 +37,7 @@ struct ShotEvent {
     // descriptions, by the host's numbers (explosion: ammo = the second description, weapon = the first)
     u32 ammo = kNoDesc, weapon = kNoDesc, desc3 = kNoDesc;
     AmmoCheck check;
+    bool by_look = false;            // joining game, not sent: the other numbers are sure - the ammunition may be found by its check
     // objects (0: none, or not a unit). Explosion: shooter = the vehicle blown up.
     EntityKey shooter = 0, obj2 = 0, obj5 = 0;
     // launch arguments

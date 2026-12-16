@@ -169,12 +169,8 @@ IHitExecutor::Result EngineHits::apply(const HitEvent &h)
     size_t seed_at = h.vehicle ? seed_vehicle_ : seed_soldier_;
     if (!readable((char *)unit + seed_at, 4)) return Result::NoSuchUnit;
     // the descriptions, checked as a shot's are
-    void *ammo = world_.desc_ptr(h.ammo), *desc2 = world_.desc_ptr(h.desc2);
+    void *ammo = h.ammo == kNoDesc ? nullptr : world_.ammo_ptr(h.ammo, h.check.two, h.check.code, h.by_look), *desc2 = world_.desc_ptr(h.desc2);
     if ((h.ammo != kNoDesc && !ammo) || (h.desc2 != kNoDesc && !desc2)) return Result::NoSuchDescription;
-    if (ammo) {
-        AmmoCheck here;
-        if (!world_.ammo_check(ammo, here.two, here.code) || here != h.check) return Result::NoSuchDescription;
-    }
     // the part: a node this game does not have would be a mark fixed to nothing (MiusPlayer: a renderer crash)
     u32 part;
     if (!part_here(unit, h, part)) return Result::NoSuchPart;

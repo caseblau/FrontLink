@@ -90,7 +90,7 @@ private:
     std::vector<int> players_;                       // host: as last looked at
     bool over_ = false, host_over_ = false;
     EndOver last_over_, host_said_;
-    std::map<u32, SideNumbers> numbers_;             // host: every side's numbers as its game counts them
+    bool numbers_held_ = false;                      // joining game: the host's numbers are in use
     double next_numbers_ = 0, next_report_ = 0;
     Stats stats_, reported_;
 };

@@ -71,7 +71,7 @@ static void test_fuzz_decoders()
     u64 bad = 0;
 #define FUZZ(M) do { types++; fuzz_msg<M>(#M, R, accepted_types, bad); } while (0)
     FUZZ(RosterMsg); FUZZ(ChatMsg); FUZZ(ClockMsg); FUZZ(PlayerWishMsg); FUZZ(PlayerTimeMsg); FUZZ(ClockWishesMsg); FUZZ(PhaseReadyMsg); FUZZ(PhaseWaitMsg); FUZZ(EntityManifestMsg); FUZZ(TransformsMsg);
-    FUZZ(DescTableMsg); FUZZ(UnitStateMsg); FUZZ(StateResyncMsg); FUZZ(StateSameMsg); FUZZ(LobbyMsg); FUZZ(LobbyWishMsg);
+    FUZZ(DescTableMsg); FUZZ(DescWordsMsg); FUZZ(UnitStateMsg); FUZZ(StateResyncMsg); FUZZ(StateSameMsg); FUZZ(LobbyMsg); FUZZ(LobbyWishMsg);
     FUZZ(LaunchMsg); FUZZ(LaunchAckMsg); FUZZ(OpOfferMsg); FUZZ(OpStatusMsg); FUZZ(OpEpochMsg); FUZZ(FileBeginMsg); FUZZ(FileBeginPackedMsg); FUZZ(FileTakesMsg); FUZZ(FileStopMsg);
     FUZZ(FileChunkMsg); FUZZ(OrderResultMsg); FUZZ(ShotsMsg); FUZZ(HitsMsg); FUZZ(ConditionsMsg); FUZZ(DamageMsg);
     FUZZ(TrackBreaksMsg); FUZZ(SeatsMsg); FUZZ(PosesMsg); FUZZ(SightMsg); FUZZ(EndEventMsg); FUZZ(SideNumbersMsg);

@@ -55,14 +55,20 @@ void ShotSystem::net_tick(Session &s, double now)
     const Stats &a = stats_, &b = reported_;
     if (a.made == b.made && a.received == b.received && a.dropped_local == b.dropped_local) return;
     u64 refused = 0;
-    for (int i = 1; i < (int)IShotExecutor::Result::Count; i++) refused += a.refused[i] - b.refused[i];
+    std::string why;
+    for (int i = 1; i < (int)IShotExecutor::Result::Count; i++) {
+        const u64 n = a.refused[i] - b.refused[i];
+        refused += n;
+        if (n) why += (why.empty() ? " (" : "; ") + std::to_string(n) + ": " + shot_result_text((IShotExecutor::Result)i);
+    }
+    if (!why.empty()) why += ")";
     if (s.is_host())
         FL_INFO("shots: %.0f s: %llu made here and sent (%llu launches, %llu explosions, %llu flares; %.1f KB/s)", report_every,
                 a.made - b.made, a.by_kind[0] - b.by_kind[0], a.by_kind[1] - b.by_kind[1], a.by_kind[2] - b.by_kind[2],
                 (a.sent_bytes - b.sent_bytes) / 1024.0 / report_every);
     else
-        FL_INFO("shots: %.0f s: %llu of the host's replayed here, %llu refused, %llu of this game's own dropped, %zu waiting", report_every,
-                a.replayed - b.replayed, refused, a.dropped_local - b.dropped_local, inbox_.size());
+        FL_INFO("shots: %.0f s: %llu of the host's replayed here, %llu refused%s, %llu of this game's own dropped, %zu waiting", report_every,
+                a.replayed - b.replayed, refused, why.c_str(), a.dropped_local - b.dropped_local, inbox_.size());
     reported_ = stats_;
 }
 
@@ -103,6 +109,7 @@ void ShotSystem::pre_step(Session &s, double)
         ShotEvent e = inbox_.front();
         inbox_.pop_front();
         if (numbers) {
+            e.by_look = numbers->sure(e.weapon) && numbers->sure(e.desc3);
             e.ammo = numbers->to_local(e.ammo);
             e.weapon = numbers->to_local(e.weapon);
             e.desc3 = numbers->to_local(e.desc3);

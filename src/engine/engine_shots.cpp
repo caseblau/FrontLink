@@ -213,9 +213,8 @@ IShotExecutor::Result EngineShots::replay(const ShotEvent &e)
     case ShotKind::Launch: {
         char *sp = shellphys();
         if (!g_launch || !sp) return Result::NotPossibleHere;
-        void *ammo = world_.desc_ptr(e.ammo), *weapon = world_.desc_ptr(e.weapon);
-        AmmoCheck here;
-        if (!ammo || !weapon || !world_.ammo_check(ammo, here.two, here.code) || here != e.check) return Result::NoSuchDescription;
+        void *ammo = world_.ammo_ptr(e.ammo, e.check.two, e.check.code, e.by_look), *weapon = world_.desc_ptr(e.weapon);
+        if (!ammo || !weapon) return Result::NoSuchDescription;
         Object *shooter = e.shooter ? world_.object_of(e.shooter) : nullptr;
         if (e.shooter && !shooter) return Result::NoSuchUnit;
         alignas(16) char rec[kLaunchRoom] = {};
@@ -233,10 +232,8 @@ IShotExecutor::Result EngineShots::replay(const ShotEvent &e)
     case ShotKind::Explosion: {
         char *sp = shellphys();
         if (!g_explode || !sp) return Result::NotPossibleHere;
-        void *d1 = world_.desc_ptr(e.weapon), *d2 = world_.desc_ptr(e.ammo);
+        void *d1 = world_.desc_ptr(e.weapon), *d2 = e.ammo == kNoDesc ? nullptr : world_.ammo_ptr(e.ammo, e.check.two, e.check.code, e.by_look);
         if ((e.weapon != kNoDesc && !d1) || (e.ammo != kNoDesc && !d2)) return Result::NoSuchDescription;
-        AmmoCheck here;
-        if (d2 && (!world_.ammo_check(d2, here.two, here.code) || here != e.check)) return Result::NoSuchDescription;
         alignas(16) char rec[kExplosionRecord] = {};
         memcpy(rec, e.record, kExplosionDesc1);
         *(void **)(rec + kExplosionDesc1) = d1;

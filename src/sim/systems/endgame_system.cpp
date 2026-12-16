@@ -186,6 +186,9 @@ void EndgameSystem::ended(const EndOver &here)
     session_->broadcast_msg(CH_EVENTS, MSG_END_EVENT, e);
     stats_.overs_sent++;
     FL_INFO("endgame: the battle is over here (result %u) - the other games are told to end theirs now", here.result);
+    for (const SideNumbers &n : here.sides)
+        FL_INFO("endgame: the side %s: force %.0f at the start, %.0f now; ground %.0f, then %.0f%s", side_name(n.side), n.begin[0], n.end[0],
+                n.begin[1], n.end[1], std::find(here.fled.begin(), here.fled.end(), n.side) != here.fled.end() ? "; it left the battle" : "");
 }
 
 u32 EndgameSystem::result_here(u32 result)
@@ -324,15 +327,11 @@ bool EndgameSystem::on_message(Session &s, int from, const ReceivedMessage &m)
     if (m.type == MSG_SIDE_NUMBERS) {
         SideNumbersMsg msg;
         if (!decode(m.data, msg) || !access_ || !s.authority().versus) return true;
+        if (s.is_host() || from != kHostSlot) return true;       // (joining games up to 0.5.5 send their own count: not used)
         for (const SideNumbers &n : msg.sides) {
-            if (s.is_host()) {
-                // a joining game's count of the side its player commands
-                if (from == kHostSlot || index_of(n.side) != slot_index(from) || index_of(n.side) != 1) continue;
-                numbers_[n.side] = n;
-            } else if (from != kHostSlot || index_of(n.side) != 1) {
-                continue;
-            }
+            if (index_of(n.side) < 0) continue;
             access_->use_numbers(n);
+            numbers_held_ = true;
             stats_.numbers_used++;
         }
         return true;
@@ -432,7 +431,6 @@ void EndgameSystem::look_at_players(Session &s)
     words_bits_ = 0;
     word_of_.clear();
     settled_.clear();
-    numbers_.clear();
     if (access_ && access_->ready()) {
         Authority::Injecting replaying;
         if (access_->truce(access_->side(0))) access_->set_truce(access_->side(0), false);
@@ -448,23 +446,22 @@ void EndgameSystem::net_tick(Session &s, double now)
         // (the last seconds run, and the joining games still need a step to end theirs: a pause would hold them up for ever)
         if (ClockSystem *clock = s.system<ClockSystem>()) clock->set_ending(over_ || (active() && agreed()));
     }
+    if (s.is_client() && !s.connected() && numbers_held_) {         // (the host is lost: this game's own count again)
+        numbers_held_ = false;
+        if (access_) access_->forget_numbers();
+    }
     work(s, false);
-    if (access_ && s.authority().versus && active() && !over_ && s.authority().phase == Phase::Battle) {
+    if (access_ && s.is_host() && s.authority().versus && active() && !over_ && s.authority().phase == Phase::Battle) {
         float left = access_->countdown();
         double every = left >= 0 && left < 8 ? numbers_every_late : numbers_every;
         if (now >= next_numbers_) {
             next_numbers_ = now + every;
             SideNumbersMsg msg;
-            SideNumbers own;
-            if (access_->numbers(access_->side(0), own)) msg.sides.push_back(own);
-            if (s.is_host()) {
-                // the host passes every side's on: its own, and the other as a game that commands it counts it
-                auto other = numbers_.find(access_->side(1));
-                if (other != numbers_.end()) msg.sides.push_back(other->second);
-                if (!msg.sides.empty()) s.broadcast_msg(CH_LATEST, MSG_SIDE_NUMBERS, msg);
-            } else if (!msg.sides.empty()) {
-                s.send_msg(kHostSlot, CH_LATEST, MSG_SIDE_NUMBERS, msg);
+            for (int i = 0; i < 2; i++) {
+                SideNumbers n;
+                if (access_->numbers(access_->side(i), n)) msg.sides.push_back(n);
             }
+            if (!msg.sides.empty()) s.broadcast_msg(CH_LATEST, MSG_SIDE_NUMBERS, msg);
             stats_.numbers_sent += !msg.sides.empty();
         }
     }
@@ -472,7 +469,7 @@ void EndgameSystem::net_tick(Session &s, double now)
     next_report_ = now + report_every;
     const Stats &a = stats_, &b = reported_;
     if (a.numbers_sent != b.numbers_sent || a.numbers_used != b.numbers_used)
-        FL_INFO("endgame: %.0f s: side numbers sent %llu times, another game's used %llu times", report_every,
+        FL_INFO("endgame: %.0f s: side numbers sent %llu times, the host's used %llu times", report_every,
                 a.numbers_sent - b.numbers_sent, a.numbers_used - b.numbers_used);
     reported_ = stats_;
 }

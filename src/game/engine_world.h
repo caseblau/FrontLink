@@ -6,6 +6,8 @@
 #include "layout_check.h"
 #include "../engine/abi.h"
 #include "../engine/gamedb.h"
+#include <array>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -36,6 +38,7 @@ public:
     bool position_only(EntityKey key) const override { return by_position_.count(key) != 0; }
     bool descriptions(std::vector<DescEntry> &out) override;
     u32 description_count() override;
+    bool description_words(std::vector<DescWords> &out) override;
     bool object_places(std::vector<DescEntry> &out) override;
     u32 object_place_count() override;
     static const u32 kMaxDescriptionsHere = 60000;
@@ -45,6 +48,10 @@ public:
     void *desc_ptr(u32 id);
     // an ammunition description's first two numbers and type code (shots.h AmmoCheck); false when not readable
     bool ammo_check(const void *ammo, float two[2], u32 &code);
+    // The host's ammunition here: the one of this number if it is the same, else whichever of this game's is (the number was
+    // matched wrongly); null: this game has none like it. by_look false: only the one of this number - where ammunition's is
+    // wrong the weapon's that came with it may be too, and a shot with something that is no weapon could end the game.
+    void *ammo_ptr(u32 id, const float two[2], u32 code, bool by_look);
 
     bool read_condition(EntityKey key, float &out) override;
     bool write_condition(EntityKey key, float c) override;
@@ -89,6 +96,10 @@ private:
     size_t off_wheels_ = 0, wheel_size_ = 0, wheel_links_ = 0, wheel_ground_ = 0, wheel_gone_ = 0;
     size_t off_tracks_ = 0, track_size_ = 0, track_wheels_ = 0, track_thrown_ = 0, track_run_ = 0, track_total_ = 0;
     bool gear_ = false;
+    const char *desc_rows(u32 &count);
+    std::map<std::array<u32, 3>, void *> ammo_by_check_;   // this game's descriptions by what an ammunition's check reads there
+    u32 ammo_by_check_count_ = 0;
+    u64 ammo_found_ = 0;
     std::unordered_map<EntityKey, engine::Object *> units_;
     std::unordered_map<const void *, EntityKey> keys_;
     u32 indexed_count_ = 0;

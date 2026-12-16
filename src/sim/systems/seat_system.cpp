@@ -18,18 +18,23 @@ void SeatSystem::on_phase(Session &s, Phase p)
 {
     Phase was = phase_;
     phase_ = p;
+    deployed_.clear();
+    keep_until_ = -1;
     if (!s.is_host() || !access_ || was != Phase::Deployment || p == Phase::Deployment) return;
     Authority::Injecting replaying;
+    const bool keep = p == Phase::InitialOrders && keep_deploy_seconds > 0;
     for (auto it = want_.begin(); it != want_.end();) {
         if (it->second.from != kHostSlot && s.authority().is_local(it->first)) {
             SeatResult r = access_->seat_to(it->first, it->second.seat);
             if (r == SeatResult::Moved) stats_.put_back++;
             else if (r == SeatResult::Failed) stats_.failed++;
+            if (keep) deployed_[it->first] = it->second.seat;
             it = want_.erase(it);
         } else {
             ++it;
         }
     }
+    if (!deployed_.empty()) keep_until_ = s.now() + keep_deploy_seconds;
 }
 
 void SeatSystem::net_tick(Session &s, double now)
@@ -130,6 +135,20 @@ void SeatSystem::pre_step(Session &s, double)
     if (!access_ || !w || !w->in_battle()) return;
     double now = s.now();
     if (first_step_ < 0) first_step_ = now;
+    if (keep_until_ >= 0) {
+        Authority::Injecting replaying;
+        for (auto it = deployed_.begin(); it != deployed_.end();) {
+            Seat here;
+            if (!access_->read(it->first, here) || here == it->second) { ++it; continue; }
+            if (access_->seat_to(it->first, it->second) == SeatResult::Moved) stats_.put_back++;
+            it = deployed_.erase(it);              // (once: after that he is his player's to order, or the game has a reason)
+        }
+        if (now > keep_until_ || deployed_.empty()) {
+            FL_INFO("seats: deployment kept - %llu soldiers were put back where their player had them", stats_.put_back);
+            deployed_.clear();
+            keep_until_ = -1;
+        }
+    }
     if (want_.empty() || now - first_step_ < settle_seconds) return;
     const bool second = now >= next_all_, all_now = look_now_ || second;
     if (second) next_all_ = now + check_all_every;

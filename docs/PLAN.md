@@ -368,6 +368,22 @@ Second part of this round:
     is announced now, so the line should not be gone for 15 s each time. Tested without the game only. The log now says why
     a copy is only to look at (the turn's phase, whether its battles are on): to read in the next report.
 
+34. **Written 2026-12-16, not tried in the game yet: the other reports of the first two-player operation.**
+    - "The crew of the guns just move for no reason, all the time, then stop after advancing": the AI commander was never
+      switched off in versus (MiusPlayer does), so the host's computer ordered the other player's troops about. And after 60 s
+      away from their gun the game cancelled their orders and walked them back, for every squad its own player does not lead.
+      Both stopped (ARCHITECTURE, "The AI commander and the gun crews"). Seats are also put back once in the first 8 s of the
+      initial orders, as places are.
+    - "Undo changes" gave the player's side to the computer: the map's undo file was an older one.
+    - A ceasefire was a total defeat for the host: each side's losses came from its own player's game. Now the host's count.
+      The battle group lost with it is the operation's own rule, not the defeat: the enemy held the square it attacked and no
+      square next to it was free (ARCHITECTURE, "End of battle").
+    - 98% of shots and 73% of hits refused by the joining game: ammunition is found by what it is when its number is another's
+      here, and descriptions are matched by their contents in pieces. The log says why each was refused.
+    - To check in the next game's logs: `commander: the computer commander is off`, no `orders: 10 s: the game itself gave`
+      line on the host, `numbers: by their contents ... recognised` in the thousands, few refused shots and hits, both sides'
+      force at the end.
+
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in
   `.rdata` and sane counts.
@@ -383,8 +399,8 @@ Still to do from the review:
   to the game's own suspension.
 - Kept deployment: added. When versus deployment ends, the host puts each of the joining player's units back where his
   game had it for 8 s (`keep_deploy_seconds`), as it already did for seats.
-- Not taken: the host treating the joining player's squads as computer squads (crews acting on their own). MiusPlayer
-  hasn't confirmed or fixed it either; it applies to FrontLink in the same way. To look at in the real game.
+- The host treating the joining player's squads as computer squads (crews acting on their own): confirmed in the real game and
+  fixed here for the gun crews (item 34). The game asks it in some fifty more places; the ones seen so far are the commander's.
 
 ## Done in this round (from the code review)
 

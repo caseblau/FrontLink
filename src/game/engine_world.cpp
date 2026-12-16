@@ -154,13 +154,12 @@ static u32 text_hash(const char *s, size_t max)
 
 // What a description is, whatever its address: its first 0x60 bytes, each 8-byte value that points at a name replaced
 // by the name's hash, other pointers left out (MiusPlayer xlate.cpp's fingerprint).
-static u32 fingerprint(const void *p)
+static bool contents(const void *p, u64 w[12])
 {
-    if (engine::readable_span(p, 0x60) < 0x60) return 0;
-    u64 w[12];
-    memcpy(w, p, sizeof w);
-    u32 h = 2166136261u;
-    for (u64 v : w) {
+    if (engine::readable_span(p, 0x60) < 0x60) return false;
+    memcpy(w, p, 0x60);
+    for (int i = 0; i < 12; i++) {
+        u64 v = w[i];
         size_t span;
         if (v >= 0x10000 && v < 0x800000000000ull && (span = engine::readable_span((void *)v, 64)) >= 16) {
             const unsigned char *s = (const unsigned char *)v;
@@ -168,8 +167,18 @@ static u32 fingerprint(const void *p)
             while (n < 16 && s[n] >= 0x20 && s[n] < 0x7f) n++;
             v = n >= 3 && (n == 16 || !s[n]) ? text_hash((const char *)s, span) : 0;
         }
-        for (int i = 0; i < 8; i++) h = (h ^ (unsigned char)(v >> (i * 8))) * 16777619u;
+        w[i] = v;
     }
+    return true;
+}
+
+static u32 fingerprint(const void *p)
+{
+    u64 w[12];
+    if (!contents(p, w)) return 0;
+    u32 h = 2166136261u;
+    for (u64 v : w)
+        for (int i = 0; i < 8; i++) h = (h ^ (unsigned char)(v >> (i * 8))) * 16777619u;
     return h ? h : 1;
 }
 
@@ -181,13 +190,77 @@ u32 EngineWorld::description_count()
 }
 
 // the object manager's table: rows of 0x10 bytes, {u32 number, pointer at +8}, sorted by number
+const char *EngineWorld::desc_rows(u32 &n)
+{
+    n = description_count();
+    if (!n || !off_desc_rows_) return nullptr;
+    const char *rows = *(const char *const *)((const char *)om_ + off_desc_rows_);
+    return engine::readable_span(rows, (size_t)n * 0x10) == (size_t)n * 0x10 ? rows : nullptr;
+}
+
+bool EngineWorld::description_words(std::vector<DescWords> &out)
+{
+    out.clear();
+    u32 n;
+    const char *rows = desc_rows(n);
+    if (!rows) return false;
+    out.resize(n);
+    for (u32 i = 0; i < n; i++) {
+        out[i].id = *(const u32 *)(rows + (size_t)i * 0x10);
+        u64 w[12];
+        if (!contents(*(void *const *)(rows + (size_t)i * 0x10 + 8), w)) continue;
+        for (int c = 0; c < kDescPieces; c++) {
+            const u32 v = (u32)(w[c / 2] >> (c % 2 * 32));
+            if (!v) continue;
+            const u16 h = (u16)((v * 0x9e3779b1u) >> 16);
+            out[i].w[c] = h ? h : (u16)1;
+        }
+    }
+    return true;
+}
+
+void *EngineWorld::ammo_ptr(u32 id, const float two[2], u32 code, bool by_look)
+{
+    auto same = [&](void *p) {
+        float t[2];
+        u32 c;
+        return p && ammo_check(p, t, c) && !memcmp(t, two, 8) && c == code;
+    };
+    void *p = desc_ptr(id);
+    if (same(p)) return p;
+    if (!by_look) return nullptr;
+    std::array<u32, 3> want;
+    memcpy(want.data(), two, 8);
+    want[2] = code;
+    if (!want[0] && !want[1]) return nullptr;              // (nothing to know it by)
+    u32 n;
+    const char *rows = desc_rows(n);
+    if (!rows) return nullptr;
+    if (n != ammo_by_check_count_) {
+        ammo_by_check_.clear();
+        ammo_by_check_count_ = n;
+        for (u32 i = 0; i < n; i++) {
+            void *q = *(void *const *)(rows + (size_t)i * 0x10 + 8);
+            float t[2];
+            std::array<u32, 3> k;
+            if (!ammo_check(q, t, k[2])) continue;
+            memcpy(k.data(), t, 8);
+            ammo_by_check_.emplace(k, q);
+        }
+    }
+    auto it = ammo_by_check_.find(want);
+    if (it == ammo_by_check_.end() || !same(it->second)) return nullptr;
+    if (++ammo_found_ == 1 || ammo_found_ % 1000 == 0)
+        FL_INFO("world: ammunition found by what it is, its number here being another one's: %llu times", ammo_found_);
+    return it->second;
+}
+
 bool EngineWorld::descriptions(std::vector<DescEntry> &out)
 {
     out.clear();
-    u32 n = description_count();
-    if (!n || !off_desc_rows_) return false;
-    const char *rows = *(const char *const *)((const char *)om_ + off_desc_rows_);
-    if (engine::readable_span(rows, (size_t)n * 0x10) != (size_t)n * 0x10) return false;
+    u32 n;
+    const char *rows = desc_rows(n);
+    if (!rows) return false;
     out.reserve(n);
     for (u32 i = 0; i < n; i++) {
         DescEntry e;
