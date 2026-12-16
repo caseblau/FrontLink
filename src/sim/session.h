@@ -40,6 +40,9 @@ public:
 
     void start(double now);
     void stop();
+    // this program ends at once and the next one goes on with the session (the operation's map loads): the other games are
+    // told, so that nobody waits for a timeout. Only before the program ends: the session is of no use after it.
+    void going_away();
     // once per frame: network in, messages to systems, network ticks, network out
     void update(double now);
     // before each simulation step

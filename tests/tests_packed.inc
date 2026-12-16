@@ -78,6 +78,22 @@ static void test_packed_files()
     cl->send_msg(kHostSlot, CH_BULK, MSG_FILE_CHUNK, ch);
     run(1);
     CHECK(got_host.empty() && !hf->receiving(slot, 0x54) && cl->connected());
+
+    // a file not wanted any more: the rest of it does not go out, and the next one is there soon
+    std::vector<u8> big(3000000);
+    for (u8 &b8 : big) b8 = (u8)rng();
+    files = 0;
+    got.clear();
+    hf->send_file(*host, slot, 0x60, "old.opsave", big);
+    hf->send_file(*host, slot, 0x61, "waits.opsave", big);
+    hf->send_file(*host, slot, 0x62, "new.opsave", save);
+    run(1);
+    CHECK(cf->receiving(kHostSlot, 0x60) && files == 0);
+    hf->stop_sending(*host, slot, 0x60);
+    hf->stop_sending(*host, slot, 0x61);
+    CHECK(!hf->sending(slot, 0x60) && !hf->sending(slot, 0x61) && hf->sending(slot, 0x62));
+    for (int i = 0; i < 200 && !files; i++) run(0.1);
+    CHECK(files == 1 && got == save && !cf->receiving(kHostSlot, 0x60));
 }
 
 // A friend's game joined in Steam: the overlay opens a frame before its view has the session. Up to 0.5.3 it stayed on

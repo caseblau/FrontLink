@@ -3966,6 +3966,7 @@ int main()
     test_stats_messages();
     test_stats_session();
     test_steam();
+    test_program_restart();
     test_lobby();
     test_lobby_sides();
     test_phases_wait();
@@ -3980,6 +3981,7 @@ int main()
     test_overlay_ui();
     test_opsave();
     test_operation_turn();
+    test_operation_rejoin();
     test_operation_battle_before_tags();
     test_review_fixes();
     test_keep_deployment();

@@ -362,6 +362,12 @@ Second part of this round:
     every game's log). A vehicle moved a long way at once takes its wheels along. To check in the real game: join during
     a battle and watch the vehicles in the first seconds.
 
+33. **First two-player report (2026-12-16, an operation): the other player could not click on the map.** His game had loaded
+    a copy to look at, restarted for it and came back; the host then sent him the same copy again, unpacked (17 MB), and the
+    map to give orders on waited 80 s behind it. Fixed as described under Operations in ARCHITECTURE.md; the restart itself
+    is announced now, so the line should not be gone for 15 s each time. Tested without the game only. The log now says why
+    a copy is only to look at (the turn's phase, whether its battles are on): to read in the next report.
+
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in
   `.rdata` and sane counts.

@@ -165,3 +165,66 @@ static void test_steam()
     { SteamTransport gone(fs); gone.send(Address::steam(kHost), junk, 8); }
     CHECK(fs->closed == closed_before + 1);        // a transport closes the sessions it had when it goes
 }
+
+// A program that ends for its next one says so: nobody waits for a timeout, the slot is kept, the dead Steam session goes.
+static void test_program_restart()
+{
+    printf("steam: a game's program restarts - its place is kept, the next one is in at once\n");
+    g_now = 0;
+    FakeSteamNet steam;
+    const u64 kHost = 76561198000000001ull, kFriend = 76561198000000002ull;
+    FakeSteam *hs = steam.make(kHost), *fs = steam.make(kFriend);
+    MockWorld hw(true), fw(false);
+    std::unique_ptr<SteamTransport> ht(new SteamTransport(hs)), ft(new SteamTransport(fs));
+    ht->accept_anyone();
+    ft->accept_only(kHost);
+    std::unique_ptr<Session> host(steam_session(ht.get(), &hw, Role::Host, Address(), 0));
+    std::unique_ptr<Session> fr(steam_session(ft.get(), &fw, Role::Client, Address::steam(kHost), 502));
+    auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 1.0 / 60) {
+            g_now += 1.0 / 60;
+            if (host) host->update(g_now);
+            if (fr) fr->update(g_now);
+        }
+    };
+    run(1);
+    CHECK(fr->connected() && host->remote_slots().size() == 1);
+    const int slot = fr->local_slot();
+
+    // the friend's: the host knows at once (it took 8 s), and lets go of the old session
+    const u64 hc = hs->closed, fc = fs->closed;
+    fr->going_away();
+    CHECK(fs->closed == fc + 1);
+    host->update(g_now += 1.0 / 60);
+    CHECK(host->remote_slots().empty() && hs->closed == hc + 1);
+    fr.reset();
+    ft.reset(new SteamTransport(fs));
+    ft->accept_only(kHost);
+    fr.reset(steam_session(ft.get(), &fw, Role::Client, Address::steam(kHost), 502));
+    run(1);
+    CHECK(fr->connected() && fr->local_slot() == slot && host->remote_slots().size() == 1);
+
+    // the host's: the friend's game starts to reconnect at once, and is in as soon as the next program is there
+    host->going_away();
+    fr->update(g_now += 1.0 / 60);
+    CHECK(!fr->connected());
+    host.reset();
+    ht.reset();
+    run(3);
+    CHECK(!fr->connected());
+    ht.reset(new SteamTransport(hs));
+    ht->accept_anyone();
+    host.reset(steam_session(ht.get(), &hw, Role::Host, Address(), 0));
+    run(1);
+    CHECK(fr->connected() && host->remote_slots().size() == 1);
+
+    // one that just goes silent (a crash): after the timeout its session is closed too
+    const u64 before = hs->closed;
+    fr.reset(nullptr);
+    run(1);
+    fr.reset(steam_session(ft.get(), &fw, Role::Client, Address::steam(kHost), 502));
+    run(1);
+    CHECK(fr->connected());
+    for (double t = 0; t < 10; t += 1.0 / 60) host->update(g_now += 1.0 / 60);
+    CHECK(host->remote_slots().empty() && hs->closed == before + 1);
+}

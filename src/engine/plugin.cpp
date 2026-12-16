@@ -374,6 +374,7 @@ void Runtime::start_session()
         hook_program_start(hooks_, [this](const char *cl) { return on_program_start(cl); });
     if (!battle()) {
         operation_.reset(new EngineOperation(db_, *world_, hooks_, root_));
+        operation_->before_exit = [this]() { if (session_) session_->going_away(); };
         bind_operation();
         if (session_) session_->system<OperationSystem>()->resume(EngineOperation::carried());
     }

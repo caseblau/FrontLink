@@ -1,5 +1,7 @@
 #include "session.h"
 #include "../core/log.h"
+#include <chrono>
+#include <thread>
 
 namespace fl {
 
@@ -65,6 +67,17 @@ void Session::stop()
     if (server_) server_->shutdown();
     if (client_) client_->disconnect();
     started_ = false;
+}
+
+void Session::going_away()
+{
+    if (!started_) return;
+    if (server_) server_->going_away();
+    if (client_) client_->going_away();
+    // (closing a Steam session throws away what is still on its way out)
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
+    if (server_) server_->forget_peers();
+    if (client_) client_->forget_host();
 }
 
 bool Session::connected() const

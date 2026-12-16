@@ -11,6 +11,7 @@ static u32 moves_file_id(u32 epoch) { return 0x04000000u | (epoch & 0xffffff); }
 static const double kSettle = 4.0;          // the map has been up this long: the game is done setting it up
 static const double kTurnRuns = 12.0;       // a turn the game carries out itself: no copy of the map before this
 static const double kBattlesSteady = 3.0;
+static const double kHearFirst = 5.0;       // a player who has just (re)joined: he says which map he is on before one is sent
 static const double kTurnFix = 6.0;         // after the turn was ended: the save is first looked at
 static const double kTurnRecheck = 2.0;     // the turn not carried out yet: looked at again this much later
 static const double kTurnLimit = 90.0;      // ...until this long after it was ended (then the tags go back regardless)
@@ -94,6 +95,8 @@ void OperationSystem::on_player_joined(Session &s, int slot, bool)
     if (s.is_host() && slot == partner(s)) {
         partner_slot_ = slot;
         partner_ = OpStatusMsg();
+        partner_heard_ = false;
+        partner_at_ = s.now();
         offered_at_ = -100;
     }
 }
@@ -139,6 +142,7 @@ bool OperationSystem::on_message(Session &s, int from, const ReceivedMessage &m)
             host_done_ = st.done && st.epoch == map_epoch_;
         } else if (s.is_host() && from == partner_slot_) {
             partner_ = st;
+            partner_heard_ = true;
             if (st.epoch != epoch_) partner_.done = false;     // done with an old copy counts for nothing
         }
         return true;
@@ -178,6 +182,8 @@ void OperationSystem::give(Session &s, int slot, double now)
     std::string file;
     std::vector<u8> save;
     offered_at_ = now;
+    // an older state still on its way, or waiting to go: the newest one does not stand in line behind it
+    if (offered_epoch_ && offered_epoch_ != epoch_) s.system<FileTransferSystem>()->stop_sending(s, slot, offer_file_id(offered_epoch_));
     if (s.system<FileTransferSystem>()->sending(slot, offer_file_id(epoch_))) return;      // (a slow line: still on its way)
     // this state of the operation was handed over already: the same copy again (a new save would be another base for
     // the merge - the host's moves since would look like the other player's, and his first orders would be skipped)
@@ -191,6 +197,8 @@ void OperationSystem::give(Session &s, int slot, double now)
         s.send_msg(slot, CH_EVENTS, MSG_OP_OFFER, o);
         s.system<FileTransferSystem>()->send_file(s, slot, o.file_id, file_, base_);
         offered_to_ = slot;
+        stats_.again++;
+        FL_INFO("operation: map %u again for %s (his game is on map %u)", epoch_, s.player_name(slot).c_str(), partner_.epoch);
         return;
     }
     if (!access_->save(file, save) || !opsave::safe_file_name(file)) {
@@ -209,7 +217,8 @@ void OperationSystem::give(Session &s, int slot, double now)
     access_->set_note("known_" + op, known.text());
     battles_at_give_ = access_->battles_pending();
     battles_moved_at_ = -1;
-    view_only_ = opsave::turn_phase(save) != 0 || battles_at_give_;
+    const int phase = opsave::turn_phase(save);
+    view_only_ = phase != 0 || battles_at_give_;
     base_ = save;
     file_ = file;
     OpOfferMsg o;
@@ -224,8 +233,9 @@ void OperationSystem::give(Session &s, int slot, double now)
     offered_to_ = slot;
     note_.clear();
     stats_.offers++;
-    FL_INFO("operation: map %u for %s%s: %s, %zu KB, %u structs turned round, %u of the host's groups identified for him", epoch_,
-            s.player_name(slot).c_str(), view_only_ ? " to look at" : "", file.c_str(), save.size() / 1024, changed, identified);
+    FL_INFO("operation: map %u for %s%s: %s, %zu KB, turn %u, phase %d, the turn's battles %s, %u structs turned round, %u of the host's groups identified for him",
+            epoch_, s.player_name(slot).c_str(), view_only_ ? " to look at" : "", file.c_str(), save.size() / 1024, o.turns, phase,
+            battles_at_give_ ? "are on" : "are not on", changed, identified);
 }
 
 void OperationSystem::merge(Session &s, std::vector<u8> &theirs)
@@ -290,6 +300,7 @@ void OperationSystem::turn_ran()
     without_partner_ = false;
     ran_at_ = now_;
     status_dirty_ = true;
+    FL_INFO("operation: the operation moves on to state %u", epoch_);
     stats_.turns++;
 }
 
@@ -306,7 +317,13 @@ std::string OperationSystem::status() const
     if (!host_) {
         if (loading_) return "Loading the host's map...";
         if (!map_epoch_) return have_offer_ ? "Receiving the host's map..." : "Waiting for the host's operational map";
-        if (map_view_) return "The host fights the turn's battles - this map is to look at";
+        if (have_offer_ && offer_.epoch != map_epoch_) {
+            FileTransferSystem::Progress p;
+            auto *ft = session_->system<FileTransferSystem>();
+            const bool coming = ft && ft->receiving(kHostSlot, offer_.file_id, &p) && p.size;
+            return "The host's newest map is on its way" + (coming ? " (" + std::to_string((u64)p.done * 100 / p.size) + "%)" : std::string());
+        }
+        if (map_view_) return "The host fights the turn's battles - this map is to look at, you give orders when they are over";
         if (moves_sent_) return "Your moves went to the host - he carries the turn out";
         if (my_done_) return host_done_ ? "Both have ended the turn" : "Turn ended - waiting for the host (next turn again takes it back)";
         return host_done_ ? "The host has ended the turn - give your orders, then next turn" : "";
@@ -436,10 +453,12 @@ void OperationSystem::net_tick(Session &s, double now)
     if (offered_epoch_ != epoch_ || battles_at_give_ == access_->battles_pending()) battles_moved_at_ = -1;
     else if (battles_moved_at_ < 0) battles_moved_at_ = now;
     else if (now - battles_moved_at_ >= kBattlesSteady) {
+        FL_INFO("operation: the turn's battles %s - a new map for the other player", battles_at_give_ ? "are over" : "have begun");
         turn_ran();
         ran_at_ = -1;
     }
     if (ran_at_ >= 0 && now - ran_at_ < kTurnRuns) return;     // (a save now would still be the turn before)
+    if (!partner_heard_ && now - partner_at_ < kHearFirst) return;      // (he may have this state: his program restarts to load it)
     // a copy for the other player: he has none of this state (again after 30 s, should it not arrive)
     if (partner_.epoch != epoch_ && (offered_epoch_ != epoch_ || offered_to_ != partner_slot_ || now - offered_at_ > 30))
         give(s, partner_slot_, now);

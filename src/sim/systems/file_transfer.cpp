@@ -29,6 +29,23 @@ bool FileTransferSystem::sending(int slot, u32 id, Progress *p) const
     return false;
 }
 
+void FileTransferSystem::stop_sending(Session &s, int slot, u32 id)
+{
+    auto it = out_.find(slot);
+    if (it == out_.end()) return;
+    auto &list = it->second;
+    for (size_t i = list.size(); i-- > 0;) {
+        if (list[i].id != id) continue;
+        if (list[i].begun) {
+            FileStopMsg m;
+            m.id = id;
+            s.send_msg(slot, CH_BULK, MSG_FILE_STOP, m);
+        }
+        FL_INFO("files: '%s' is not sent on to player %d (%u of %zu bytes were)", list[i].name.c_str(), slot, list[i].offset, list[i].data.size());
+        list.erase(list.begin() + i);
+    }
+}
+
 bool FileTransferSystem::receiving(int from, u32 id, Progress *p) const
 {
     auto it = in_.find({ from, id });
@@ -47,11 +64,12 @@ void FileTransferSystem::on_player_joined(Session &s, int slot, bool)
 void FileTransferSystem::on_player_left(Session &, int slot)
 {
     takes_packed_.erase(slot);
+    heard_takes_.erase(slot);
     out_.erase(slot);
     for (auto it = in_.begin(); it != in_.end();) it = it->first.first == slot ? in_.erase(it) : ++it;
 }
 
-void FileTransferSystem::net_tick(Session &s, double)
+void FileTransferSystem::net_tick(Session &s, double now)
 {
     for (auto &entry : out_) {
         int slot = entry.first;
@@ -61,6 +79,10 @@ void FileTransferSystem::net_tick(Session &s, double)
         while (!list.empty()) {
             Outgoing &o = list.front();
             if (!o.begun) {
+                if (o.data.size() >= kPackFrom && pack_available() && !heard_takes_.count(slot)) {
+                    if (o.waits_since < 0) o.waits_since = now;
+                    if (now - o.waits_since < kWaitTakes) break;
+                }
                 if (!o.full && !o.tried && o.data.size() >= kPackFrom && takes_packed(slot)) {
                     std::vector<u8> packed;
                     o.tried = true;
@@ -125,6 +147,7 @@ bool FileTransferSystem::on_message(Session &, int from, const ReceivedMessage &
     if (m.type == MSG_FILE_TAKES) {
         FileTakesMsg t;
         if (!decode(m.data, t)) return true;
+        heard_takes_.insert(from);
         if (t.packed == 1) takes_packed_.insert(from);
         else takes_packed_.erase(from);
         return true;
@@ -137,6 +160,11 @@ bool FileTransferSystem::on_message(Session &, int from, const ReceivedMessage &
     if (m.type == MSG_FILE_BEGIN_PACKED) {
         FileBeginPackedMsg p;
         if (decode(m.data, p)) begin_incoming(from, p.file, p.full);
+        return true;
+    }
+    if (m.type == MSG_FILE_STOP) {
+        FileStopMsg st;
+        if (decode(m.data, st)) in_.erase({ from, st.id });
         return true;
     }
     if (m.type == MSG_FILE_CHUNK) {

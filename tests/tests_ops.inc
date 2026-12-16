@@ -368,6 +368,82 @@ static void test_operation_turn()
            (unsigned)ho->stats().merge_orders, (unsigned)ho->stats().merge_cells);
 }
 
+// The other player's game restarts to load a map and comes back (bug report of 2026-12-16): he is not sent the map he is
+// on, files go packed from the first one, and the next state of the operation does not wait behind an older one.
+static void test_operation_rejoin()
+{
+    printf("operation: the other player's game restarts on its map - the same one is not sent again, the next one at once\n");
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.055;
+    lc.loss = 0.02;
+    MockWorld hw(true), cw(false);
+    FakeOpAccess ha, ca, cb;
+    ha.current = sample_operation(1);
+    for (u32 i = 0; i < 100000; i++) for (int k = 0; k < 4; k++) ha.current.push_back((u8)((i / 16) >> (k * 8)));   // as big saves are
+    ha.battles = true;
+    ca.map = false;
+    std::unique_ptr<Session> host(ops_session(net.make(1, lc), &hw, Role::Host, 0));
+    std::unique_ptr<Session> cl(ops_session(net.make(2, lc), &cw, Role::Client, 701));
+    OperationSystem *ho = host->system<OperationSystem>(), *co = cl->system<OperationSystem>();
+    auto *files = host->system<FileTransferSystem>();
+    ha.sys = ho;
+    ca.sys = co;
+    ho->set_access(&ha);
+    co->set_access(&ca);
+    host->system<LobbySystem>()->set_mode(*host, LobbyMode::Operation);
+    auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 1.0 / 60) {
+            g_now += 1.0 / 60;
+            host->update(g_now);
+            if (cl) cl->update(g_now);
+        }
+    };
+    run(9);
+    CHECK(ca.reloads.size() == 1 && files->packed_sent() == 1);
+    if (ca.reloads.size() != 1) return;
+    FakeOpAccess::Reload view = ca.reloads[0];
+    CHECK(view.carry.stage == OpCarry::View && view.carry.epoch == 1);
+
+    // his program ends; the next one is on that map. The turn's battles are over meanwhile
+    cl->going_away();
+    run(0.2);
+    CHECK(host->remote_slots().empty());
+    cl.reset();
+    run(5);
+    ha.battles = false;
+    cl.reset(ops_session(net.make(3, lc), &cw, Role::Client, 701));
+    co = cl->system<OperationSystem>();
+    cb.sys = co;
+    cb.current = view.bytes;
+    co->set_access(&cb);
+    co->resume(view.carry);
+    run(2);
+    CHECK(cl->connected() && co->blocks_map() && ho->stats().again == 0 && files->packed_sent() == 1);
+    double from = g_now;
+    for (int i = 0; i < 100 && cb.reloads.empty(); i++) run(0.1);
+    CHECK(cb.reloads.size() == 1 && cb.reloads.back().carry.stage == OpCarry::Given && cb.reloads.back().carry.epoch == 2);
+    printf("  the map to give orders on is there %.1f s after he is back\n", g_now - from + 2);
+    CHECK(g_now - from < 5 && files->packed_sent() == 2 && ho->stats().again == 0 && ho->stats().offers == 2);
+    if (cb.reloads.empty()) return;
+    co->resume(cb.reloads.back().carry);
+    run(1);
+    CHECK(!co->blocks_map() && co->takes_next_turn() && ho->takes_next_turn());
+
+    // one who comes back without it (his game crashed): the same map again, the same base for his moves
+    cl->going_away();
+    run(0.2);
+    cl.reset(ops_session(net.make(4, lc), &cw, Role::Client, 701));
+    FakeOpAccess cc;
+    cc.map = false;
+    cc.sys = cl->system<OperationSystem>();
+    cc.sys->set_access(&cc);
+    run(6);
+    CHECK(cc.reloads.size() == 1 && cc.reloads.back().carry.epoch == 2 && ho->stats().again == 1 && ho->stats().offers == 2);
+    if (cc.reloads.size() == 1) CHECK(cc.reloads.back().bytes == cb.reloads.back().bytes);
+}
+
 // The turn's battle starts before the command tags are back: the program after the battle puts them back, once its map is
 // up, and only in the operation they belong to.
 static void test_operation_battle_before_tags()

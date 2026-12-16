@@ -17,6 +17,11 @@ SteamTransport::~SteamTransport()
     for (u64 p : peers_) steam_->close(p);
 }
 
+void SteamTransport::forget(const Address &a)
+{
+    if (a.kind == Address::Steam && peers_.erase(a.id)) steam_->close(a.id);
+}
+
 void SteamTransport::answer_requests()
 {
     u64 who = 0;

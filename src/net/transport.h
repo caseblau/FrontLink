@@ -42,6 +42,9 @@ public:
     // one datagram into buf; returns its size, or -1 when nothing is waiting
     virtual int receive(Address &from, u8 *buf, size_t cap) = 0;
     virtual Address local_address() const = 0;
+    // the game at this address is gone: whatever the transport holds open to it is closed (Steam), so that its next program
+    // gets through at once
+    virtual void forget(const Address &) {}
 };
 
 class UdpTransport : public ITransport {
@@ -111,6 +114,7 @@ public:
     bool send(const Address &to, const u8 *data, size_t size) override;
     int receive(Address &from, u8 *buf, size_t cap) override;
     Address local_address() const override { return inner_->local_address(); }
+    void forget(const Address &a) override { inner_->forget(a); }
     u64 dropped() const { return dropped_; }
 
 private:

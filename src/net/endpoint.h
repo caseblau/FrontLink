@@ -96,6 +96,10 @@ public:
     // the lobby's part of the info answer (mode, sides, a battle running, what is set up)
     void set_game_info(u8 mode, bool versus, bool in_battle, const std::string &place);
     void shutdown();
+    // this program ends and the next one takes the session up again: every player's game is told (it starts to reconnect at
+    // once), nothing else changes here. forget_peers: what the transport holds open to them, once that is on its way
+    void going_away();
+    void forget_peers();
 
     int max_slots() const { return (int)peers_.size() + 1; }
     const Peer *peer(int slot) const;
@@ -138,6 +142,8 @@ public:
     NetClient(ITransport *transport, const ClientConfig &cfg);
     void connect(const Address &host, double now);
     void disconnect();
+    void going_away();          // this program ends, the next one comes back for the slot: the host keeps it
+    void forget_host() { transport_->forget(host_); }
     void update(double now);
     void flush(double now);
     bool send(u8 channel, u16 type, const std::vector<u8> &data);
@@ -169,6 +175,7 @@ private:
     int slot_ = -1;
     std::string host_name_;
     double started_ = 0, last_try_ = -1;
+    bool had_session_ = false;          // connected since the last connect()
     Connection conn_;
 };
 

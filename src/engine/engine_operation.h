@@ -14,6 +14,7 @@
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/systems/operation_system.h"
+#include <functional>
 
 namespace fl {
 
@@ -22,6 +23,7 @@ public:
     EngineOperation(const GameDb &db, EngineWorld &world, HookManager &hooks, const std::string &root);
     ~EngineOperation();
     void bind(OperationSystem *sys);
+    std::function<void()> before_exit;   // this program is about to end for its next one (the other players are told)
     void update();                       // the hooks go in once the operation program's controller exists
     static OpCarry carried();            // what the previous process left for this one (and forgets it)
 

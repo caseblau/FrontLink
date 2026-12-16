@@ -12,7 +12,8 @@
 namespace fl {
 
 enum PacketType : u8 { PK_CONNECT_REQUEST = 1, PK_CHALLENGE, PK_CHALLENGE_RESPONSE, PK_ACCEPT, PK_REJECT, PK_DATA, PK_DISCONNECT,
-                       PK_INFO_REQUEST, PK_INFO };
+                       PK_INFO_REQUEST, PK_INFO,
+                       PK_AWAY };      // client: this program ends and the next one comes back for the slot (older hosts ignore it)
 
 static const size_t kHeader = 4 + 1;                 // crc + type
 static const size_t kDataHeader = kHeader + 8;       // + session id
@@ -268,6 +269,7 @@ void NetServer::update(double now)
         if (p.connected && p.conn.timed_out(now)) {
             p.connected = false;
             p.lost_at = now;
+            transport_->forget(p.addr);
             FL_WARN("server: player %d (%s) timed out - slot kept %.0f s", (int)i + 1, p.name.c_str(), cfg_.resume_grace);
             if (on_disconnect) on_disconnect((int)i + 1, "timed out");
         }
@@ -383,6 +385,7 @@ void NetServer::handle(const Address &from, const u8 *data, size_t size, double 
         return;
     }
     case PK_DATA:
+    case PK_AWAY:
     case PK_DISCONNECT: {
         u64 session = r.read_u64();
         if (r.overflowed()) return;
@@ -394,6 +397,15 @@ void NetServer::handle(const Address &from, const u8 *data, size_t size, double 
                 p.addr = from;
             }
             if (type == PK_DISCONNECT) drop((int)i + 1, "left", false);
+            else if (type == PK_AWAY) {
+                // as for a lost line, but known at once: nothing more goes to the program that ends, and its Steam session is
+                // closed - Steam kept the old one for some 10 s, and the next program did not get through until then
+                p.connected = false;
+                p.lost_at = now;
+                transport_->forget(p.addr);
+                FL_INFO("server: player %d (%s) restarts his game's program - slot kept %.0f s", (int)i + 1, p.name.c_str(), cfg_.resume_grace);
+                if (on_disconnect) on_disconnect((int)i + 1, "his program restarts");
+            }
             else p.conn.receive_packet(data + kDataHeader, size - kDataHeader, now);
             return;
         }
@@ -469,6 +481,23 @@ void NetServer::shutdown()
     for (size_t i = 0; i < peers_.size(); i++) if (peers_[i].used) drop((int)i + 1, "host closed", true);
 }
 
+void NetServer::going_away()
+{
+    for (Peer &p : peers_) {
+        if (!p.connected) continue;
+        u8 out[16];
+        out[4] = PK_DISCONNECT;
+        memcpy(out + 5, &p.session, 8);
+        seal(out, 13);
+        for (int i = 0; i < 3; i++) send_raw(p.addr, out, 13);
+    }
+}
+
+void NetServer::forget_peers()
+{
+    for (Peer &p : peers_) if (p.connected) transport_->forget(p.addr);
+}
+
 // ================================================================ client
 NetClient::NetClient(ITransport *transport, const ClientConfig &cfg) : transport_(transport), cfg_(cfg), conn_(cfg.conn) {}
 
@@ -476,6 +505,9 @@ void NetClient::send_raw(const u8 *data, size_t size) { transport_->send(host_, 
 
 void NetClient::connect(const Address &host, double now)
 {
+    // (a session from before: the host's program has restarted, or the line was gone)
+    if (had_session_) transport_->forget(host_);
+    had_session_ = false;
     host_ = host;
     salt_ = random_u64();
     session_ = 0;
@@ -497,6 +529,16 @@ void NetClient::disconnect()
         for (int i = 0; i < 3; i++) send_raw(out, 13);
     }
     state_ = ClientState::Disconnected;
+}
+
+void NetClient::going_away()
+{
+    if (state_ != ClientState::Connected) return;
+    u8 out[16];
+    out[4] = PK_AWAY;
+    memcpy(out + 5, &session_, 8);
+    seal(out, 13);
+    for (int i = 0; i < 3; i++) send_raw(out, 13);
 }
 
 void NetClient::update(double now)
@@ -570,6 +612,7 @@ void NetClient::handle(const u8 *data, size_t size, double now)
         slot_ = slot;
         host_name_ = name;
         state_ = ClientState::Connected;
+        had_session_ = true;
         conn_.reset(now);
         FL_INFO("client: connected to '%s' as slot %d", name.c_str(), slot);
         if (on_connected) on_connected();

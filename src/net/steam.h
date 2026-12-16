@@ -46,6 +46,7 @@ public:
     bool send(const Address &to, const u8 *data, size_t size) override;
     int receive(Address &from, u8 *buf, size_t cap) override;
     Address local_address() const override { return Address::steam(steam_->self_id()); }
+    void forget(const Address &a) override;
     const Stats &stats() const { return stats_; }
 
 private:
@@ -64,6 +65,7 @@ public:
     bool send(const Address &to, const u8 *data, size_t size) override;
     int receive(Address &from, u8 *buf, size_t cap) override;     // takes from each in turn, so none starves another
     Address local_address() const override { return parts_.empty() ? Address() : parts_[0].t->local_address(); }
+    void forget(const Address &a) override { for (auto &p : parts_) if (p.kind == a.kind) p.t->forget(a); }
 
 private:
     struct Part { ITransport *t; Address::Kind kind; };

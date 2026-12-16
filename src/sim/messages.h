@@ -73,6 +73,7 @@ enum MsgType : u16 {
     MSG_FILE_BEGIN = 192,       // CH_BULK: a file transfer starts
     MSG_FILE_CHUNK = 193,       // CH_BULK
     MSG_FILE_TAKES = 194,       // both ways, CH_EVENTS, on joining: this game takes packed files; older games ignore it
+    MSG_FILE_STOP = 196,        // CH_BULK: the rest of a file does not come (a newer one replaces it); older games ignore it
     MSG_FILE_BEGIN_PACKED = 195,   // CH_BULK: as MSG_FILE_BEGIN, the chunks are the packed file (core/pack.h)
 };
 

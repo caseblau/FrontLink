@@ -83,7 +83,7 @@ public:
 
 class OperationSystem : public ISystem {
 public:
-    struct Stats { u64 offers = 0, maps_loaded = 0, moves_sent = 0, merges = 0, merge_cells = 0, merge_orders = 0, turns = 0, refused = 0; };
+    struct Stats { u64 offers = 0, again = 0, maps_loaded = 0, moves_sent = 0, merges = 0, merge_cells = 0, merge_orders = 0, turns = 0, refused = 0; };
     const char *name() const override { return "operation"; }
     void on_start(Session &s) override;
     void on_player_joined(Session &s, int slot, bool resumed) override;
@@ -141,6 +141,8 @@ private:
     opsave::Sidecar sidecar_;
     int partner_slot_ = -1;
     OpStatusMsg partner_;
+    bool partner_heard_ = false;                 // he has said which map his game is on
+    double partner_at_ = 0;                      // since when he is here
     std::string note_;
     // the other player
     u32 map_epoch_ = 0;

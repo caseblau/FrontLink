@@ -207,8 +207,9 @@ bool EngineOperation::reload(const std::string &file_in, const std::vector<u8> &
     u32 turns = opsave::turns(bytes);
     if (!start_program(root_, "root\\programs\\opgame.progpack, " + profile_ + ", " + id + ", 0, " + std::to_string(turns ? turns : 1))) return false;
     FL_INFO("operation: the operation program starts again on %s; this one ends", file.c_str());
-    // At once and without any teardown: no older state written over the new save, no "goodbye" to the other players
-    // (they wait for the next program as for a lost line), no D3D or Steam calls under the loader lock.
+    // the other players' games: told that the next program goes on (or each side waits some 10 s for a dead Steam session)
+    if (before_exit) before_exit();
+    // At once and without any teardown: no older state written over the new save, no D3D or Steam calls under the loader lock.
     TerminateProcess(GetCurrentProcess(), 0);
     return true;
 }

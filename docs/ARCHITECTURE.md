@@ -537,6 +537,13 @@ What changes from MiusPlayer:
 - **A battle may start before that.** Its description then has both sides under `USER`: the host's game takes the other
   side's squads out of his command before anyone reads it, and the tags go back on the map after the battle.
 - **One protocol.** The map's copies and moves use the same file transfer as everything else.
+- **A restart is announced.** Loading a map ends the program and starts the next one. Before that, the game tells the other
+  side (`Session::going_away`: `PK_AWAY` from a joining game, the host's goodbye from a host) and both close their Steam
+  session. The slot is kept as for a lost line. Without it, Steam held the dead session for some 10 s and the new program did
+  not get through until then.
+- **No map twice, none behind an old one.** A player who comes back says which map he is on before the host sends one (at
+  most 5 s); a newer state of the operation stops an older one still on its way (`MSG_FILE_STOP`); a big file waits (at most
+  3 s) to hear whether the other game takes it packed.
 
 In the headless test: the other player's two orders and his group's move reached the host's turn, the host's own move
 stayed, nobody's command tags were taken by the other, the host's ally stayed the computer's, and after the turn the
