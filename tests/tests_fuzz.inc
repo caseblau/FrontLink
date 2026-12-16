@@ -60,7 +60,7 @@ template <> struct FuzzSeed<DamageMsg> {
         u.key = make_key(ENTITY_VEHICLE, 4);
         u.n_modules = u.n_second = 10;
         u.tracks.resize(2);
-        u.modules.push_back({ 7, 0.25f });
+        u.modules.push_back({ 7u, 0.25f });
         u.second.push_back({ 3, 0.5f, 1 });
         DamageMsg m;
         m.vehicles.push_back(u);
@@ -96,7 +96,7 @@ template <> struct FuzzSeed<GroundMsg> {
         GroundMsg m;
         m.cells = 12;
         m.holders.push_back(1);
-        m.changes.push_back({ 3, 0 });
+        m.changes.push_back({ 3u, (u8)0 });
         return m;
     }
 };
