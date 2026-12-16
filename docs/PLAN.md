@@ -357,7 +357,7 @@ Second part of this round:
     - Not taken: the joining side's scouting finds on the operation's map, 13 save slots.
     - To check in the real game: all of the above, first the start of a battle, then movement, then the ceasefire.
 
-32. **Not run yet: the battle says whether it is in step.** Every 10 s the player panel's detail says for each player
+32. **Tested without the game only: the battle says whether it is in step.** Every 10 s the player panel's detail says for each player
     how many standing units were checked and are in place, and the status line says so when some are not (F8 then sends
     every game's log). A vehicle moved a long way at once takes its wheels along. To check in the real game: join during
     a battle and watch the vehicles in the first seconds.
