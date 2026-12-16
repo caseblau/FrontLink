@@ -115,7 +115,7 @@ public:
         u32 n;
         if (!varuint(n) || n > max_len || n > r.bytes_remaining() + 8) return false;
         s.resize(n);
-        return n == 0 || bytes(&s[0], n);
+        return bytes(&s[0], n);        // an empty one too: the writer goes on to a whole byte after it, so must the reader
     }
     bool blob(std::vector<u8> &b, size_t max_len)
     {

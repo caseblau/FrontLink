@@ -117,6 +117,7 @@ template <class M> static void fuzz_msg(const char *name, int rounds, int &accep
     std::vector<u8> seed = encode(start);
     if (!seed.empty()) corpus.push_back(seed);
     int accepted = 0;
+    const u64 bad_before = round_trip_bad;
     for (int i = 0; i < rounds; i++) {
         std::vector<u8> in;
         if (corpus.empty() || fuzz_next() % 8 == 0) {
@@ -133,7 +134,7 @@ template <class M> static void fuzz_msg(const char *name, int rounds, int &accep
         bool ok = !a.empty() && decode(a, m2);
         std::vector<u8> b = ok ? encode(m2) : std::vector<u8>();
         if (!ok || a != b) {
-            if (!round_trip_bad) printf("  %s: accepted input that does not encode back the same way\n", name);
+            if (round_trip_bad == bad_before) printf("  %s: accepted input that does not encode back the same way\n", name);
             round_trip_bad++;
         }
         if (corpus.size() < 256) corpus.push_back(in);
@@ -146,6 +147,14 @@ template <class M> static void fuzz_msg(const char *name, int rounds, int &accep
 static void test_fuzz_decoders()
 {
     printf("fuzz: every message decoder, random and mutated input; what decodes must encode back the same\n");
+    // an empty text in the middle of a message: what follows it is read from where it was written
+    {
+        VersionsMsg v, v2;
+        v.players.push_back({ 3u, "" });
+        v.players.push_back({ 5u, "0.5.7" });
+        CHECK(decode(encode(v), v2) && v2.players.size() == 2 && v2.players[0].slot == 3 && v2.players[0].version.empty() &&
+              v2.players[1].slot == 5 && v2.players[1].version == "0.5.7");
+    }
     g_fuzz_rng = 2026;
     const int R = 4000;
     int types = 0, accepted_types = 0;
