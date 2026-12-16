@@ -45,6 +45,61 @@ template <> struct FuzzSeed<DescWordsMsg> {
         return m;
     }
 };
+template <> struct FuzzSeed<ConditionsMsg> {
+    static ConditionsMsg make()
+    {
+        ConditionsMsg m;
+        m.entries.push_back({ make_key(ENTITY_SOLDIER, 2), 0.5f });
+        return m;
+    }
+};
+template <> struct FuzzSeed<DamageMsg> {
+    static DamageMsg make()
+    {
+        DamageUpdate u;
+        u.key = make_key(ENTITY_VEHICLE, 4);
+        u.n_modules = u.n_second = 10;
+        u.tracks.resize(2);
+        u.modules.push_back({ 7, 0.25f });
+        u.second.push_back({ 3, 0.5f, 1 });
+        DamageMsg m;
+        m.vehicles.push_back(u);
+        return m;
+    }
+};
+template <> struct FuzzSeed<PosesMsg> {
+    static PosesMsg make()
+    {
+        SoldierPose p;
+        p.want = 7;
+        p.group = "crew";
+        p.facing_valid = 31;
+        GunAngles g;
+        g.n = 2;
+        PosesMsg m;
+        m.soldiers.push_back({ make_key(ENTITY_SOLDIER, 5), p });
+        m.guns.push_back({ make_key(ENTITY_VEHICLE, 3), g });
+        return m;
+    }
+};
+template <> struct FuzzSeed<SightMsg> {
+    static SightMsg make()
+    {
+        SightMsg m;
+        m.entries.push_back({ make_key(ENTITY_SOLDIER, 40), 1000, 0 });
+        return m;
+    }
+};
+template <> struct FuzzSeed<GroundMsg> {
+    static GroundMsg make()
+    {
+        GroundMsg m;
+        m.cells = 12;
+        m.holders.push_back(1);
+        m.changes.push_back({ 3, 0 });
+        return m;
+    }
+};
 
 template <class M> static void fuzz_msg(const char *name, int rounds, int &accepted_types, u64 &round_trip_bad)
 {
