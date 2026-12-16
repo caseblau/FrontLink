@@ -19,7 +19,10 @@ const char *issue_kind_name(u32 k)
         "move", "defence", "targets", "sector", "rotate", "trg_gnd", "stop", "wait", "enter", "leave", "crew", "shot",
         "noshot", "shot_inf", "noshot_inf", "shot_air", "noshot_air", "conceal", "noconceal", "ai_ctrl", "noai_ctrl",
         "buttoned", "unbuttoned", "-", "-", "-", "plc_move", "plc_rotate", "plc_enter", "plc_leave", "plc_intrench",
-        "mm_rotate", "mm_reverse", "mm_start_sup_art", "mm_start_sup_air", "mm_cancel_trg", "economy", "noeconomy" };
+        "mm_rotate", "mm_reverse", "mm_start_sup_art", "mm_start_sup_air", "mm_cancel_trg", "economy", "noeconomy",
+        // (2026: the game's order routine takes 38 and 39 as it takes the pairs before them - the unit setting 0x26 on and off,
+        // which its own texts call "the AI maneuver"; the names here are ours)
+        "ai_maneuver", "noai_maneuver" };
     return k < kIssueKinds ? kinds[k] : "?";
 }
 

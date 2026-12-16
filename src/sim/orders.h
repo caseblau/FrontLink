@@ -20,7 +20,7 @@ enum class OrderKind : u8 { Issue = 0, Sector = 1, ClearSectors = 2, GroundTarge
 const char *order_kind_name(OrderKind k);
 // the order record's own kind (record +0x28): "move", "defence", ... (MiusPlayer's table)
 const char *issue_kind_name(u32 k);
-static const u32 kIssueKinds = 38;
+static const u32 kIssueKinds = 40;
 
 struct IssueData {
     u8 record[48] = {};          // three vec4 (places, directions), the order's kind at +0x28

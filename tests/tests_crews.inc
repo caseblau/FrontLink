@@ -31,6 +31,11 @@ static void test_commander_mode()
     CHECK(commander_leads(CommanderMode::Engine, kSideSoviets, kSideGermans));
     CHECK(commander_leads(CommanderMode::OwnSide, kSideGermans, kSideGermans) && !commander_leads(CommanderMode::OwnSide, kSideSoviets, kSideGermans));
     CHECK(!commander_leads(CommanderMode::OwnSide, 0, 0) && !commander_leads(CommanderMode::Off, kSideGermans, kSideGermans));
+    // (its deployment asks the same: in versus it never places another player's formation, nor puts his squads under AI control)
+    CHECK(!commander_leads(CommanderMode::Off, kSideSoviets, kSideGermans) && !commander_leads(CommanderMode::OwnSide, kSideSoviets, kSideGermans));
+    // the two orders for that setting travel like the others
+    CHECK(std::string(issue_kind_name(19)) == "ai_ctrl" && std::string(issue_kind_name(38)) == "ai_maneuver");
+    CHECK(std::string(issue_kind_name(39)) == "noai_maneuver" && std::string(issue_kind_name(40)) == "?");
 }
 
 static void test_crews_hold()
@@ -60,63 +65,6 @@ static void test_crews_hold()
     fire = 0.9f;
     runs = 1;                                                      // already running (the rule came on later): he comes back
     CHECK(keep_at_gun(fire, runs) && !runs && fire == 0.9f);
-}
-
-static void test_crews_near_guns()
-{
-    printf("gun crews: a man who keeps his seat gets no further from his gun than its crew's places, whatever sends him\n");
-    const float dt = 0.1f, gx = 100, gz = -50;
-    CrewLead l;
-    float x = gx + 2, z = gz;
-    CHECK(!keep_near_gun(l, gx, gz, 0, 0.2f, dt, x, z) && l.held && x == gx + 2);
-    float furthest = 0;
-    int put_back = 0;
-    for (int i = 0; i < 600; i++) {                                // he runs for a minute
-        x += 0.3f;
-        z += 0.2f;
-        put_back += keep_near_gun(l, gx, gz, 0, 20, dt, x, z);
-        furthest = (std::max)(furthest, std::hypot(x - gx, z - gz));
-    }
-    CHECK(put_back > 500 && furthest < kCrewReach + 0.01f && l.held);
-    x = gx + 3;                                                    // and comes back by himself: nothing is done to him
-    z = gz;
-    CHECK(!keep_near_gun(l, gx, gz, 0, 2, dt, x, z) && x == gx + 3);
-
-    // on his way to the gun for the first time he is let walk; so is one the game, or a player, put somewhere else
-    CrewLead fresh;
-    x = gx + 40;
-    CHECK(!keep_near_gun(fresh, gx, gz, 0, 38, dt, x, z) && x == gx + 40 && !fresh.held);
-    CHECK(!keep_near_gun(l, gx, gz, 0, 38, dt, x, z) && x == gx + 40 && !l.held);
-    // a gun on the move takes its crew with it as the game has it
-    CrewLead tow;
-    x = gx + 2;
-    keep_near_gun(tow, gx, gz, 0, 0, dt, x, z);
-    x = gx + 8;
-    CHECK(!keep_near_gun(tow, gx, gz, 2, 6, dt, x, z) && x == gx + 8 && !tow.held);
-    // a long gun: his own place is 9 m from its middle
-    CrewLead far_place;
-    x = gx + 9;
-    CHECK(!keep_near_gun(far_place, gx, gz, 0, 0.1f, dt, x, z) && far_place.held && far_place.reach > 10.9f);
-    x = gx + 11.5f;
-    CHECK(keep_near_gun(far_place, gx, gz, 0, 2.5f, dt, x, z) && x < gx + 11.01f);
-    x = std::nanf("");
-    CHECK(!keep_near_gun(far_place, gx, gz, 0, 0, dt, x, z));
-
-    // his player's order lets him go; some minutes back at the gun and he is held again
-    CrewLead o;
-    x = gx + 1;
-    keep_near_gun(o, gx, gz, 0, 0, dt, x, z);
-    crew_ordered(o);
-    x = gx + 8;
-    CHECK(!keep_near_gun(o, gx, gz, 0, 7, dt, x, z) && x == gx + 8);
-    x = gx + 1;
-    for (int i = 0; i < 100; i++) keep_near_gun(o, gx, gz, 0, 0, dt, x, z);
-    CHECK(!o.held);
-    for (int i = 0; i < 3000; i++) keep_near_gun(o, gx, gz, 0, 0, dt, x, z);
-    CHECK(o.held);
-    CHECK(order_takes_crew(0, gx + 60, gz, gx, gz) && order_takes_crew(1, gx, gz + 60, gx, gz) && order_takes_crew(9, gx, gz, gx, gz));
-    CHECK(!order_takes_crew(0, gx + 5, gz, gx, gz) && !order_takes_crew(1, gx, gz, gx, gz));          // dig in here
-    for (u32 k : { 2u, 3u, 4u, 5u, 6u, 11u, 12u, 17u, 36u }) CHECK(!order_takes_crew(k, gx + 60, gz, gx, gz));      // targets, sector, fire ...
 }
 
 // A game's descriptions as the builds of late 2026 have them: a name and a few numbers, and around them values of this run

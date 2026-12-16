@@ -1,5 +1,4 @@
 #include "engine_orders.h"
-#include "engine_commander.h"
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../sim/session.h"
@@ -52,7 +51,6 @@ static u32 issue_hook(char *formation, char *record, EngList *units, char *setti
         u32 kind;
         memcpy(&kind, record + 0x28, 4);
         g_self->log_order(_ReturnAddress(), issue_kind_name(kind), (const float *)record, units, queue != 0);
-        g_self->tell_crews(_ReturnAddress(), kind, (const float *)record, units);
     }
     if (g_self && !in_replay()) {
         g_self->note_formation(formation);
@@ -202,15 +200,6 @@ void EngineOrders::log_order(void *ret, const char *what, const float *to, EngLi
     if (to && readable(to, 16)) snprintf(place, sizeof place, " at %.0f,%.0f", to[0], to[2]);
     const u32 side = world_.unit_side(keys[0]);
     FL_DEBUG("order: %s%s%s, %s, %s: %s", what, queue ? " (after the others)" : "", place, who, side ? side_name(side) : "?", units_text(keys).c_str());
-}
-
-void EngineOrders::tell_crews(void *ret, u32 kind, const float *to, EngList *units)
-{
-    if (!readable(units, sizeof *units) || !units->count || units->count > 4096 || !readable(units->data, units->count * sizeof(Object *))) return;
-    std::vector<EntityKey> keys;
-    EntityKey k;
-    for (u32 i = 0; i < units->count; i++) if (world_.object_key(units->data[i], k)) keys.push_back(k);
-    if (!keys.empty()) EngineCommander::crews_ordered(kind, to[0], to[2], keys, in_replay() || from_interface(ret));
 }
 
 void EngineOrders::install_issue()

@@ -402,19 +402,26 @@ Second part of this round:
       there is none here; both lobbies show the points.
     - To check in the next logs: the host's `force: ...'s own squads are in the battle: N of N`. `out\ccombat.log`'s "AI list" is
       written after that, so it lists his squads too.
-37. **Written 2026-12-16, neither compiled nor tried in the game yet: a report says what every unit did.** The reports of gun
+37. **Compiled and tested, not tried in the game yet (2026-12-16): a report says what every unit did.** The reports of gun
     crews leaving their guns could not be answered from the logs, which had only totals. Now each game records every unit, squad
-    and order, and the moment a crew member's mode changes (ARCHITECTURE, "What every unit did"). The cause of those reports is
-    **not known**, and the rule about heavy fire in item 35 may not be it: the next report with this in it should show. To look at
-    first: `the game changes his mode` lines of the guns the player names, and `order:` lines for their squads just before.
+    and order, and the moment a crew member's mode changes (ARCHITECTURE, "What every unit did").
     - What the player sees (2026-12-16): the men run away from the gun, the gun stays, and it still counts as crewed. So they keep
       their seats: getting out, and the 60 s crew watch, are not it.
     - Found on the way: a joining game is never told where men at guns stand (ARCHITECTURE, same part). Whether that is what he
       sees is open. Compare one man's `pos` in both logs: the same in both means the game's own decision, different means this.
-38. **Written 2026-12-16, not tried in the game yet: gun crews held whatever the reason, and the squad picker's faults.**
-    - A man who keeps his seat and runs off is kept near his gun (ARCHITECTURE, "The AI commander and the gun crews"). It does not
-      depend on knowing the cause, which is still open (item 37's recording is for that). To check: do crews still work their guns
-      normally, do they leave when ordered to, and `gun crews: N men who ran off without an order`.
+38. **Written 2026-12-16, not compiled, not tried in the game: the computer's deployment is kept off another player's units, and
+    the squad picker's faults.**
+    - The player's word: a crew cannot leave its gun, the game has its own rules for a broken gun, and the fault is only there
+      with the mod. So the question was what the mod's battle does to those units that a stock game does not. Found in the
+      0.5.6 logs and the game's code: the host's computer commander still deployed the joining player's units when deployment
+      ended, and put squads of his under "AI control" and "AI maneuver" (ARCHITECTURE, "The AI commander and the gun crews").
+      With AI maneuver on a gun's crew walks off for far crates, and squads and soldiers move by themselves. Stopped now.
+    - **Not proven** that this is every case the players saw. To check in the next battle: the host's log line
+      `commander: its deployment was kept off N parts`, and no `the game itself gave another player's units` line. In a report:
+      `ai_maneuver` and `trips` of the guns that are named - both must stay 0 unless their player switched them on.
+    - The rule that held crews near their guns (written the same day) is out again: it fought the result, not the cause.
+    - The rule of item 35 (crews stay under heavy fire) is still in: it changes a rule the stock game has too. `crews_hold = 0`
+      gives the game's rule back; whether to drop it is the players' call after a battle with this fix.
     - A player's picks were dropped when the host changed date or size afterwards, and his screen's list cleared. Kept now.
     - A skirmish is never turned round for a player's side (reported: the host picked Soviets, got Germans and random troops).
     - The lobby's side, size and hour counted only the first time the Skirmish screen was opened in a run.

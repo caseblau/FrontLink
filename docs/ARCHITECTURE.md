@@ -348,19 +348,29 @@ it when fire has suppressed him past 1.4 (of 1.5). The game's trace calls it "ru
 "panic". He comes back below 0.7. His player has no say in it, and he keeps his seat, so the seats' log never showed it.
 `code.soldier_ai` is where a soldier decides what he does next. Just before it, a crew member's suppression is held at 1.39 and
 his running mark is cleared (`keep_at_gun`), so he lies down at the gun, as the game has him do from 1.0. This goes for both
-players' crews in both games, and the host's game decides. `[session] crews_hold = 0` gives the game's rules back, this one and the next. Co-op has them
+players' crews in both games, and the host's game decides. `[session] crews_hold = 0` gives the game's rule back. Co-op has it
 always. Orders, wounds, a broken or burning gun and getting out of vehicles are unchanged. The log says `gun crews: N men stayed
 at their guns under heavy fire: M guns: ...`. Known only in `public_beta-26834468`.
 
-The fourth holds a crew whatever the reason. Players went on seeing men run off while the gun stayed and still counted as
-crewed. Which rule of the game sends them is not known: the routine has several. So after each of its steps a man who has a
-crew's seat, and has been at the gun, is put back to 7 m from its middle if he is further (`keep_near_gun`; 2 m past his own place
-where that is further out, at most 12). The place is written as the game does it when it puts a crew member on his place: x and z.
-He is free when his seat or the gun is lost, while the gun moves, when he or the gun was placed elsewhere, and after a player's
-order that takes the crew away (enter, leave, crew; move, defence or reverse to a place more than 15 m off), until he has been at
-the gun for 5 minutes again. Both games do it for both sides. A joining game does not see the host's own orders, so it can hold a
-man of the host's a little too long, until his seat's change arrives. The log says `gun crews: N men who ran off without an order
-were kept near their guns`.
+The fourth is the commander's own deployment, and it is the one that was missing. When deployment ends the commander places
+every formation of its side (`code.aicol_deploy`, once for each part of a formation; not from its step, so switching the step
+off did not stop it). It orders some squads to conceal and switches two unit settings on for the units of many squads, picked
+by chance by the squad's class: "AI control" and "AI maneuver". A player has both for his own units, and they are off unless he
+turns them on. In versus the host's game did all that to the joining player's units; the host's log showed it as `the game
+itself gave another player's units 2 orders (adv_game+2ea25, 3097f)`, both inside that routine. What the game does with AI
+maneuver on, read from its code:
+- a gun's crew walks to far ammunition crates and back whatever happens around it (the trips "by the AI maneuver"; otherwise
+  only in the calm or when shells are low). The gun stays, and still counts as crewed: what the players reported;
+- a squad that has no order goes back to its commander by itself (`ret2com`, which stays put with "the AI maneuver is off");
+- a soldier moves as he sees fit (the game's own list of reasons not to has "no AI maneuver").
+Now the deployment asks `commander_leads` like the step: another player's units stay where he put them, with his settings. The
+log says `commander: its deployment was kept off N parts of formations it does not lead`. The two orders that switch AI
+maneuver (38 and 39) travel to the host like the others; they were refused as unknown. A report records both settings of every
+unit, and a gun's trips. **Not proven**: that every report of crews running was this. It is the only thing found that the mod's
+battles do to those units and a stock game does not do to a player's. Known only in `public_beta-26834468`.
+
+A rule that held every crew man near his gun whatever the reason was written on 2026-12-16 and taken out the same day: it
+stood in the way of the game's own rules (trips for crates, leaving a broken gun) and treated the result, not the cause.
 
 For reports, the host's log names the squads of each order it carries out for a player (`orders: ... squads`). It also names
 every soldier who gets out of or into a vehicle or gun in the battle (`seats: ... changed places`).
