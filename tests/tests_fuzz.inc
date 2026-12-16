@@ -30,11 +30,27 @@ static std::vector<u8> fuzz_mutate(std::vector<u8> v)
     return v;
 }
 
+// What the mutations start from: an empty message, or a filled one where an empty one is not valid.
+template <class M> struct FuzzSeed { static M make() { return M(); } };
+template <> struct FuzzSeed<DescWordsMsg> {
+    static DescWordsMsg make()
+    {
+        DescWordsMsg m;
+        m.generation = m.total = 2;
+        m.entries.resize(2);
+        for (u32 i = 0; i < 2; i++) {
+            m.entries[i].id = i * 300;
+            m.entries[i].w[i] = (u16)(1000 + i);
+        }
+        return m;
+    }
+};
+
 template <class M> static void fuzz_msg(const char *name, int rounds, int &accepted_types, u64 &round_trip_bad)
 {
     std::vector<std::vector<u8>> corpus;
-    M empty;
-    std::vector<u8> seed = encode(empty);
+    M start = FuzzSeed<M>::make();
+    std::vector<u8> seed = encode(start);
     if (!seed.empty()) corpus.push_back(seed);
     int accepted = 0;
     for (int i = 0; i < rounds; i++) {
@@ -60,6 +76,7 @@ template <class M> static void fuzz_msg(const char *name, int rounds, int &accep
         else corpus[fuzz_next() % corpus.size()] = in;
     }
     if (accepted) accepted_types++;
+    else printf("  %s: no input was accepted\n", name);
 }
 
 static void test_fuzz_decoders()
