@@ -11,12 +11,17 @@
 // been without a man (crew.timer) is kept at zero, so they are treated as a player's squads are.
 //
 // code.soldier_ai (found by us too): what a soldier on foot does next, every step. A gun's crew under heavy fire runs from
-// the gun in it; in versus they stay (keep_at_gun) - their suppression is held just under that before it runs.
+// the gun in it; in versus they stay (keep_at_gun) - their suppression is held just under that before it runs. After it, a
+// man who keeps his seat is kept within reach of his gun (keep_near_gun), whatever sent him off. His place is written as
+// the game itself writes it when it puts a crew member on his place (adv_physic 7bd41: x and z, the height his own).
 #pragma once
 #include "gamedb.h"
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/commander.h"
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace fl {
 
@@ -29,10 +34,13 @@ public:
     void install();
     void update(Session &s, double now);
     bool hold_crews = true;                        // [session] crews_hold
+    // a player's order (here, or carried out here for another): crews it takes elsewhere are let go. On the game's threads.
+    static void crews_ordered(u32 kind, float x, float z, const std::vector<EntityKey> &units, bool from_player);
 
 private:
     u32 own_groups();
     void report_crews();
+    std::string guns_text(const std::unordered_map<const void *, const void *> &men);
     const GameDb &db_;
     EngineWorld &world_;
     HookManager &hooks_;

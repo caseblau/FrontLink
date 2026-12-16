@@ -47,6 +47,8 @@ public:
     void count_engine_order(void *ret, engine::EngList *units);
     // every order the game takes, for a report: who gave it, which, where to, which units (the recorder's detail lines)
     void log_order(void *ret, const char *what, const float *to, engine::EngList *units, bool queue);
+    // an order that may take a gun's crew away from it (EngineCommander)
+    void tell_crews(void *ret, u32 kind, const float *to, engine::EngList *units);
 
 private:
     enum class State { NotTried, On, Off };

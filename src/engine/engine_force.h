@@ -23,7 +23,10 @@ public:
     std::function<void(int used, int unknown)> used;
 
     bool on_screen(ForceBattle &b) const;            // the battle the Skirmish screen is set to, seen from the other side
-    // player: his screen set to the host's battle. changed: it was not (picks of another side or date are cleared)
+    // host: the lobby's options put on his Skirmish screen while it is up (it reads the profile only the first time)
+    bool apply(const SkirmishChoice &c);
+    // player: his screen set to the host's battle. changed: it was not (another side: his picks are cleared; another date:
+    // the screen's own rebuild takes out those the side does not have then)
     bool set_up(const ForceBattle &b, bool &changed);
     bool capture(const ForceBattle &b, Force &out);  // player: what he picked
     void fill(u8 *controller);                       // (the hook's)

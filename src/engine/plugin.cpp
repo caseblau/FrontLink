@@ -126,7 +126,6 @@ private:
     void leave_lost_battle(double now);       // player: the host is out of this battle - back to the menus
     void follow_force(double now);            // both: the joining player's own squads in a skirmish (sim/force.h)
     bool take_force();                        // player: start pressed on his Skirmish screen - his squads go to the host
-    SkirmishChoice host_choice() const;       // host: the lobby's options, a player's side wish among them
     void follow_setup();                      // the host's setup screens -> the lobby (sim/battle_setup.h)
     void setup_reporter();
     std::string battle_before();              // the last battle's recording, when this is the menus' program after it
@@ -165,7 +164,7 @@ private:
     std::unique_ptr<EngineForce> squads_;     // the menus: the Skirmish screen's squads
     bool picking_ = false, pick_set_up_ = false;     // player: on his Skirmish screen, picking for the host's battle
     double picking_since_ = 0, next_force_ = 0;
-    bool force_used_ = false;                 // host: this battle has a player's own squads in it
+    double options_until_ = 0;                // host: the lobby's options go onto the Skirmish screen when it is up, until then
     std::string pick_note_;                   // player: over that screen, instead of the usual line
     std::string start_wait_;                  // host, in the menus: start_blocker() of this frame
     bool hold_map_ = false;                   // ...and the operation's battles wait for it: the map takes no clicks
@@ -396,7 +395,6 @@ void Runtime::start_session()
     if (!battle()) {
         squads_.reset(new EngineForce(db_, *menu_, hooks_));
         squads_->chosen = [this]() -> const Force * {
-            force_used_ = false;
             if (!session_ || !session_->is_host() || !force_ || !lobby_ || lobby_->state().mode != LobbyMode::Skirmish) return nullptr;
             const Force *f = force_->chosen();
             if (!f && lobby_->state().versus) FL_INFO("force: no player picked squads that fit this battle - the game picks the other side's at random");
@@ -405,7 +403,6 @@ void Runtime::start_session()
         squads_->used = [this](int used, int unknown) {
             int slot = kNoSlot;
             const Force *f = session_ && force_ ? force_->chosen(&slot) : nullptr;
-            force_used_ = used > 0;
             if (f && used) FL_INFO("force: %s's own squads are in the battle: %d of %d (%s)", session_->player_name(slot).c_str(), used, used + unknown, force_label(*f).c_str());
         };
         operation_.reset(new EngineOperation(db_, *world_, hooks_, root_));
@@ -528,7 +525,7 @@ bool Runtime::open_session()
     lobby_->set_in_battle_program(battle());
     lobby_->set_side(*session_, parse_side(cfg_.get_str("player", "side")));
     skirmish_ = parse_choice(cfg_.get_str("skirmish", "side"), cfg_.get_str("skirmish", "size"), cfg_.get_str("skirmish", "hour"));
-    picking_ = force_used_ = false;
+    picking_ = false;
     if (sc.role == Role::Client && env("FL_FORCE") == "1") {            // picked earlier in this run: offered again
         std::vector<u8> bytes;
         ForceMsg kept;
@@ -571,6 +568,10 @@ void Runtime::close_session()
     lobby_ = nullptr;
     ready_ = nullptr;
     reporter_ = nullptr;
+    force_ = nullptr;
+    picking_ = pick_set_up_ = false;
+    pick_note_.clear();
+    options_until_ = 0;
     if (operation_) operation_->bind(nullptr);
     sim_.reset();
     both_.reset();
@@ -729,19 +730,14 @@ std::string Runtime::on_program_start(const char *cl)
             FL_WARN("operation: the battle could not be put right - the host can command %u squads of the other side", squads);
         }
     }
-    // a player asked for the side this battle does not give him: it is turned round before this game's battle program
-    // reads it (the players get this one: versus, turned again on their side)
-    // (not when a player's own squads are in it: they are the side he commands already)
-    if (!operation && lobby_->side_wish() && !(force_used_ && lobby_->state().mode == LobbyMode::Skirmish)) {
+    // a mission that does not give a player the side he asked for is turned round before this game's battle program reads it
+    // (the players get this one: versus, turned again on their side). A skirmish never is: the host picked its sides on the
+    // Skirmish screen, and his squads with them - turned round, he got the other side and squads he had not picked.
+    if (lobby_->state().mode == LobbyMode::Mission && !operation && lobby_->side_wish()) {
         BattleFile set;
         u32 want = lobby_->side_wish();
         bool versus = lobby_->state().versus;
-        const u32 picked = lobby_->state().mode == LobbyMode::Skirmish ? skirmish_.own_side : 0;     // YOUR SIDE in the lobby
-        const bool turn = set.parse(desc) && turn_for_side(versus, set.user_side, set.enemy_side, want);
-        if (turn && picked) {
-            FL_INFO("lobby: %s asked to play %s - the host picked its side in the lobby, so the battle stays as set up",
-                    session_->player_name(lobby_->side_asker()).c_str(), side_title(want));
-        } else if (turn) {
+        if (set.parse(desc) && turn_for_side(versus, set.user_side, set.enemy_side, want)) {
             std::vector<u8> turned = desc;
             if (BattleFile::mirror(turned) && write_file(std::string(root_) + "\\" + items[0], turned)) {
                 desc.swap(turned);
@@ -1086,16 +1082,6 @@ static void write_skirmish_choice(const std::string &root, const SkirmishChoice 
     FL_INFO("lobby: the Skirmish screen opens with the lobby's options: %s", what.c_str());
 }
 
-// The lobby's skirmish options. The host has not picked his side there, and a player asks for one: in versus the Skirmish
-// screen opens with the host on the other side, so what each picks on it is what he gets (nothing is turned round later).
-SkirmishChoice Runtime::host_choice() const
-{
-    SkirmishChoice c = skirmish_;
-    const u32 wish = lobby_ && lobby_->state().versus ? lobby_->side_wish() : 0;
-    if (!c.own_side && wish) c.own_side = wish == kSideGermans ? kSideSoviets : kSideGermans;
-    return c;
-}
-
 // Player: his own Skirmish screen, set to the host's battle, to pick his squads on.
 void Runtime::choose_force()
 {
@@ -1130,7 +1116,7 @@ bool Runtime::take_force()
     }
     pick_set_up_ = true;
     if (changed) {
-        pick_note_ = "The screen was not set to the host's battle. It is now: pick your squads and press Start again";
+        pick_note_ = "The screen was not set to the host's battle. It is now: check your squads and press Start again";
         return true;
     }
     Force f;
@@ -1154,6 +1140,7 @@ void Runtime::follow_force(double now)
     if (battle() || !session_ || !force_ || !lobby_ || !squads_ || !menu_) return;
     squads_->update();
     if (session_->is_host()) {
+        if (options_until_ > 0 && (now > options_until_ || squads_->apply(skirmish_))) options_until_ = 0;
         // the battle being set up: from the Skirmish screen while it is up, else from the profile it opens with
         if (now < next_force_) return;
         next_force_ = now + 1;
@@ -1162,7 +1149,7 @@ void Runtime::follow_force(double now)
         if (open && !squads_->on_screen(b)) {
             std::vector<u8> setup;
             open = read_file(std::string(root_) + "\\users\\profiles\\" + profile_id(root_) + "\\ccombat.cfgpack", setup, 1 << 20) &&
-                   force_battle(setup, host_choice(), b);
+                   force_battle(setup, skirmish_, b);
         }
         force_->set_battle(open, b);
         return;
@@ -1193,7 +1180,10 @@ void Runtime::follow_force(double now)
 void Runtime::choose_battle(LobbyMode mode)
 {
     if (!session_ || !session_->is_host() || !menu_ || battle()) return;
-    if (mode == LobbyMode::Skirmish && menu_->state().screen != 0x11) write_skirmish_choice(root_, host_choice());
+    if (mode == LobbyMode::Skirmish && menu_->state().screen != 0x11) {
+        write_skirmish_choice(root_, skirmish_);
+        options_until_ = skirmish_.any() ? now_seconds() + 5 : 0;
+    }
     std::string why;
     if (menu_->open_setup(mode, why)) error_.clear();
     else {
@@ -1389,11 +1379,12 @@ void Runtime::build_view(double now)
                 u32 mine = lobby_->side();
                 v.my_side = side_title(mine);
                 v.side_note = !mine ? "the side the host's battle gives you"
+                            : ls.mode == LobbyMode::Skirmish ? std::string("the host sees it: he picks the sides on his Skirmish screen")
                             : ls.versus ? std::string("the host plays the other side") : std::string("everyone plays it: together");
             } else if (lobby_->side_asker() != kNoSlot) {
                 u32 want = lobby_->side_wish();
                 v.side_note = s.player_name(lobby_->side_asker()) + " asks to play " + side_title(want) +
-                              (ls.mode == LobbyMode::Skirmish && skirmish_.own_side ? std::string(" - you picked your side, so yours counts")
+                              (ls.mode == LobbyMode::Skirmish ? std::string(" - the sides are yours to pick: nothing is changed for it")
                                : std::string(ls.versus ? ": you play the other side" : ": everyone plays it") +
                                      " (your battle is turned round as it starts, if need be)");
             }
@@ -1405,8 +1396,9 @@ void Runtime::build_view(double now)
                 v.can_pick = host.open && v.connected && menu_ && menu_->can_open_setup();
                 v.force_line = mine ? force_label(force_->mine()) : "The game picks them at random";
                 v.force_note = !host.open ? "The host has not set the battle up yet"
-                             : !host.why.empty() ? "Pick again: " + host.why
-                             : host.taken ? "The host has them"
+                             : !host.taken && !host.why.empty() ? "Pick again: " + host.why
+                             : host.taken ? "The host has " + (host.taken < force_->mine().picks.size() ? std::to_string(host.taken) + " of them" : std::string("them")) +
+                                                (host.why.empty() ? "" : " - " + host.why)
                                           : std::string("You command the ") + side_title(host.battle.side) + ", up to " + std::to_string(force_slots(host.battle.size)) + " squads";
             } else {
                 for (int slot : s.remote_slots()) {
@@ -1414,7 +1406,7 @@ void Runtime::build_view(double now)
                     std::string why, name = s.player_name(slot);
                     v.force_note += (v.force_note.empty() ? "" : ". ") +
                                     (!f ? name + " has not picked: the game picks at random"
-                                     : force_fits(*f, force_->battle(), why) ? name + " picked " + force_label(*f) : name + " has to pick again: " + why);
+                                     : force_fits(*f, force_->battle(), why) ? name + " picked " + force_label(*f) + (why.empty() ? "" : " - " + why) : name + " has to pick again: " + why);
                 }
                 if (!v.setup_banner.empty() && !v.force_note.empty()) v.setup_banner += " (" + v.force_note + ")";
             }

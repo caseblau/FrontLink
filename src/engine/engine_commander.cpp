@@ -33,6 +33,18 @@ struct Globals {
     size_t man_vehicle = 0, man_suppression = 0, man_running = 0;
     std::mutex held_lock;
     std::unordered_map<const void *, const void *> held;       // since the last report: the man -> his gun
+    size_t man_station = 0, man_leaving = 0, man_passenger = 0, man_place = 0, man_life = 0, unit_pos = 0, unit_lin = 0;
+    bool leads_ok = false;                                     // (set before the hook, not changed after)
+    EngineWorld *world = nullptr;
+    struct Crew {
+        const void *gun = nullptr;
+        u32 squad = 0, order = 0;                              // his squad's id, and the last order of it he knows
+        CrewLead lead;
+    };
+    struct SquadOrder { u32 serial = 0, kind = 0; float x = 0, z = 0; };
+    std::unordered_map<const void *, Crew> crews;              // (these three under held_lock)
+    std::unordered_map<u32, SquadOrder> orders;
+    std::unordered_map<const void *, const void *> kept;       // since the last report: the man kept near his gun
 };
 Globals g;
 }  // namespace
@@ -82,6 +94,48 @@ static void crew_watch_hook(char *divisions, float dt)
     g.crew_watch(divisions, dt);
 }
 
+// After the game's step: he is not further from the gun he has a seat at than its crew's places are.
+static void keep_near(char *man, float dt)
+{
+    const char *gun = *(const char *const *)(man + g.man_vehicle);
+    if (!gun || *(const int *)(man + g.man_station) == -1) return;
+    if (*(const u8 *)(man + g.man_passenger) || *(const u16 *)(man + g.man_leaving) || !(*(const float *)(man + g.man_life) >= 0.1f)) return;
+    const float *at = (const float *)(gun + g.unit_pos), *lin = (const float *)(gun + g.unit_lin);
+    float *pos = (float *)(man + g.unit_pos);
+    std::lock_guard<std::mutex> lock(g.held_lock);
+    if (g.crews.size() >= 8192 && !g.crews.count(man)) return;
+    Globals::Crew &c = g.crews[man];
+    if (c.gun != gun) {
+        EntityKey k;
+        c = Globals::Crew();
+        c.gun = gun;
+        if (g.world && g.world->object_key(man, k)) c.squad = key_id(k) & ~31u;
+    }
+    auto o = c.squad ? g.orders.find(c.squad) : g.orders.end();
+    if (o != g.orders.end() && o->second.serial != c.order) {
+        c.order = o->second.serial;
+        if (order_takes_crew(o->second.kind, o->second.x, o->second.z, at[0], at[2])) crew_ordered(c.lead);
+    }
+    if (keep_near_gun(c.lead, at[0], at[2], std::sqrt(lin[0] * lin[0] + lin[2] * lin[2]), *(const float *)(man + g.man_place), dt, pos[0], pos[2]) && g.kept.size() < 4096)
+        g.kept[man] = gun;
+}
+
+void EngineCommander::crews_ordered(u32 kind, float x, float z, const std::vector<EntityKey> &units, bool from_player)
+{
+    // (the computer's orders count only where it leads somebody: the host's allies in an operation)
+    if (!g.leads_ok || (!from_player && mode() != CommanderMode::OwnSide)) return;
+    static u32 serial = 0;
+    std::lock_guard<std::mutex> lock(g.held_lock);
+    serial++;
+    for (EntityKey k : units) {
+        Globals::SquadOrder &o = g.orders[key_id(k) & ~31u];
+        o.serial = serial;
+        o.kind = kind;
+        o.x = x;
+        o.z = z;
+    }
+}
+
 // (man, dt): only called for one who is on foot or serves a gun in the open
 static void soldier_ai_hook(char *man, float dt)
 {
@@ -100,6 +154,7 @@ static void soldier_ai_hook(char *man, float dt)
     EngineUnitLog::man_before(man);
     g.soldier_ai(man, dt);
     EngineUnitLog::man_after(man, held, suppression, runs);
+    if (g.leads_ok && g.hold.load(std::memory_order_relaxed)) keep_near(man, dt);
 }
 
 // ---------------------------------------------------------------- setup
@@ -111,6 +166,11 @@ EngineCommander::EngineCommander(const GameDb &db, EngineWorld &world, HookManag
     g.own_side = 0;
     g.crews_left_alone = 0;
     g.hold = false;
+    std::lock_guard<std::mutex> lock(g.held_lock);
+    g.crews.clear();
+    g.orders.clear();
+    g.kept.clear();
+    g.held.clear();
 }
 
 EngineCommander::~EngineCommander()
@@ -150,6 +210,15 @@ void EngineCommander::install()
     g.man_vehicle = opt_field(db_, "human.vehicle");
     g.man_suppression = opt_field(db_, "human.suppression");
     g.man_running = opt_field(db_, "human.runs_from_gun");
+    g.man_station = opt_field(db_, "human.station");
+    g.man_leaving = opt_field(db_, "human.leaving");
+    g.man_passenger = opt_field(db_, "human.passenger");
+    g.man_place = opt_field(db_, "human.from_place");
+    g.man_life = opt_field(db_, "human.life");
+    g.unit_pos = opt_field(db_, "unit.pos");
+    g.unit_lin = opt_field(db_, "unit.lin");
+    g.world = &world_;
+    g.leads_ok = g.man_vehicle && g.man_station && g.man_leaving && g.man_passenger && g.man_place && g.man_life && g.unit_pos && g.unit_lin;
     CodeSite ai = db_.code("soldier_ai");
     if (ai.address && g.man_vehicle && g.man_suppression && g.man_running)
         crews_ok_ = Feature("crews stay at their guns", hooks_).detour("soldier_ai", ai, (void *)soldier_ai_hook, (void **)&g.soldier_ai).commit();
@@ -175,18 +244,25 @@ u32 EngineCommander::own_groups()
 // Which crews stayed where the game would have had them run.
 void EngineCommander::report_crews()
 {
-    std::unordered_map<const void *, const void *> held;
+    std::unordered_map<const void *, const void *> held, kept;
     {
         std::lock_guard<std::mutex> lock(g.held_lock);
         held.swap(g.held);
+        kept.swap(g.kept);
     }
-    if (held.empty()) return;
+    if (!kept.empty()) FL_INFO("gun crews: %zu men who ran off without an order were kept near their guns:%s", kept.size(), guns_text(kept).c_str());
+    if (!held.empty()) FL_INFO("gun crews: %zu men stayed at their guns under heavy fire (the game would have had them run):%s", held.size(), guns_text(held).c_str());
+}
+
+// "3 guns: 1a25 1b05 1c45"
+std::string EngineCommander::guns_text(const std::unordered_map<const void *, const void *> &men)
+{
     std::set<u32> guns;
-    for (auto &kv : held) {
+    for (auto &kv : men) {
         EntityKey k;
         if (world_.key_of(kv.second, k)) guns.insert(key_id(k));
     }
-    std::string list;
+    std::string list = " " + std::to_string(guns.size()) + (guns.size() == 1 ? " gun:" : " guns:");
     u32 n = 0;
     for (u32 id : guns) {
         if (n++ == 8) { list += " ..."; break; }
@@ -194,7 +270,7 @@ void EngineCommander::report_crews()
         sprintf_s(t, " %x", id);
         list += t;
     }
-    FL_INFO("gun crews: %zu men stayed at %zu guns under heavy fire (the game would have had them run):%s", held.size(), guns.size(), list.c_str());
+    return list;
 }
 
 void EngineCommander::update(Session &s, double now)

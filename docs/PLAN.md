@@ -411,6 +411,14 @@ Second part of this round:
       their seats: getting out, and the 60 s crew watch, are not it.
     - Found on the way: a joining game is never told where men at guns stand (ARCHITECTURE, same part). Whether that is what he
       sees is open. Compare one man's `pos` in both logs: the same in both means the game's own decision, different means this.
+38. **Written 2026-12-16, not tried in the game yet: gun crews held whatever the reason, and the squad picker's faults.**
+    - A man who keeps his seat and runs off is kept near his gun (ARCHITECTURE, "The AI commander and the gun crews"). It does not
+      depend on knowing the cause, which is still open (item 37's recording is for that). To check: do crews still work their guns
+      normally, do they leave when ordered to, and `gun crews: N men who ran off without an order`.
+    - A player's picks were dropped when the host changed date or size afterwards, and his screen's list cleared. Kept now.
+    - A skirmish is never turned round for a player's side (reported: the host picked Soviets, got Germans and random troops).
+    - The lobby's side, size and hour counted only the first time the Skirmish screen was opened in a run.
+    - A closed session left the picker half open.
 
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in

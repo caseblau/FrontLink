@@ -59,19 +59,27 @@ void write_force(u8 *table, const std::vector<ForcePick> &picks)
 
 bool force_fits(const Force &f, const ForceBattle &b, std::string &why)
 {
+    why.clear();
     if (f.picks.empty()) { why = "no squads are picked"; return false; }
     if (f.battle.side != b.side || f.battle.enemy != b.enemy) { why = "the host changed the sides"; return false; }
-    if (f.battle.year != b.year || f.battle.season != b.season) { why = "the host changed the date"; return false; }
     bool used[kForceSlots] = {};
     for (const ForcePick &p : f.picks) {
         if (p.slot >= kForceSlots || used[p.slot] || p.squad.empty()) { why = "the list of squads is damaged"; return false; }
         used[p.slot] = true;
-        if (p.slot >= force_slots(b.size) && p.slot < kForceSupports) {
-            why = "the host's battle has room for " + std::to_string(force_slots(b.size)) + " squads now";
-            return false;
-        }
     }
+    const size_t n = picks_for(f, b.size).size();
+    if (n < f.picks.size()) why = "there is room for " + std::to_string(force_slots(b.size)) + " squads now";
+    if (!n) return false;
+    if (f.battle.year != b.year || f.battle.season != b.season) why += std::string(why.empty() ? "" : "; ") + "new date: some may be missing";
     return true;
+}
+
+std::vector<ForcePick> picks_for(const Force &f, u32 size)
+{
+    std::vector<ForcePick> out;
+    for (const ForcePick &p : f.picks)
+        if (p.slot < force_slots(size) || (p.slot >= kForceSupports && p.slot < kForceSlots)) out.push_back(p);
+    return out;
 }
 
 bool force_battle(const std::vector<u8> &f, const SkirmishChoice &c, ForceBattle &out)

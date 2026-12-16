@@ -17,7 +17,7 @@ struct ForceBattleMsg {              // host -> each client, CH_EVENTS: on joini
     bool open = false;               // a versus skirmish is being set up: this player may pick his squads
     ForceBattle battle;
     u32 taken = 0;                   // how many of his picks the host has and will use
-    std::string why;                 // he sent picks, and they cannot be used: why not
+    std::string why;                 // taken 0: he sent picks, and they cannot be used - why; else what of them stays out
     template <class S> bool serialize(S &s)
     {
         FL_SER(s.boolean(open));

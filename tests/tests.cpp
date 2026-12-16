@@ -4041,6 +4041,7 @@ int main()
     test_number_words();
     test_commander_mode();
     test_crews_hold();
+    test_crews_near_guns();
     test_unit_log();
     test_rate_recovers();
     test_ceasefire();

@@ -71,8 +71,12 @@ u32 force_slots(u32 size);
 std::vector<ForcePick> read_force(const u8 *table, u32 size);
 // a whole table with these picks in it and nothing else
 void write_force(u8 *table, const std::vector<ForcePick> &picks);
-// may this force be used in that battle? why: if not, in words for the player
+// May this force be used in that battle? why: if not, in words for the player; if it may, what of it stays out ("": nothing).
+// Only other sides, or no squads, turn it away. A date or size the host changed afterwards does not: squads past the size's
+// room stay out, and so do those the side does not have at the new date (the host's game leaves them out by name).
 bool force_fits(const Force &f, const ForceBattle &b, std::string &why);
+// the picks that have room at that size
+std::vector<ForcePick> picks_for(const Force &f, u32 size);
 // the battle as the profile's Skirmish setup (ccombat.cfgpack) and the lobby's options have it; false: not set up yet
 bool force_battle(const std::vector<u8> &ccombat, const SkirmishChoice &c, ForceBattle &out);
 // "14 squads, 3310 points"

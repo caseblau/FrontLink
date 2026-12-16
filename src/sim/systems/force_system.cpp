@@ -44,7 +44,7 @@ void ForceSystem::net_tick(Session &s, double)
             if (open_) {
                 b.battle = battle_;
                 const Force *f = of(slot);
-                if (f && force_fits(*f, battle_, b.why)) b.taken = (u32)f->picks.size();
+                if (f && force_fits(*f, battle_, b.why)) b.taken = (u32)picks_for(*f, battle_.size).size();
             }
             auto t = told_.find(slot);
             if (t == told_.end() ? !open_ : t->second == b) continue;       // (nothing to say, or said already)

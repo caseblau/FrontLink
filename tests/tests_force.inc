@@ -43,15 +43,19 @@ static void test_force_table()
     CHECK(force_fits(f, f.battle, why));
     ForceBattle b = f.battle;
     b.size = 3;
-    CHECK(force_fits(f, b, why));                                        // a bigger battle: still good
+    CHECK(force_fits(f, b, why) && why.empty());                         // a bigger battle: still good
     b = f.battle;
     std::swap(b.side, b.enemy);
     CHECK(!force_fits(f, b, why) && why.find("sides") != std::string::npos);
     b = f.battle;
     b.season = 3;
-    CHECK(!force_fits(f, b, why) && why.find("date") != std::string::npos);
+    CHECK(force_fits(f, b, why) && why.find("date") != std::string::npos);      // another date: kept, and said
     f.picks.push_back({ 9, "ger_hq", "", 1 });
-    CHECK(!force_fits(f, f.battle, why) && why.find("6 squads") != std::string::npos);
+    CHECK(force_fits(f, f.battle, why) && why.find("6 squads") != std::string::npos && picks_for(f, 0).size() == 3 && picks_for(f, 1).size() == 4);
+    CHECK(force_fits(f, b, why) && why.find("6 squads") != std::string::npos && why.find("date") != std::string::npos && why.size() <= 80);
+    Force beyond = f;
+    beyond.picks = { { 9, "ger_hq", "", 1 } };
+    CHECK(!force_fits(beyond, f.battle, why) && why.find("6 squads") != std::string::npos);      // none of them has room
     f.picks.back().slot = 5;
     CHECK(!force_fits(f, f.battle, why));                                // two squads in one place
     f.picks.clear();
@@ -111,6 +115,19 @@ static void test_force_network()
     h->set_battle(true, mine.battle);
     turn(1);
     CHECK(h->chosen() && f1->host_says().taken == 3 && f1->host_says().why.empty());
+    // the host changes the date and the size after they were picked: they stay, and their player reads what stays out
+    ForceBattle later = mine.battle;
+    later.season = 3;
+    h->set_battle(true, later);
+    turn(1);
+    CHECK(h->chosen() && f1->host_says().taken == 3 && f1->host_says().why.find("date") != std::string::npos);
+    Force many = mine;
+    many.picks.push_back({ 9, "ger_hq", "", 1 });
+    f1->offer(many);
+    later.size = 0;
+    h->set_battle(true, later);
+    turn(1);
+    CHECK(h->chosen() && f1->host_says().taken == 3 && f1->host_says().why.find("6 squads") != std::string::npos);
     h->set_battle(false, mine.battle);                                   // together, or an operation
     turn(1);
     CHECK(!h->chosen() && !f1->host_says().open);

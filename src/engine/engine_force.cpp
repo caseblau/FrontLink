@@ -21,7 +21,7 @@ u64 draw_hook(void *controller)
 }
 
 // the setup block: year, season, ..., the sides as positions in the game's list, ..., the size, ..., the two camouflages
-enum { kYear = 0, kSeason = 4, kOwn = 0x10, kEnemy = 0x14, kSize = 0x1c, kCamoOwn = 0x34, kCamoEnemy = 0x38 };
+enum { kYear = 0, kSeason = 4, kHour = 8, kOwn = 0x10, kEnemy = 0x14, kSize = 0x1c, kCamoOwn = 0x34, kCamoEnemy = 0x38 };
 
 }  // namespace
 
@@ -97,8 +97,9 @@ void EngineForce::fill(u8 *c)
     std::vector<u8> table(kForceTable);
     std::vector<ForcePick> good;
     int unknown = 0;
-    write_force(table.data(), f->picks);
-    for (ForcePick p : f->picks) {
+    const std::vector<ForcePick> picks = picks_for(*f, now.size);
+    write_force(table.data(), picks);
+    for (ForcePick p : picks) {
         const u8 *e = table.data() + p.slot * kForceEntry;
         if (!known(c, squads_ + 0x18, e)) {                          // (the second list is the other side's)
             FL_WARN("force: '%s' is not among that side's squads here - left out", p.squad.c_str());
@@ -162,10 +163,32 @@ bool EngineForce::set_up(const ForceBattle &b, bool &changed)
     s[kSize / 4] = b.size;
     if (lists) {                                                     // as the screen's own "swap sides" does it
         if (was_own == enemy && was_enemy == own) std::swap(s[kCamoOwn / 4], s[kCamoEnemy / 4]);
-        write_force(c + own_, {});
+        if (was_own != own || was_enemy != enemy) write_force(c + own_, {});
         ((void (*)(void *))rebuild_)(c);
     }
     ((void (*)(void *))redraw_)(c);
+    return true;
+}
+
+bool EngineForce::apply(const SkirmishChoice &c)
+{
+    u8 *screen = controller();
+    ForceBattle b;
+    if (!screen || !on_screen(b)) return false;
+    // (a battle is seen from the other side: this screen's own is its enemy)
+    ForceBattle mine = b;
+    mine.side = c.own_side ? c.own_side : b.enemy;
+    mine.enemy = mine.side == b.enemy ? b.side : b.enemy;
+    if (c.size >= 0) mine.size = (u32)c.size;
+    bool changed = false;
+    if (!set_up(mine, changed)) return false;
+    u32 *hour = (u32 *)(screen + setup_ + kHour);
+    if (c.hour >= 0 && *hour != (u32)c.hour) {
+        *hour = (u32)c.hour;
+        ((void (*)(void *))redraw_)(screen);
+        changed = true;
+    }
+    if (changed) FL_INFO("lobby: the Skirmish screen is set to the lobby's options");
     return true;
 }
 

@@ -109,7 +109,8 @@ chat (Enter: in the lobby, on the game's menus and in a battle, in any alphabet)
 Missions or Operations screen opens, with a LOBBY button over it (F9 too). The Missions screen takes no clicks until
 every player's game is in the lobby. Every player's lobby shows what the host is
 setting up (for a skirmish: the sides, battle size and hour), and in a skirmish or a mission a player picks his side there (YOUR
-SIDE: Germans or Soviets; together everyone plays it, versus the host gets the other). In a versus skirmish he also picks his
+SIDE: Germans or Soviets; together everyone plays it, versus the host gets the other). In a skirmish that is a wish the host
+sees: the sides are the ones he picks on his Skirmish screen, and are never changed for him. In a versus skirmish a player also picks his
 own squads: CHOOSE under YOUR SQUADS opens his Skirmish screen, set to the host's battle; Start there sends them to the host
 (otherwise the game picks them at random). When the host starts the battle there every player's
 game starts it. **The host decides:** when he starts the battle, or ends deployment or the initial orders with the game's

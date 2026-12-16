@@ -60,8 +60,8 @@ struct LobbySideMsg {                // client -> host, CH_EVENTS: on connecting
     template <class S> bool serialize(S &s) { FL_SER(s.u32_(side)); return true; }
 };
 
-// A player picking his side in a skirmish (the first two-player test: "no options for player to skirmish, it needs to
-// pick its side"). The host's Skirmish screen sets the battle up for the host's side; a joining game plays it as it is
+// A player picking his side in a mission (a skirmish's sides are the host's to pick: there the wish is only shown to him -
+// turned round, he got the other side and squads he had not picked). The host's battle is set up for the host's side; a joining game plays it as it is
 // (together) or turned round (versus, BattleFile::mirror). When the player asks for the side that does not give him,
 // the host's game turns its own battle round as it starts - before its battle program reads it - and sends the players
 // that one: versus, the player gets the side he asked for and the host the other; together, everyone plays it.
