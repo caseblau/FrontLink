@@ -138,6 +138,12 @@ public:
         it->second = tr;
         return true;
     }
+    u64 placed = 0;                             // units put somewhere at once, a vehicle's wheels with it
+    bool place_unit(EntityKey key, const Transform &tr) override
+    {
+        placed++;
+        return write_transform(key, tr);
+    }
     double sim_time() const override { return t; }
     void set_time_scale(float s, bool p) override { scale = s; paused = p; }
     bool takes_time = false;                    // a client's world that can take the host's battle time over
@@ -538,7 +544,7 @@ static void test_session()
         for (auto &l : mine) printf("  detail (client 1): %s\n", l.c_str());
         printf("  detail (host): %s\n", hosts.empty() ? "-" : hosts[0].c_str());
         CHECK(mine.size() >= 2 && mine[0].find("Host: ") == 0 && mine[0].find("loss") != std::string::npos);
-        CHECK(hosts.size() == 3 && hosts[0].find("p101: ") == 0 && hosts[2].find("Units sent") == 0);
+        CHECK(hosts.size() >= 3 && hosts[0].find("p101: ") == 0 && hosts[2].find("Units sent") == 0);
     }
     CHECK(sum / n < 0.15);
     CHECK(worst < 1.0);

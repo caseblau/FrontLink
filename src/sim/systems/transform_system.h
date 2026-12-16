@@ -51,6 +51,7 @@ public:
     // drawn by that same guess (its last velocity) - the error stays small; what this shows is how much rests on it.
     double extrapolated_share() const { return drawn_moving_ ? (double)extrapolated_ / drawn_moving_ : 0; }
     u64 units_sent() const { return units_sent_; }
+    u64 carried() const { return carried_; }                    // vehicles put a long way off at once, wheels and all
     const std::vector<EntityKey> &keys() const { return keys_; }
     // Whether the player in this slot is sent this unit's place. Versus: an enemy his side has not spotted (nor for
     // SightSystem::keep_seen seconds) is held back - it costs nothing, and a changed game cannot show what its player
@@ -74,6 +75,7 @@ public:
     double keep_deploy_seconds = 8.0;
     bool hold_back_unseen = true;         // versus: see shown_to
     float keep_deploy_distance = 2.0f;    // metres; or turned more than ~6 degrees
+    float carry_distance = 1.0f;          // metres: a vehicle put further than this in one step takes its wheels along
     int keep_deploy_tries = 3;            // a unit moved again and again here is left where it is
     u64 deploy_put_back() const { return deploy_put_back_; }
     float place_distance = 1.0f;          // co-op deployment: metres a unit must be moved here to count as placed
@@ -111,7 +113,7 @@ private:
     std::vector<Ground> ground_;              // the deciding game: soldiers' measured ground speed
     ShownTime shown_;
     double last_tick_time_ = -1, last_step_sim_ = -1;
-    u64 left_resting_ = 0;
+    u64 left_resting_ = 0, carried_ = 0;
     u64 units_sent_ = 0, deploy_put_back_ = 0;
     u64 drawn_moving_ = 0, extrapolated_ = 0;
     mutable u64 held_back_ = 0;

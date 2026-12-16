@@ -332,12 +332,22 @@ static void test_crash_dumps()
     host.session->set_phase(Phase::Battle);
     std::vector<Game *> all = { &host, &c1 };
     run(all, 6);
-    auto *dc = c1.session->system<DriftSystem>();
+    auto *dc = c1.session->system<DriftSystem>(), *dh = host.session->system<DriftSystem>();
+    const u64 placed = c1.world->placed;
     run(all, 12);                                                     // probes come, nothing differs
     printf("  in step: %llu probes, %llu groups checked, %llu differed (by rounding), %llu units off\n",
            (unsigned long long)dc->stats().probes, (unsigned long long)dc->stats().groups_checked,
            (unsigned long long)dc->stats().groups_differ, (unsigned long long)dc->stats().units_off);
     CHECK(dc->stats().probes >= 1 && dc->stats().groups_checked >= 1 && dc->stats().units_off == 0);
+    CHECK(c1.world->placed == placed);                                // (nothing is put a long way off while all goes well)
+    // both games know it, and the player panel says so
+    const int slot = c1.session->local_slot();
+    const SyncMsg *word = dh->sync(slot);
+    CHECK(word && word->checked > 0 && word->off == 0 && word->missing == 0 && word->states);
+    CHECK(dc->sync(kHostSlot) && dc->sync(kHostSlot)->checked > 0 && dc->trouble(*c1.session).empty() && dh->trouble(*host.session).empty());
+    std::vector<std::string> lines = net_detail_lines(*host.session);
+    CHECK(!lines.empty() && lines.back().find("are in place") != std::string::npos);
+    printf("  the host reads: %s\n", lines.empty() ? "-" : lines.back().c_str());
     // a standing vehicle stuck elsewhere in the joining game
     EntityKey tank = make_key(ENTITY_VEHICLE, 1);
     c1.world->stuck.insert(tank);
@@ -348,6 +358,19 @@ static void test_crash_dumps()
     printf("  stuck 5 m away: %llu reports, about %zu unit(s)\n", (unsigned long long)dc->stats().units_off, keys.size());
     CHECK(dc->stats().units_off >= 1 && keys.size() == 1 && keys.count(tank));
     if (!dc->reports().empty()) CHECK(std::fabs(dc->reports().back().off - 5) < 0.1f);
+    word = dh->sync(slot);
+    CHECK(word && word->off == 1);
+    printf("  the host reads: %s\n", dh->trouble(*host.session).c_str());
+    CHECK(!dh->trouble(*host.session).empty() && !dc->trouble(*c1.session).empty());
+    // it can be moved again: put back with its wheels, and both games say all is well
+    c1.world->stuck.erase(tank);
+    const u64 carried = c1.session->system<TransformSystem>()->carried();
+    run(all, 21);
+    Transform there;
+    CHECK(host.world->read_transform(tank, there) && (c1.world->units[tank].pos - there.pos).length() < 0.3f);
+    CHECK(c1.session->system<TransformSystem>()->carried() == carried + 1);
+    word = dh->sync(slot);
+    CHECK(word && word->off == 0 && dh->trouble(*host.session).empty() && dc->trouble(*c1.session).empty());
 }
 
 static void test_hold_back_unseen()

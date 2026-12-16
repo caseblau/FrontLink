@@ -1251,6 +1251,8 @@ void Runtime::build_view(double now)
         if (t.empty() && battle()) t = clock->status(s);
         if (!t.empty()) v.status = t;
     }
+    if (v.status.empty() && battle())
+        if (auto *drift = s.system<DriftSystem>()) v.status = drift->trouble(s);
     v.net_detail = net_detail_lines(s);
     if (s.is_host()) {
         std::string ip = local_ip(), port = std::to_string(cfg_.get_int("session", "port", kDefaultPort));

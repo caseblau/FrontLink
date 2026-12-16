@@ -552,7 +552,13 @@ and gets the next copy from there. A copy to look at takes no clicks.
   per group of 32 units by manifest index, a mask of the units that stood still for 3 s and a hash of their places
   rounded to 1 m (`MSG_DESYNC_PROBE`). A joining game hashes the same units; for a group that differs it asks
   (`MSG_DRIFT_ASK`), gets the host's exact places (`MSG_DRIFT_DETAIL`) and logs each unit more than 1 m off, or
-  missing, as a `drift:` line with both places.
+  missing, as a `drift:` line with both places. Three seconds after a probe it tells the host what came of it
+  (`MSG_SYNC`: units checked, out of place, missing, whether unit states are taken over). Both games show it: the
+  player panel's detail (hover it) always, the status line when units were out of place twice in a row. Soldiers seated
+  on a vehicle are left out (their seat places them).
+* **A vehicle put more than 1 m off in one step takes its wheels along** (`TransformSystem::carry_distance`,
+  `IWorld::place_unit`; done): a player who has just joined, a line that was gone. MiusPlayer moves the wheels only for
+  units put back after deployment; left behind, they throw the vehicle about.
 * **Interest management for versus** (done): `TransformSystem::shown_to` leaves out an enemy the receiving player's side
   has not spotted (SightSystem::other_sees, which counts 20 s after losing sight). His game keeps the unit where it
   was last seen. Anti-wallhack by construction. Before the first sight list everything is sent.

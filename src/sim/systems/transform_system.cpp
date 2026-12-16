@@ -218,13 +218,17 @@ void TransformSystem::pre_step(Session &s, double sim_time)
         if (!buffers_[i].sample(q, shown)) continue;
         const bool vehicle = key_kind(key) == ENTITY_VEHICLE;
         bool written = false;
-        if (vehicle && shown.still) {
-            Transform here;
-            if (w.read_transform(key, here) && rest_[i].leave(here, shown.t)) left_resting_++;
-            else written = w.write_transform(key, shown.t);
+        Transform here;
+        const bool have_here = vehicle && w.read_transform(key, here);
+        if (have_here && shown.still && rest_[i].leave(here, shown.t)) {
+            left_resting_++;
         } else {
-            rest_[i].moved();
-            written = w.write_transform(key, shown.t);
+            if (!shown.still) rest_[i].moved();
+            // a long way at once (a player who has just joined, a line that was gone): left behind, its wheels would pull
+            // the vehicle back or throw it about
+            const bool carry = have_here && (here.pos - shown.t.pos).length() > carry_distance;
+            written = carry ? w.place_unit(key, shown.t) : w.write_transform(key, shown.t);
+            carried_ += carry && written;
         }
         if (written && vehicle && phase_ == Phase::Battle) w.turn_running_gear(key, gear_dt);
         if (coop_deploy) {

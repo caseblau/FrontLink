@@ -52,6 +52,7 @@ enum MsgType : u16 {
     MSG_WORLD_EVENT = 128,      // host -> all, CH_EVENTS: shots, hits, craters, ... (payload by event kind)
     MSG_DESYNC_PROBE = 129,     // host -> each joining game, CH_EVENTS: hashes of standing units' places (drift.h)
     MSG_DRIFT_ASK = 145,        // joining game -> host, CH_EVENTS: the groups whose hash differed
+    MSG_SYNC = 147,             // joining game -> host, CH_EVENTS: how many units are in place there (drift.h); older hosts ignore it
     MSG_DRIFT_DETAIL = 146,     // host -> that joining game, CH_EVENTS: those groups' places
     MSG_SHOTS = 130,            // host -> all, CH_EVENTS: a tick's launches, explosions and flares (shots.h)
     MSG_HITS = 131,             // host -> all, CH_EVENTS: a tick's hits on units (hits.h)

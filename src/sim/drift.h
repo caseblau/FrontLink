@@ -8,6 +8,7 @@
 //   2. The joining game hashes the same units as its game has them. For a group that differs it asks for the places.
 //   3. The host sends them; the joining game logs every unit more than 1 m from where the host has it, with both
 //      places ("drift: ..."). A hash that differed only by rounding reports nothing.
+//   4. A few seconds later it tells the host what came of it, so that both players can see whether the battle is in step.
 #pragma once
 #include "../core/types.h"
 #include "../net/serialize.h"
@@ -69,6 +70,19 @@ struct DriftDetailMsg {               // host -> that joining game, CH_EVENTS (M
         FL_SER(s.uint(n, 0, 96));
         if (!S::writing) xyz.resize(n);
         for (float &f : xyz) FL_SER(s.f32(f));
+        return true;
+    }
+};
+
+struct SyncMsg {                      // joining game -> host, CH_EVENTS (MSG_SYNC): what the last probe found
+    u32 checked = 0, off = 0, missing = 0;     // units compared; elsewhere here; not in this game
+    bool states = true;                        // false: units' states (damage, crews) wait for the host's numbers
+    template <class S> bool serialize(S &s)
+    {
+        FL_SER(s.varuint(checked));
+        FL_SER(s.varuint(off));
+        FL_SER(s.varuint(missing));
+        FL_SER(s.boolean(states));
         return true;
     }
 };

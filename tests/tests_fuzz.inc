@@ -76,7 +76,7 @@ static void test_fuzz_decoders()
     FUZZ(FileChunkMsg); FUZZ(OrderResultMsg); FUZZ(ShotsMsg); FUZZ(HitsMsg); FUZZ(ConditionsMsg); FUZZ(DamageMsg);
     FUZZ(TrackBreaksMsg); FUZZ(SeatsMsg); FUZZ(PosesMsg); FUZZ(SightMsg); FUZZ(EndEventMsg); FUZZ(SideNumbersMsg);
     FUZZ(GroundMsg); FUZZ(ObjectsMsg); FUZZ(FiresMsg); FUZZ(DigsMsg); FUZZ(StampsMsg); FUZZ(CratersMsg); FUZZ(StatsMsg);
-    FUZZ(DriftProbeMsg); FUZZ(DriftAskMsg); FUZZ(DriftDetailMsg); FUZZ(Order);
+    FUZZ(DriftProbeMsg); FUZZ(DriftAskMsg); FUZZ(DriftDetailMsg); FUZZ(SyncMsg); FUZZ(Order);
     FUZZ(HelloMsg); FUZZ(VersionsMsg); FUZZ(ReportRequestMsg); FUZZ(ReportAskMsg); FUZZ(ReportAnswerMsg);
 #undef FUZZ
     printf("  %d message types, %d inputs each: %d accepted some input; %llu accepted inputs that do not encode back alike\n",

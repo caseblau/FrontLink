@@ -1,6 +1,7 @@
 #include "net_detail.h"
 #include "session.h"
 #include "systems/clock_system.h"
+#include "systems/drift_system.h"
 #include "systems/transform_system.h"
 #include <cstdio>
 
@@ -42,6 +43,11 @@ std::vector<std::string> net_detail_lines(Session &s)
                   (unsigned long long)tr->resent_lost());
         out.push_back(t);
     }
+    // whether the battle is in step: what the last check of the standing units' places found
+    if (auto *drift = s.system<DriftSystem>())
+        for (int slot : s.remote_slots())
+            if (const SyncMsg *m = drift->sync(slot))
+                out.push_back((s.is_host() ? s.player_name(slot) + "'s game: " : std::string("This game: ")) + DriftSystem::sync_text(*m));
     return out;
 }
 

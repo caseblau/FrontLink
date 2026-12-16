@@ -329,13 +329,15 @@ bool StateSystem::on_message(Session &s, int from, const ReceivedMessage &m)
     return true;
 }
 
+bool StateSystem::waits_for_numbers() const { return access_ && numbers_ && !(numbers_->ready() && numbers_->objects_ready()); }
+
 void StateSystem::pre_step(Session &s, double)
 {
     IWorld *w = s.world();
     if (!access_ || !w || !w->in_battle()) return;
     if (first_step_ < 0) first_step_ = s.now();
     if (s.now() - first_step_ < settle_seconds) return;
-    if (s.is_client() && numbers_ && !(numbers_->ready() && numbers_->objects_ready())) return;
+    if (s.is_client() && waits_for_numbers()) return;
     const Authority &auth = s.authority();
     LoadOptions opt;
     opt.numbers = s.is_client() ? numbers_ : nullptr;          // (the host loads a joining game's only when they agree)

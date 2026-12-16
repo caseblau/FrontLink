@@ -43,6 +43,7 @@ public:
 
     void set_access(IUnitState *a) { access_ = a; }
     const Stats &stats() const { return stats_; }
+    bool waits_for_numbers() const;            // joining game: no state is loaded before the host's numbers are known here
     // the newest state held here of a unit decided elsewhere (tests)
     const Blob *held(EntityKey k) const
     {
