@@ -45,6 +45,8 @@ public:
     void own_only(engine::EngList *units);     // a new selection, in versus: without the other player's units
     // versus, host: an order for another player's units that no player gave (counted, for the log)
     void count_engine_order(void *ret, engine::EngList *units);
+    // every order the game takes, for a report: who gave it, which, where to, which units (the recorder's detail lines)
+    void log_order(void *ret, const char *what, const float *to, engine::EngList *units, bool queue);
 
 private:
     enum class State { NotTried, On, Off };
@@ -69,6 +71,8 @@ private:
     std::mutex engine_orders_mutex_;
     std::map<const void *, u32> engine_orders_;      // by the code that gave them, since the last line in the log
     double next_engine_report_ = 0;
+    double orders_second_ = 0;                        // (under engine_orders_mutex_)
+    u32 orders_logged_ = 0, orders_not_logged_ = 0;
 };
 
 }  // namespace fl

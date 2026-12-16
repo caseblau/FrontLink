@@ -35,6 +35,11 @@ public:
     u32 user_side() const override { return battle_.user_side; }
     u32 enemy_side() const override { return battle_.enemy_side; }
     u32 unit_side(EntityKey key) const override { return battle_.side_of(key); }
+    std::string model_of(EntityKey key) const                // "opel_blitz_36"; empty: not in the battle description
+    {
+        auto it = battle_.units.find(key);
+        return it == battle_.units.end() ? std::string() : it->second.model;
+    }
     bool position_only(EntityKey key) const override { return by_position_.count(key) != 0; }
     bool descriptions(std::vector<DescEntry> &out) override;
     u32 description_count() override;

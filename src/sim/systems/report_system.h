@@ -36,11 +36,13 @@ public:
     std::string game_build, mode;            // for the report's summary (host)
     double seconds = 600;                    // how much of each recorder a report takes
     size_t max_bytes = 1536u << 10;          // and at most this much of it (the newest)
+    size_t max_unit_bytes = 3u << 20;        // and of what every unit did (sim/unit_log.h)
     double wait = 45;                        // how long the host waits for the players' answers
     double sample_every = 1.0;
     float fps = 0;                           // the runtime's, for the samples
     // the recording (default: the recorder's last `seconds`); clean_log is applied to it
     std::function<std::string(double seconds, size_t max_bytes)> take_recording;
+    std::function<std::string()> battle_before;            // the battle that ended before this program: goes first
     std::function<void(Report &)> on_report;               // host: complete
     std::function<std::string()> utc_now;                  // "2026-12-11 14:32:05" (default: the system clock)
 

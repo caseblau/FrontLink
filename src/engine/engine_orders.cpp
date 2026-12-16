@@ -3,6 +3,7 @@
 #include "../core/log.h"
 #include "../sim/session.h"
 #include "../sim/systems/order_system.h"
+#include "../sim/unit_log.h"
 #include <intrin.h>
 #include <cstdio>
 #include <cstring>
@@ -46,6 +47,11 @@ static bool in_replay() { return Authority::injecting_depth() > 0; }
 static u32 issue_hook(char *formation, char *record, EngList *units, char *settings, char queue, int arg)
 {
     u32 id = g_issue(formation, record, units, settings, queue, arg);
+    if (g_self && readable(record, 48)) {
+        u32 kind;
+        memcpy(&kind, record + 0x28, 4);
+        g_self->log_order(_ReturnAddress(), issue_kind_name(kind), (const float *)record, units, queue != 0);
+    }
     if (g_self && !in_replay()) {
         g_self->note_formation(formation);
         g_self->count_engine_order(_ReturnAddress(), units);
@@ -57,6 +63,7 @@ static u32 issue_hook(char *formation, char *record, EngList *units, char *setti
 static u64 sector_hook(char *f, const float *vec, float angle, EngList *units)
 {
     u64 r = ((SectorFn)g_aim[0])(f, vec, angle, units);
+    if (g_self) g_self->log_order(_ReturnAddress(), "sector", vec, units, false);
     if (g_self && !in_replay()) { g_self->note_formation(f); g_self->aim_given(OrderKind::Sector, _ReturnAddress(), nullptr, vec, angle, units, -1); }
     return r;
 }
@@ -64,6 +71,7 @@ static u64 sector_hook(char *f, const float *vec, float angle, EngList *units)
 static u64 clear_sectors_hook(char *f, EngList *units)
 {
     u64 r = ((ClearFn)g_aim[1])(f, units);
+    if (g_self) g_self->log_order(_ReturnAddress(), "clear sectors", nullptr, units, false);
     if (g_self && !in_replay()) { g_self->note_formation(f); g_self->aim_given(OrderKind::ClearSectors, _ReturnAddress(), nullptr, nullptr, 0, units, -1); }
     return r;
 }
@@ -71,12 +79,14 @@ static u64 clear_sectors_hook(char *f, EngList *units)
 static void ground_target_hook(char *f, const float *point, const float *vec, EngList *units, int tag)
 {
     ((GroundFn)g_aim[2])(f, point, vec, units, tag);
+    if (g_self) g_self->log_order(_ReturnAddress(), "ground target", point, units, false);
     if (g_self && !in_replay()) { g_self->note_formation(f); g_self->aim_given(OrderKind::GroundTarget, _ReturnAddress(), point, vec, 0, units, tag); }
 }
 
 static u64 clear_ground_hook(char *f, EngList *units)
 {
     u64 r = ((ClearFn)g_aim[3])(f, units);
+    if (g_self) g_self->log_order(_ReturnAddress(), "clear ground targets", nullptr, units, false);
     if (g_self && !in_replay()) { g_self->note_formation(f); g_self->aim_given(OrderKind::ClearGroundTargets, _ReturnAddress(), nullptr, nullptr, 0, units, -1); }
     return r;
 }
@@ -155,6 +165,41 @@ void EngineOrders::count_engine_order(void *ret, EngList *units)
     if (!side || side == world_.user_side()) return;
     std::lock_guard<std::mutex> lock(engine_orders_mutex_);
     if (engine_orders_.size() < 64 || engine_orders_.count(ret)) engine_orders_[ret]++;
+}
+
+// (on the game's threads: units by their names, no index)
+void EngineOrders::log_order(void *ret, const char *what, const float *to, EngList *units, bool queue)
+{
+    if (!readable(units, sizeof *units) || !units->count || units->count > 4096 || !readable(units->data, units->count * sizeof(Object *))) return;
+    u32 left_out = 0;
+    {
+        std::lock_guard<std::mutex> lock(engine_orders_mutex_);
+        const double now = now_seconds();
+        if (now - orders_second_ >= 1) {
+            left_out = orders_not_logged_;
+            orders_second_ = now;
+            orders_logged_ = orders_not_logged_ = 0;
+        }
+        if (orders_logged_ >= 40) { orders_not_logged_++; return; }
+        orders_logged_++;
+    }
+    if (left_out) FL_DEBUG("order: %u more in a second, not listed", left_out);
+    std::vector<EntityKey> keys;
+    EntityKey k;
+    for (u32 i = 0; i < units->count; i++) if (world_.object_key(units->data[i], k)) keys.push_back(k);
+    if (keys.empty()) return;
+    char who[64], place[64] = "";
+    const u8 *adv = db_.module("adv_game.codelib");
+    size_t adv_size = 0;
+    engine::module_range(adv, adv_size);
+    const u8 *from = (const u8 *)ret;
+    if (in_replay()) snprintf(who, sizeof who, "another player's, carried out here");
+    else if (from_interface(ret)) snprintf(who, sizeof who, "this player's");
+    else if (adv && from >= adv && from < adv + adv_size) snprintf(who, sizeof who, "the game's own (adv_game+%llx)", (unsigned long long)(from - adv));
+    else snprintf(who, sizeof who, "the game's own");
+    if (to && readable(to, 16)) snprintf(place, sizeof place, " at %.0f,%.0f", to[0], to[2]);
+    const u32 side = world_.unit_side(keys[0]);
+    FL_DEBUG("order: %s%s%s, %s, %s: %s", what, queue ? " (after the others)" : "", place, who, side ? side_name(side) : "?", units_text(keys).c_str());
 }
 
 void EngineOrders::install_issue()

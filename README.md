@@ -58,7 +58,8 @@ wrong. Every player's FrontLink log of the last minutes is gathered at the host 
 `out\frontlink_reports\frontlink_report_<time>.zip` on the host's PC, with the line's numbers every second (ping, loss,
 frame rate, how far behind the host each player was). Each player is asked first (SEND / ALWAYS / NO, `[report] share`),
 unless they reported it themselves; every log is cleaned on its own PC first (no passwords, public IP addresses or Steam
-ids). With a report server (`[report] upload_url`, see `tools/report_server/`) the report goes straight to the developer;
+ids). A report also has what every soldier, gun, vehicle and squad did in those minutes, and who gave which order
+(`[report] units = 0`: without). Made in the lobby within 30 minutes after a battle, it has that battle. With a report server (`[report] upload_url`, see `tools/report_server/`) the report goes straight to the developer;
 otherwise attach the zip to an issue. `tools/report_view.html` shows a report: every game side by side on the host's clock.
 
 **Reporting a problem with the install:** in FrontLinkSetup, **Collect logs** (or `FrontLinkSetup.exe --collect-logs`) puts a zip on
@@ -108,7 +109,9 @@ chat (Enter: in the lobby, on the game's menus and in a battle, in any alphabet)
 Missions or Operations screen opens, with a LOBBY button over it (F9 too). The Missions screen takes no clicks until
 every player's game is in the lobby. Every player's lobby shows what the host is
 setting up (for a skirmish: the sides, battle size and hour), and in a skirmish or a mission a player picks his side there (YOUR
-SIDE: Germans or Soviets; together everyone plays it, versus the host gets the other), and when the host starts the battle there every player's
+SIDE: Germans or Soviets; together everyone plays it, versus the host gets the other). In a versus skirmish he also picks his
+own squads: CHOOSE under YOUR SQUADS opens his Skirmish screen, set to the host's battle; Start there sends them to the host
+(otherwise the game picks them at random). When the host starts the battle there every player's
 game starts it. **The host decides:** when he starts the battle, or ends deployment or the initial orders with the game's
 Start button, it happens for everyone. It only waits while a player's game is not there yet - not back in the lobby, still
 loading, not in that phase, or its connection lost - and then goes on by itself (the players panel says who is waited for).

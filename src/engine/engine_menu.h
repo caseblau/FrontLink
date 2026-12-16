@@ -28,6 +28,7 @@ struct StartGate {
     std::function<int()> phase;              // the battle's phase as the engine said it last
     std::function<bool()> press;             // Start pressed in the battle; true: taken, the game does nothing now
     std::function<std::string()> blocker;    // host, in the menus: who the battle waits for ("": nobody)
+    std::function<bool()> take_force;        // player: start pressed on the Skirmish screen; true: it was his squads for the host
 };
 
 class EngineMenu {

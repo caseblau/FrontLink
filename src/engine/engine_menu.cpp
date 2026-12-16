@@ -152,6 +152,7 @@ bool EngineMenu::hold_skirmish(void *controller)
     u8 *c = (u8 *)controller;
     if (launching_ || !gate_.blocker || !readable(c, 0x1400) || *(int *)(c + screen_) != 0x11) return false;
     if (deferred_ && readable(c + deferred_, 1) && *(c + deferred_)) return false;
+    if (gate_.take_force && gate_.take_force()) return true;
     std::string who = gate_.blocker();
     if (who.empty()) { asked_ = false; return false; }
     asked_ = !asked_;

@@ -54,6 +54,8 @@ enum MsgType : u16 {
     MSG_DRIFT_ASK = 145,        // joining game -> host, CH_EVENTS: the groups whose hash differed
     MSG_SYNC = 147,             // joining game -> host, CH_EVENTS: how many units are in place there (drift.h); older hosts ignore it
     MSG_DESC_WORDS = 148,       // host -> client, CH_BULK: its descriptions' contents in pieces, after MSG_DESC_TABLE (numbers.h); older games ignore it
+    MSG_FORCE = 149,            // joining game -> host, CH_EVENTS: the squads its player picked for a skirmish (force_system.h); older hosts ignore it
+    MSG_FORCE_BATTLE = 150,     // host -> client, CH_EVENTS: the skirmish being set up, and whether his squads fit it
     MSG_DRIFT_DETAIL = 146,     // host -> that joining game, CH_EVENTS: those groups' places
     MSG_SHOTS = 130,            // host -> all, CH_EVENTS: a tick's launches, explosions and flares (shots.h)
     MSG_HITS = 131,             // host -> all, CH_EVENTS: a tick's hits on units (hits.h)

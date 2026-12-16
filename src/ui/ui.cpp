@@ -263,10 +263,14 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
     case Open: open(v); break;
     case Close: close(now); break;
     case ChooseBattle:
+        close(now);                   // (first: it opens the lobby again when the screen cannot be opened)
         act.choose_battle(v.mode);
-        close(now);
         break;
     case NextSide: act.next_side(); break;
+    case ChooseForce:
+        close(now);
+        act.choose_force();
+        break;
     case NextOption: act.next_skirmish_option((int)arg); break;
     case GoHost:
         screen_ = Main;
@@ -745,6 +749,18 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
             cell(d, t, 2, v.side_note, kGroup, true);
         } else {
             cell(d, t, 3, v.side_note, kGroup);
+        }
+        t.y += row;
+    }
+    if (!v.force_line.empty() || (host && !v.force_note.empty())) {
+        group(d, t, host ? "their squads" : "your squads");
+        if (host) {
+            cell(d, t, 3, v.force_note, kGroup);
+        } else {
+            cell(d, t, 1, v.force_line);
+            value(d, t, 1, v.can_pick ? "CHOOSE" : "-", v.can_pick ? ChooseForce : NoAction);
+            if (last_hot_ && v.can_pick) tip_ = "Opens the game's Skirmish screen, set to the host's battle: pick your squads there and press Start";
+            cell(d, t, 2, v.force_note, kGroup, true);
         }
         t.y += row;
     }

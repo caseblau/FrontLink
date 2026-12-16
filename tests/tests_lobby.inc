@@ -218,6 +218,7 @@ struct RecordActions : IUiActions {
     void report_answer(bool send, bool always) override { calls.push_back(std::string("answer ") + (always ? "always" : send ? "send" : "no")); }
     void choose_battle(LobbyMode m) override { calls.push_back(std::string("choose ") + mode_word(m)); }
     void next_side() override { calls.push_back("side"); }
+    void choose_force() override { calls.push_back("force"); }
     void next_skirmish_option(int w) override { calls.push_back("option " + std::to_string(w)); }
     std::string last() const { return calls.empty() ? "" : calls.back(); }
 };

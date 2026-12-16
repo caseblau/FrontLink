@@ -44,10 +44,12 @@
 #include "../src/core/zip.h"
 #include "../src/core/pack.h"
 #include "../src/sim/report.h"
+#include "../src/sim/unit_log.h"
 #include "../src/sim/systems/report_system.h"
 #include "../src/net/quant.h"
 #include "../src/net/steam.h"
 #include "../src/sim/systems/lobby_system.h"
+#include "../src/sim/systems/force_system.h"
 #include "../src/ui/ui.h"
 #include "../src/sim/opsave.h"
 #include "../src/sim/systems/operation_system.h"
@@ -3931,12 +3933,14 @@ static void test_stats_session()
 #include "tests_join.inc"
 #include "tests_report.inc"
 #include "tests_setup.inc"
+#include "tests_force.inc"
 #include "tests_ops.inc"
 #include "tests_fixes.inc"
 #include "tests_patterns.inc"
 #include "tests_netcode.inc"
 #include "tests_parity.inc"
 #include "tests_crews.inc"
+#include "tests_unitlog.inc"
 #include "tests_fuzz.inc"
 #include "tests_soak.inc"
 
@@ -4016,6 +4020,9 @@ int main()
     test_reports();
     test_battle_setup();
     test_skirmish_choice();
+    test_force_table();
+    test_force_network();
+    test_force_lobby();
     test_layout_check();
     test_config_empty_values();
     test_burst_loss();
@@ -4034,6 +4041,7 @@ int main()
     test_number_words();
     test_commander_mode();
     test_crews_hold();
+    test_unit_log();
     test_rate_recovers();
     test_ceasefire();
     test_soak();

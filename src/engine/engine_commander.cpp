@@ -1,4 +1,5 @@
 #include "engine_commander.h"
+#include "engine_unit_log.h"
 #include "abi.h"
 #include "../core/log.h"
 #include "../net/endpoint.h"
@@ -77,20 +78,28 @@ static void crew_watch_hook(char *divisions, float dt)
             }
         g.crews_left_alone.store(others, std::memory_order_relaxed);
     }
+    EngineUnitLog::squads(divisions);
     g.crew_watch(divisions, dt);
 }
 
 // (man, dt): only called for one who is on foot or serves a gun in the open
 static void soldier_ai_hook(char *man, float dt)
 {
+    // (as the game left them: the recorder tells them with what it decides)
+    const float suppression = *(const float *)(man + g.man_suppression);
+    const u8 runs = *(const u8 *)(man + g.man_running);
+    bool held = false;
     if (g.hold.load(std::memory_order_relaxed)) {
         const void *gun = *(void **)(man + g.man_vehicle);
         if (gun && keep_at_gun(*(float *)(man + g.man_suppression), *(u8 *)(man + g.man_running))) {
+            held = true;
             std::lock_guard<std::mutex> lock(g.held_lock);
             if (g.held.size() < 4096) g.held[man] = gun;
         }
     }
+    EngineUnitLog::man_before(man);
     g.soldier_ai(man, dt);
+    EngineUnitLog::man_after(man, held, suppression, runs);
 }
 
 // ---------------------------------------------------------------- setup

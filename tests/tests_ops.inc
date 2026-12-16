@@ -557,6 +557,14 @@ static void test_skirmish_choice()
     CHECK(BattleFile::get_number(f, "i_opgame:opgame", "hour", v) && v == 6);
     CHECK(BattleFile::get_number(f, "i_opgame:opgame", "bat_size", v) && v == 3);           // left as it was
     CHECK(BattleFile::get_number(f, "i_opgame:opgame", "year", v) && v == 4 && f.size() == was.size());
+    // the battle the other player picks his squads for, from that setup and the lobby's options (sim/force.h)
+    ForceBattle b;
+    SkirmishChoice size;
+    size.size = 1;
+    CHECK(force_battle(was, none, b) && b.side == kSideGermans && b.enemy == kSideSoviets && b.year == 4 && b.season == 2 && b.size == 3);
+    CHECK(force_battle(was, h, b) && b.side == kSideSoviets && b.enemy == kSideGermans);
+    CHECK(force_battle(was, size, b) && b.size == 1);
+    CHECK(!force_battle(std::vector<u8>(300, 0x41), none, b) && !force_battle({}, none, b));
     // not a Skirmish setup (a battle description, junk): refused, untouched
     std::vector<u8> other = make_opsave("", { { "i_gamespec:gamespec", { { "user_side", kSideGermans } } } }, 1, -1), other_was = other;
     CHECK(!apply_choice(other, h) && other == other_was);

@@ -90,6 +90,15 @@ template <> struct FuzzSeed<SightMsg> {
         return m;
     }
 };
+template <> struct FuzzSeed<ForceMsg> {
+    static ForceMsg make()
+    {
+        ForceMsg m;
+        m.force.battle.side = kSideGermans;
+        m.force.picks.push_back({ 0u, "ger_pzgren", "pak40", 1u });
+        return m;
+    }
+};
 template <> struct FuzzSeed<GroundMsg> {
     static GroundMsg make()
     {
@@ -143,7 +152,7 @@ static void test_fuzz_decoders()
     u64 bad = 0;
 #define FUZZ(M) do { types++; fuzz_msg<M>(#M, R, accepted_types, bad); } while (0)
     FUZZ(RosterMsg); FUZZ(ChatMsg); FUZZ(ClockMsg); FUZZ(PlayerWishMsg); FUZZ(PlayerTimeMsg); FUZZ(ClockWishesMsg); FUZZ(PhaseReadyMsg); FUZZ(PhaseWaitMsg); FUZZ(EntityManifestMsg); FUZZ(TransformsMsg);
-    FUZZ(DescTableMsg); FUZZ(DescWordsMsg); FUZZ(UnitStateMsg); FUZZ(StateResyncMsg); FUZZ(StateSameMsg); FUZZ(LobbyMsg); FUZZ(LobbyWishMsg);
+    FUZZ(DescTableMsg); FUZZ(DescWordsMsg); FUZZ(UnitStateMsg); FUZZ(StateResyncMsg); FUZZ(StateSameMsg); FUZZ(LobbyMsg); FUZZ(LobbyWishMsg); FUZZ(ForceMsg); FUZZ(ForceBattleMsg);
     FUZZ(LaunchMsg); FUZZ(LaunchAckMsg); FUZZ(OpOfferMsg); FUZZ(OpStatusMsg); FUZZ(OpEpochMsg); FUZZ(FileBeginMsg); FUZZ(FileBeginPackedMsg); FUZZ(FileTakesMsg); FUZZ(FileStopMsg);
     FUZZ(FileChunkMsg); FUZZ(OrderResultMsg); FUZZ(ShotsMsg); FUZZ(HitsMsg); FUZZ(ConditionsMsg); FUZZ(DamageMsg);
     FUZZ(TrackBreaksMsg); FUZZ(SeatsMsg); FUZZ(PosesMsg); FUZZ(SightMsg); FUZZ(EndEventMsg); FUZZ(SideNumbersMsg);

@@ -6,35 +6,41 @@ namespace fl {
 
 namespace {
 struct Line { double t; std::string text; };
+struct Kept {
+    std::deque<Line> lines;
+    size_t bytes = 0, max = 6u << 20;
+    double keep = 600;
+};
 std::mutex g_mutex;
-std::deque<Line> g_lines;
-size_t g_bytes = 0, g_max = 6u << 20;
-double g_keep = 600;
+Kept g_lanes[2];
+Kept &of(Lane lane) { return g_lanes[lane == Lane::Units ? 1 : 0]; }
 }  // namespace
 
-void recorder_add(double t, const std::string &line)
+void recorder_add(double t, const std::string &line, Lane lane)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_lines.push_back({ t, line });
-    g_bytes += line.size() + 1;
-    while (!g_lines.empty() && (g_bytes > g_max || t - g_lines.front().t > g_keep)) {
-        g_bytes -= g_lines.front().text.size() + 1;
-        g_lines.pop_front();
+    Kept &k = of(lane);
+    k.lines.push_back({ t, line });
+    k.bytes += line.size() + 1;
+    while (!k.lines.empty() && (k.bytes > k.max || t - k.lines.front().t > k.keep)) {
+        k.bytes -= k.lines.front().text.size() + 1;
+        k.lines.pop_front();
     }
 }
 
-std::string recorder_take(double now, double seconds, size_t max_bytes)
+std::string recorder_take(double now, double seconds, size_t max_bytes, Lane lane)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    size_t first = g_lines.size(), bytes = 0;
-    while (first > 0 && now - g_lines[first - 1].t <= seconds && bytes + g_lines[first - 1].text.size() + 1 <= max_bytes) {
-        bytes += g_lines[first - 1].text.size() + 1;
+    const std::deque<Line> &lines = of(lane).lines;
+    size_t first = lines.size(), bytes = 0;
+    while (first > 0 && now - lines[first - 1].t <= seconds && bytes + lines[first - 1].text.size() + 1 <= max_bytes) {
+        bytes += lines[first - 1].text.size() + 1;
         first--;
     }
     std::string out;
     out.reserve(bytes);
-    for (size_t i = first; i < g_lines.size(); i++) {
-        out += g_lines[i].text;
+    for (size_t i = first; i < lines.size(); i++) {
+        out += lines[i].text;
         out += '\n';
     }
     return out;
@@ -43,21 +49,23 @@ std::string recorder_take(double now, double seconds, size_t max_bytes)
 void recorder_clear()
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_lines.clear();
-    g_bytes = 0;
+    for (Kept &k : g_lanes) {
+        k.lines.clear();
+        k.bytes = 0;
+    }
 }
 
-void recorder_limits(double keep_seconds, size_t max_bytes)
+void recorder_limits(double keep_seconds, size_t max_bytes, Lane lane)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_keep = keep_seconds;
-    g_max = max_bytes;
+    of(lane).keep = keep_seconds;
+    of(lane).max = max_bytes;
 }
 
-size_t recorder_bytes()
+size_t recorder_bytes(Lane lane)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    return g_bytes;
+    return of(lane).bytes;
 }
 
 }  // namespace fl

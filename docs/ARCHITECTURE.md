@@ -358,6 +358,40 @@ every soldier who gets out of or into a vehicle or gun in the battle (`seats: ..
 `EngineOrders::count_engine_order` writes to the host's log how many orders the game itself gave another player's units, and
 from which code: 0 (no line) is right in versus.
 
+### What every unit did (`sim/unit_log.*`, `engine/engine_unit_log.*`)
+
+Up to 0.5.6 a report had only totals of the units ("4 soldiers seated"). Nothing in it said what one gun's crew did, so the
+reports of crews running from their guns could not be answered from it. Now every game notes, in a lane of its own in the recorder
+(8 MB in memory, at most 3 MB of it in a report; never in the log file):
+
+* twice a second, every soldier, gun and vehicle whose place, speed, condition, seat or game values changed
+  (`unit hum_1a21 mode 1>5 place 0.3>6.1 pos 104.0,-50.0 v 3.0`), and the whole unit at first sight and every two minutes;
+* once a second, every squad's mode and values (`unit squad_1a20 mode 1>4`), read in the hook of `code.crew_watch`;
+* the moment `code.soldier_ai` changes what a gun's crew member does, with all his values (`the game changes his mode 1>5: ...`);
+* every order the game takes (`order: move at 812,-340, this player's, Germans: squad_1a20(h0,h1,t5)`): this player's, another
+  player's carried out here, or the game's own with the code it came from.
+
+The log itself says when a man who serves a gun is more than 8 m away from it, and when he is back (`gun crews: hum_1a21
+(Germans, place 2 of tec_1a25) is 9 m away from the gun he serves`).
+
+A crew that runs while it still counts as the gun's is seen here: the men keep their seat, and `code.soldier_ai` goes on deciding
+for them. Who is such a man is `CrewSeats`: one that routine ran for in the last 1.5 s, or one who was at this gun and stands 3 to
+300 m from it with the seat still his. (The game has two ways to step a man with a seat, and only one of them runs the routine:
+`x2fda` 0 is the other.) Where FrontLink itself held him at the gun in that step, the line says so, with his suppression and
+flight as they were before. Their lines have the mode, the distance from their place (`place`), where they are going (`to_x`, `to_z`: every mode has
+a point of its own, and the game copies the one of the mode) and the values the mode is chosen by. Both games note their own.
+That matters for these men: **a joining game is never told where the men at guns stand**. `EngineWorld::write_transform` leaves
+out everybody with a seat, a loaded state keeps the place it found, and the drift check passes over them. So each game moves
+them by itself, and they can stand in different places in the two without a line about it.
+
+The game's values are the fields listed in `offsets\gtmf.ini`, `[record.man.<build>]`, `.vehicle` and `.squad`: one more is a line
+there, not a new build. A value of 0 is left out of a whole line. Only read. Names with an x are offsets whose meaning is not known yet. Listed for
+`public_beta-26834468`; other builds note places, speeds, conditions, seats and orders. The game has a "gun crew trace" of its
+own, but it is compiled out of the released build (its switch always says no). `[report] units = 0` turns it all off.
+
+A battle runs in a program of its own, so as that program ends, its recording goes to `out\frontlink_last_battle.log`
+(cleaned as a report is). A report made in the menus within 30 minutes has it, its times turned into that program's.
+
 Sites: `code.aicol_step/group_a/group_b/enemy_groups/squads`, `code.crew_watch`, `code.soldier_ai`; layout `aicol.*`, `crew.*`,
 `human.suppression`, `human.runs_from_gun`.
 
@@ -543,6 +577,7 @@ What changes from MiusPlayer:
 | Finding games | `net/probe.*`, `net/endpoint.*` | `HostProbe` asks hosts (an address, or broadcast on the LAN) with `PK_INFO_REQUEST`; `NetServer` answers `PK_INFO` (`HostInfo`: version, build, players, game type, password, closed), never bigger than the question, at most 64 a second. `NetServer` also bans (player id and address) and closes the game to new players (`RejectReason::Locked`; a dropped player still resumes) |
 | System | `sim/systems/lobby_system.*` | Host: the lobby's state to every player; a battle started in its menu goes to every player in the menu (description and ground files on the bulk channel) and is acknowledged; a player who joins while it runs gets it too. Joining game: turns the description round for versus, starts the battle through `ILauncher` |
 | Setting the battle up | `sim/battle_setup.*`, `engine/engine_menu.*` | The lobby as the hub: CHOOSE THE BATTLE opens the game's Skirmish (its entry `menu_skirmish`), Missions or Operations screen (the screen switch `menu_screen_switch`, screens 3 / 2) from the main menu. `SetupHub` (pure, tested) turns the menu's screen and the Skirmish screen's setup (sides, size, hour: `opmenu.skirmish_setup` / `skirmish_spec`) into the lobby's game type and `place` line every player sees, and brings the lobby back when the host leaves a setup screen for the main menu, and in every game at the main menu after a battle (`FL_FROM_BATTLE`). Both code sites are `optional`: an unknown build without them still runs, and the host opens the screen himself. A player's side in a skirmish (`turn_for_side`, lobby.h): his YOUR SIDE goes to the host (`MSG_LOBBY_SIDE`), and when the host's battle does not give it him, the host - unless he picked his own side in the lobby's options, which then counts - turns its battle file round at its program start (`on_program_start`) before its battle program reads it. The host's skirmish options (`SkirmishChoice`: side, size, hour) go into the profile's Skirmish setup (`ccombat.cfgpack`, `i_opgame:opgame`, numbers only, `BattleFile::set_number`) as CHOOSE THE BATTLE opens the screen, which reads it as it opens |
+| The joining player's squads | `sim/force.*`, `sim/systems/force_system.*`, `engine/engine_force.*` | Versus skirmish. The Skirmish controller has two tables of 32 entries (0x84 bytes: squad name, gun or vehicle name, experience): the player's own and the other side's, which `force_draw` fills at random as the battle starts. The host tells every player the battle being set up (`MSG_FORCE_BATTLE`: sides, date, size; from the screen, or from the profile before it is open). CHOOSE opens the player's Skirmish screen, `EngineForce::set_up` sets it to that battle with the game's own rebuild and redraw, and keeps it there; his Start is taken (`take_force`, in the Skirmish entry's hook) and the own table goes to the host as names (`MSG_FORCE`). After `force_draw` the host's game writes them over the drawn table. Each name is looked up in the game's sorted lists of what that side has at that date; an unknown squad is left out, and if none is left, or sides, date or size changed, the drawn ones stay (logged). With a player's squads in it the battle is not turned round for a side wish. Older games ignore both messages |
 | Overlay logic | `ui/ui.*` | Pure: the menu entry; one MULTIPLAYER page drawn as the game's GAME SETTINGS / CONTROLS tables (sections HOST GAME and JOIN GAME, one open at a time; values changed by clicking them); Steam friends; the lobby in the same table (players with their FrontLink versions; host: KICK / BAN, new players welcome or kept out, COPY the address, Steam INVITE; the lobby's chat); the JOIN GAME list of found games; the player panel (F11 docks it), chat (Enter), the ceasefire button under the ESC menu. Draws through `IDraw`, acts through `IUiActions`; tested headless |
 | Drawing | `ui/overlay_d3d.*` | `Overlay : IDraw` with D3D11 (the swap chain at `render.swap_chain`, else found by scanning) or D3D9; text by GDI into cached textures; the device's state saved and restored |
 | Game letters | `ui/game_font.*` | The game's typewriter font (its menu entries'), read once and read only from `data\common\loc_<lang>\packed_data\data_loc.flatdata` (AZP3 pack, entry `font_typer_big_fnt`, ATF1 + DXT5); the letters found by the blank columns between them. `IDraw::typed` draws with it, the UI font if it is missing or the text has letters it lacks |

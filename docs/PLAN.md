@@ -256,8 +256,7 @@ Second part of this round:
     (`BattleFile::mirror`, as MiusPlayer's SWAP SIDES) before its battle program reads it and sends the players that
     one: versus, the player gets his side and the host the other; together, everyone plays it. The first player (by
     slot) who asked decides. Nothing is written into the game's memory or the profile. Tested (`test_lobby_sides`);
-    turning the host's own battle round needs the real game. Still open: MiusPlayer's CHOOSE MY FORCE (the player
-    sets up his own force on his game's Skirmish screen).
+    turning the host's own battle round needs the real game. The player's own squads: item 36.
 23. **Next: the host sets the skirmish from the lobby** (the lobby's step 4). The host's lobby has YOUR SIDE, BATTLE
     SIZE (1 to 4) and HOUR, each "As on the screen" to start with. CHOOSE THE BATTLE writes them into the profile's
     Skirmish setup (`ccombat.cfgpack`, `i_opgame:opgame`: `user_side` / `enemy_side` as a pair, `bat_size`, `hour`).
@@ -392,6 +391,26 @@ Second part of this round:
     - BATTLE SIZE says how many squads a size allows (6, 10, 14, 18: the game's own table).
     - To check in the next game's logs: `gun crews: they stay at their guns`, then `gun crews: N men stayed at M guns` while
       guns are shelled. If a crew runs off anyway, `seats: ... changed places` and the squads of `orders:` say who and when.
+36. **Written 2026-12-16, not tried in the game yet: the joining player picks his own squads in a skirmish** (reported: his
+    battle group was random). The game draws the other side's squads itself as the battle starts ("AI list" in
+    `out\ccombat.log`); FrontLink left that alone.
+    - His lobby has YOUR SQUADS, CHOOSE: his own Skirmish screen opens, set to his side and the host's date and size. Start
+      there sends the squads to the host (`MSG_FORCE`); no battle starts and no program restarts.
+    - The host's game puts them in the place of the drawn ones before it builds the battle (ARCHITECTURE, "The joining
+      player's squads"). They are offered again after each battle.
+    - Only versus, only public_beta-26834468. Both players need this version. The game has no price limit for a player, so
+      there is none here; both lobbies show the points.
+    - To check in the next logs: the host's `force: ...'s own squads are in the battle: N of N`. `out\ccombat.log`'s "AI list" is
+      written after that, so it lists his squads too.
+37. **Written 2026-12-16, neither compiled nor tried in the game yet: a report says what every unit did.** The reports of gun
+    crews leaving their guns could not be answered from the logs, which had only totals. Now each game records every unit, squad
+    and order, and the moment a crew member's mode changes (ARCHITECTURE, "What every unit did"). The cause of those reports is
+    **not known**, and the rule about heavy fire in item 35 may not be it: the next report with this in it should show. To look at
+    first: `the game changes his mode` lines of the guns the player names, and `order:` lines for their squads just before.
+    - What the player sees (2026-12-16): the men run away from the gun, the gun stays, and it still counts as crewed. So they keep
+      their seats: getting out, and the 60 s crew watch, are not it.
+    - Found on the way: a joining game is never told where men at guns stand (ARCHITECTURE, same part). Whether that is what he
+      sees is open. Compare one man's `pos` in both logs: the same in both means the game's own decision, different means this.
 
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in

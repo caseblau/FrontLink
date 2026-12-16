@@ -63,6 +63,16 @@ inline bool is_report_file(u32 id) { return (id >> 24) == 0x52; }
 // addresses stay: they tell about LAN problems) and Steam ids (steam-<hash>, the same one for the same id in a report)
 std::string clean_log(const std::string &text);
 
+// this game's recording: the log's lines, then what every unit did (core/recorder.h), each with its own room
+std::string take_whole_recording(double now, double seconds, size_t log_bytes, size_t unit_bytes);
+
+// A battle runs in a program of its own, and its recorder goes with it. So it is kept in a file as that program ends, and a
+// report made in the menus afterwards has it too. zero: the PC's clock, in seconds, when the program's own clock
+// (now_seconds) was 0 - the next program turns the times into its own (those before its start are below 0).
+std::string recording_to_keep(const std::string &text, double zero);
+// "" when it is not one, or its last line is older than max_age seconds
+std::string recording_kept(const std::string &file, double zero, double now, double max_age);
+
 struct ReportPart {
     int slot = 0;                    // 0: the host
     std::string who, version;

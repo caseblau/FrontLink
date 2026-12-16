@@ -20,6 +20,7 @@
 #include "engine_poses.h"
 #include "engine_sight.h"
 #include "engine_commander.h"
+#include "engine_unit_log.h"
 #include "engine_endgame.h"
 #include "engine_ground.h"
 #include "engine_mapobj.h"
@@ -29,6 +30,7 @@
 #include "engine_shots.h"
 #include "engine_state.h"
 #include "engine_menu.h"
+#include "engine_force.h"
 #include "engine_operation.h"
 #include "game_shell.h"
 #include "crash_dump.h"
@@ -49,6 +51,7 @@
 #include "../sim/systems/clock_system.h"
 #include "../sim/systems/damage_system.h"
 #include "../sim/systems/file_transfer.h"
+#include "../sim/systems/force_system.h"
 #include "../sim/systems/hit_system.h"
 #include "../sim/systems/lobby_system.h"
 #include "../sim/systems/number_system.h"
@@ -115,13 +118,19 @@ public:
     void choose_battle(LobbyMode mode) override;
     void next_side() override;
     void next_skirmish_option(int which) override;
+    void choose_force() override;
     SkirmishChoice skirmish_;                 // host: the skirmish options set in the lobby
 
 private:
     void keep_running(double now);            // in a session the game works on without focus (the engine's own switch)
     void leave_lost_battle(double now);       // player: the host is out of this battle - back to the menus
+    void follow_force(double now);            // both: the joining player's own squads in a skirmish (sim/force.h)
+    bool take_force();                        // player: start pressed on his Skirmish screen - his squads go to the host
+    SkirmishChoice host_choice() const;       // host: the lobby's options, a player's side wish among them
     void follow_setup();                      // the host's setup screens -> the lobby (sim/battle_setup.h)
     void setup_reporter();
+    std::string battle_before();              // the last battle's recording, when this is the menus' program after it
+    void keep_battle_recording();             // the battle's program ends: its recording goes to a file
     void save_report(Report &r);              // out\frontlink_reports\, and to the report server when there is one
     ReportSystem::Share report_share() const;
     void remember_host(const std::string &address);
@@ -152,6 +161,12 @@ private:
     std::unique_ptr<Session> session_;
     LobbySystem *lobby_ = nullptr;
     ReadySystem *ready_ = nullptr;
+    ForceSystem *force_ = nullptr;
+    std::unique_ptr<EngineForce> squads_;     // the menus: the Skirmish screen's squads
+    bool picking_ = false, pick_set_up_ = false;     // player: on his Skirmish screen, picking for the host's battle
+    double picking_since_ = 0, next_force_ = 0;
+    bool force_used_ = false;                 // host: this battle has a player's own squads in it
+    std::string pick_note_;                   // player: over that screen, instead of the usual line
     std::string start_wait_;                  // host, in the menus: start_blocker() of this frame
     bool hold_map_ = false;                   // ...and the operation's battles wait for it: the map takes no clicks
     bool hold_missions_ = false;              // ...or the Missions screen does
@@ -181,6 +196,8 @@ private:
     std::unique_ptr<EngineSight> sight_;
     std::unique_ptr<EngineEndgame> endgame_;
     std::unique_ptr<EngineCommander> commander_;
+    std::unique_ptr<EngineUnitLog> unit_log_;
+    bool recording_kept_ = false;
     std::unique_ptr<EngineGround> ground_;
     std::unique_ptr<EngineMapObjects> objects_;
     std::unique_ptr<EngineFires> fires_;
@@ -273,6 +290,7 @@ bool Runtime::prepare(ObjMan *om)
     if (cfg_.get_bool("log", "debug")) log_set_level(LogLevel::Debug);
     // the problem recorder: every log line of the last minutes, in memory, for a report (core/recorder.h)
     recorder_limits(cfg_.get_float("report", "minutes", 10) * 60 + 30, 6u << 20);
+    recorder_limits(cfg_.get_float("report", "minutes", 10) * 60 + 30, 8u << 20, Lane::Units);
     log_set_recording(cfg_.get_bool("report", "record", true));
     // Safe mode: the game crashed twice in a row at the same place in FrontLink's code. This start FrontLink stays out
     // (the player can still play), the next one it tries again. [log] crash_guard = 0: never.
@@ -371,10 +389,25 @@ void Runtime::start_session()
     gate.phase = [this]() { return gamemode_seen_; };
     gate.press = [this]() { return session_ && ready_ && ready_->press(*session_); };
     gate.blocker = [this]() { return start_blocker(); };
+    gate.take_force = [this]() { return take_force(); };
     menu_->set_gate(gate);
     if (!battle() || (session_ && session_->is_client()))
         hook_program_start(hooks_, [this](const char *cl) { return on_program_start(cl); });
     if (!battle()) {
+        squads_.reset(new EngineForce(db_, *menu_, hooks_));
+        squads_->chosen = [this]() -> const Force * {
+            force_used_ = false;
+            if (!session_ || !session_->is_host() || !force_ || !lobby_ || lobby_->state().mode != LobbyMode::Skirmish) return nullptr;
+            const Force *f = force_->chosen();
+            if (!f && lobby_->state().versus) FL_INFO("force: no player picked squads that fit this battle - the game picks the other side's at random");
+            return f;
+        };
+        squads_->used = [this](int used, int unknown) {
+            int slot = kNoSlot;
+            const Force *f = session_ && force_ ? force_->chosen(&slot) : nullptr;
+            force_used_ = used > 0;
+            if (f && used) FL_INFO("force: %s's own squads are in the battle: %d of %d (%s)", session_->player_name(slot).c_str(), used, used + unknown, force_label(*f).c_str());
+        };
         operation_.reset(new EngineOperation(db_, *world_, hooks_, root_));
         operation_->before_exit = [this]() { if (session_) session_->going_away(); };
         bind_operation();
@@ -470,6 +503,7 @@ bool Runtime::open_session()
     lobby_ = session_->add_system<LobbySystem>();
     session_->add_system<OperationSystem>();
     ready_ = session_->add_system<ReadySystem>();
+    force_ = session_->add_system<ForceSystem>();
     session_->add_system<OrderSystem>();
     session_->add_system<NumberSystem>();
     session_->add_system<StateSystem>();                     // (first of a step: shots, hits and damage come on top of a state)
@@ -494,6 +528,12 @@ bool Runtime::open_session()
     lobby_->set_in_battle_program(battle());
     lobby_->set_side(*session_, parse_side(cfg_.get_str("player", "side")));
     skirmish_ = parse_choice(cfg_.get_str("skirmish", "side"), cfg_.get_str("skirmish", "size"), cfg_.get_str("skirmish", "hour"));
+    picking_ = force_used_ = false;
+    if (sc.role == Role::Client && env("FL_FORCE") == "1") {            // picked earlier in this run: offered again
+        std::vector<u8> bytes;
+        ForceMsg kept;
+        if (read_file(std::string(root_) + "\\users\\frontlink_force.bin", bytes, 64 << 10) && decode(bytes, kept)) force_->offer(kept.force);
+    }
     session_->start(now_seconds());
     chat_times_.clear();
     bind_operation();
@@ -549,7 +589,7 @@ void Runtime::bind_operation()
 void Runtime::handoff_clear()
 {
     for (const char *v : { "FL_SESSION_ROLE", "FL_SESSION_HOST", "FL_SESSION_PORT", "FL_SESSION_PASSWORD", "FL_SESSION_MODE",
-                           "FL_SESSION_VERSUS", "FL_SESSION_FIRST_CONNECT_PATIENCE", "FL_SESSION_PLAYERS" })
+                           "FL_SESSION_VERSUS", "FL_SESSION_FIRST_CONNECT_PATIENCE", "FL_SESSION_PLAYERS", "FL_FORCE" })
         SetEnvironmentVariableA(v, nullptr);
 }
 
@@ -586,6 +626,7 @@ void Runtime::install_battle_hooks()
     commander_.reset(new EngineCommander(db_, *world_, hooks_));
     commander_->hold_crews = cfg_.get_bool("session", "crews_hold", true);
     commander_->install();
+    if (cfg_.get_bool("report", "record", true) && cfg_.get_bool("report", "units", true)) unit_log_.reset(new EngineUnitLog(db_, *world_));
     endgame_.reset(new EngineEndgame(db_, *world_, hooks_));
     endgame_->bind(session_->system<EndgameSystem>());
     endgame_->update();
@@ -690,7 +731,8 @@ std::string Runtime::on_program_start(const char *cl)
     }
     // a player asked for the side this battle does not give him: it is turned round before this game's battle program
     // reads it (the players get this one: versus, turned again on their side)
-    if (!operation && lobby_->side_wish()) {
+    // (not when a player's own squads are in it: they are the side he commands already)
+    if (!operation && lobby_->side_wish() && !(force_used_ && lobby_->state().mode == LobbyMode::Skirmish)) {
         BattleFile set;
         u32 want = lobby_->side_wish();
         bool versus = lobby_->state().versus;
@@ -869,6 +911,33 @@ void Runtime::setup_reporter()
     reporter_->mode = cfg_.get_str("session", "mode", "skirmish");
     reporter_->seconds = cfg_.get_float("report", "minutes", 10) * 60;
     reporter_->on_report = [this](Report &r) { save_report(r); };
+    reporter_->battle_before = [this] { return battle_before(); };
+}
+
+static const char kBattleRecording[] = "\\out\\frontlink_last_battle.log";
+
+// the PC's clock, in seconds, when this program's own was 0
+static double clock_zero()
+{
+    FILETIME f;
+    GetSystemTimeAsFileTime(&f);
+    return (double)((u64)f.dwHighDateTime << 32 | f.dwLowDateTime) / 1e7 - now_seconds();
+}
+
+void Runtime::keep_battle_recording()
+{
+    if (!battle() || recording_kept_ || !prepared_ok_ || !cfg_.get_bool("report", "record", true)) return;
+    recording_kept_ = true;
+    const std::string text = clean_log(take_whole_recording(now_seconds(), cfg_.get_float("report", "minutes", 10) * 60, 1536u << 10, 3u << 20));
+    const std::string file = recording_to_keep(text, clock_zero());
+    if (!write_file(std::string(root_) + kBattleRecording, std::vector<u8>(file.begin(), file.end()))) FL_WARN("report: the battle's recording could not be kept");
+}
+
+std::string Runtime::battle_before()
+{
+    std::vector<u8> file;
+    if (battle() || !read_file(std::string(root_) + kBattleRecording, file, 16u << 20)) return "";
+    return recording_kept(std::string(file.begin(), file.end()), clock_zero(), now_seconds(), 30 * 60);
 }
 
 void Runtime::save_report(Report &r)
@@ -918,7 +987,7 @@ void Runtime::report(const std::string &note)
     p.who = r.by;
     p.version = FL_VERSION;
     p.status = "sent";
-    p.text = clean_log(recorder_take(now_seconds(), cfg_.get_float("report", "minutes", 10) * 60, 1536u << 10));
+    p.text = clean_log(battle_before() + take_whole_recording(now_seconds(), cfg_.get_float("report", "minutes", 10) * 60, 1536u << 10, 3u << 20));
     r.parts.push_back(p);
     FL_WARN("report %u: \"%s\" (no multiplayer game: this game's recording alone)", r.id, note.c_str());
     save_report(r);
@@ -1017,10 +1086,114 @@ static void write_skirmish_choice(const std::string &root, const SkirmishChoice 
     FL_INFO("lobby: the Skirmish screen opens with the lobby's options: %s", what.c_str());
 }
 
+// The lobby's skirmish options. The host has not picked his side there, and a player asks for one: in versus the Skirmish
+// screen opens with the host on the other side, so what each picks on it is what he gets (nothing is turned round later).
+SkirmishChoice Runtime::host_choice() const
+{
+    SkirmishChoice c = skirmish_;
+    const u32 wish = lobby_ && lobby_->state().versus ? lobby_->side_wish() : 0;
+    if (!c.own_side && wish) c.own_side = wish == kSideGermans ? kSideSoviets : kSideGermans;
+    return c;
+}
+
+// Player: his own Skirmish screen, set to the host's battle, to pick his squads on.
+void Runtime::choose_force()
+{
+    if (!session_ || !session_->is_client() || !force_ || !menu_ || !squads_ || battle() || !force_->host_says().open) return;
+    std::string why;
+    if (!menu_->open_setup(LobbyMode::Skirmish, why)) {
+        error_ = why;
+        FL_INFO("force: the Skirmish screen could not be opened - %s", why.c_str());
+        ui_.open(view_);
+        return;
+    }
+    error_.clear();
+    pick_note_.clear();
+    picking_ = true;
+    pick_set_up_ = false;
+    picking_since_ = now_seconds();
+    next_force_ = 0;
+}
+
+// Start pressed on a player's Skirmish screen while the host sets up a versus skirmish: not a battle of his own.
+bool Runtime::take_force()
+{
+    if (battle() || !session_ || !session_->is_client() || !session_->connected() || !force_ || !squads_ || !squads_->ok()) return false;
+    const ForceBattleMsg &host = force_->host_says();
+    if (!host.open) return false;
+    picking_ = true;
+    picking_since_ = now_seconds();
+    bool changed = false;
+    if (!squads_->set_up(host.battle, changed)) {
+        pick_note_ = "This game does not have the sides of the host's battle";
+        return true;
+    }
+    pick_set_up_ = true;
+    if (changed) {
+        pick_note_ = "The screen was not set to the host's battle. It is now: pick your squads and press Start again";
+        return true;
+    }
+    Force f;
+    if (!squads_->capture(host.battle, f) || f.picks.empty()) {
+        pick_note_ = "No squads are picked yet: pick at least one, then press Start";
+        return true;
+    }
+    force_->offer(f);
+    ForceMsg keep;
+    keep.force = f;
+    if (write_file(std::string(root_) + "\\users\\frontlink_force.bin", encode(keep))) SetEnvironmentVariableA("FL_FORCE", "1");
+    FL_INFO("force: picked for the host's battle: %s", force_label(f).c_str());
+    picking_ = false;
+    pick_note_.clear();
+    ui_.open(view_);
+    return true;
+}
+
+void Runtime::follow_force(double now)
+{
+    if (battle() || !session_ || !force_ || !lobby_ || !squads_ || !menu_) return;
+    squads_->update();
+    if (session_->is_host()) {
+        // the battle being set up: from the Skirmish screen while it is up, else from the profile it opens with
+        if (now < next_force_) return;
+        next_force_ = now + 1;
+        ForceBattle b;
+        bool open = squads_->ok() && lobby_->state().versus && lobby_->state().mode == LobbyMode::Skirmish;
+        if (open && !squads_->on_screen(b)) {
+            std::vector<u8> setup;
+            open = read_file(std::string(root_) + "\\users\\profiles\\" + profile_id(root_) + "\\ccombat.cfgpack", setup, 1 << 20) &&
+                   force_battle(setup, host_choice(), b);
+        }
+        force_->set_battle(open, b);
+        return;
+    }
+    if (!picking_ || now < next_force_) return;
+    next_force_ = now + 0.25;
+    const ForceBattleMsg &host = force_->host_says();
+    const bool there = setup_screen(menu_->state()) == SetupScreen::Skirmish;
+    if (!host.open || (!there && now - picking_since_ > 2)) {          // the host does something else, or he left the screen
+        picking_ = false;
+        pick_note_.clear();
+        if (!there) ui_.open(view_);
+        return;
+    }
+    bool changed = false;
+    if (!there) return;
+    if (!squads_->set_up(host.battle, changed)) {
+        pick_note_ = "This game does not have the sides of the host's battle";
+    } else if (changed) {
+        if (pick_set_up_) pick_note_ = "The screen is back on the host's battle (its sides, date and size are the host's choice)";
+        pick_set_up_ = true;
+        FL_INFO("force: the Skirmish screen is set to the host's battle: %s against %s, size %u of 4", side_title(host.battle.side),
+                side_title(host.battle.enemy), host.battle.size + 1);
+    }
+    if (!changed) pick_set_up_ = true;
+}
+
 void Runtime::choose_battle(LobbyMode mode)
 {
     if (!session_ || !session_->is_host() || !menu_ || battle()) return;
-    if (mode == LobbyMode::Skirmish && menu_->state().screen != 0x11) write_skirmish_choice(root_, skirmish_);
+    if (mode == LobbyMode::Skirmish && menu_->state().screen != 0x11) write_skirmish_choice(root_, host_choice());
     std::string why;
     if (menu_->open_setup(mode, why)) error_.clear();
     else {
@@ -1148,6 +1321,10 @@ void Runtime::build_view(double now)
                                                 : (hold_missions_ ? "You can pick a mission once every player's game is here. "
                                                                   : "The battle cannot start yet. ") + start_wait_;
     }
+    if (picking_) {
+        v.setup_banner = "Picking your squads";
+        v.setup_wait = !pick_note_.empty() ? pick_note_ : "Pick your squads for the host's battle, then press Start here: that sends them to the host";
+    }
     v.steam = steam_ != nullptr;
     if (steam_ && ui_.screen() == Ui::Join) v.steam_hosts = steam_->hosts();
     v.last_address = last_address_;
@@ -1219,6 +1396,27 @@ void Runtime::build_view(double now)
                               (ls.mode == LobbyMode::Skirmish && skirmish_.own_side ? std::string(" - you picked your side, so yours counts")
                                : std::string(ls.versus ? ": you play the other side" : ": everyone plays it") +
                                      " (your battle is turned round as it starts, if need be)");
+            }
+        }
+        if (force_ && squads_ && squads_->ok() && !battle() && ls.mode == LobbyMode::Skirmish && ls.versus) {
+            if (s.is_client()) {
+                const ForceBattleMsg &host = force_->host_says();
+                const bool mine = !force_->mine().picks.empty();
+                v.can_pick = host.open && v.connected && menu_ && menu_->can_open_setup();
+                v.force_line = mine ? force_label(force_->mine()) : "The game picks them at random";
+                v.force_note = !host.open ? "The host has not set the battle up yet"
+                             : !host.why.empty() ? "Pick again: " + host.why
+                             : host.taken ? "The host has them"
+                                          : std::string("You command the ") + side_title(host.battle.side) + ", up to " + std::to_string(force_slots(host.battle.size)) + " squads";
+            } else {
+                for (int slot : s.remote_slots()) {
+                    const Force *f = force_->of(slot);
+                    std::string why, name = s.player_name(slot);
+                    v.force_note += (v.force_note.empty() ? "" : ". ") +
+                                    (!f ? name + " has not picked: the game picks at random"
+                                     : force_fits(*f, force_->battle(), why) ? name + " picked " + force_label(*f) : name + " has to pick again: " + why);
+                }
+                if (!v.setup_banner.empty() && !v.force_note.empty()) v.setup_banner += " (" + v.force_note + ")";
             }
         }
         if (!lobby_->error().empty()) v.error = lobby_->error();
@@ -1316,6 +1514,7 @@ void Runtime::frame()
     if (sight_) sight_->update();            // (and the visibility manager's)
     if (endgame_) endgame_->update();        // (and the trigger manager's)
     if (commander_ && session_ && battle()) commander_->update(*session_, now);
+    if (unit_log_) unit_log_->update(now);
     if (ground_) ground_->update();
     if (objects_) objects_->update();
     if (fires_) fires_->update();
@@ -1395,6 +1594,7 @@ void Runtime::frame()
     keep_running(now);
     find_games(now);
     follow_setup();
+    follow_force(now);
     UiInput in;
     input_.poll(in, w_, h_);
     build_view(now);
@@ -1450,6 +1650,8 @@ void Runtime::phase(u32 gamemode)
 void Runtime::stop()
 {
     hooks_.remove_all();                     // first: no hook may run into what is torn down next
+    unit_log_.reset();
+    keep_battle_recording();
     if (!title_set_.empty())
         if (HWND w = (HWND)find_game_window()) {
             char cur[512] = {};

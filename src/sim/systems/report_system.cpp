@@ -3,7 +3,6 @@
 #include "../net_detail.h"
 #include "../../core/clock.h"
 #include "../../core/log.h"
-#include "../../core/recorder.h"
 #include "clock_system.h"
 #include "drift_system.h"
 #include "file_transfer.h"
@@ -49,7 +48,8 @@ void ReportSystem::on_player_left(Session &s, int slot)
 std::string ReportSystem::recording(Session &s)
 {
     (void)s;
-    std::string r = take_recording ? take_recording(seconds, max_bytes) : recorder_take(now_seconds(), seconds, max_bytes);
+    std::string r = battle_before ? battle_before() : std::string();
+    r += take_recording ? take_recording(seconds, max_bytes) : take_whole_recording(now_seconds(), seconds, max_bytes, max_unit_bytes);
     return clean_log(r);
 }
 
@@ -250,7 +250,7 @@ void ReportSystem::net_tick(Session &s, double now)
         if (p.status == "sending" && ft && ft->receiving(kv.first, report_file_id(report_.id))) moving = true;
     }
     // a recording on its way gets longer (a big one over a slow line)
-    if (done || now - started_at_ > (moving ? wait * 3 : wait)) finish(s);
+    if (done || now - started_at_ > (moving ? wait * 6 : wait)) finish(s);
 }
 
 }  // namespace fl

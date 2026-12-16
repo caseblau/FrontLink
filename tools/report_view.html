@@ -76,7 +76,7 @@ async function readZip(buf) {
 function parseLog(text, offset, part) {
   const lines = [];
   for (const raw of text.split("\n")) {
-    const m = /^\s*(\d+\.\d+) (debug|info |WARN |ERROR) (.*)$/.exec(raw);
+    const m = /^\s*(-?\d+\.\d+) (debug|info |WARN |ERROR) (.*)$/.exec(raw);
     if (m) lines.push({ t: parseFloat(m[1]) + offset, level: m[2].trim(), text: m[3], part });
     else if (raw.trim() && lines.length) lines[lines.length - 1].text += "\n" + raw;
   }
@@ -151,6 +151,7 @@ function show(files) {
       <label>Find <input id="find" type="text" placeholder="text in a line"></label>
       <label><input id="samples" type="checkbox"> the per-second samples</label>
       <label><input id="debug" type="checkbox" checked> detail lines</label>
+      <label><input id="units" type="checkbox"> what every unit did</label>
       <label><input id="onlywarn" type="checkbox"> warnings and errors only</label>
     </div>
     <div class="card"><div class="legend">${sent.map(p => `<span><i style="background:${p.colour}"></i>${esc(p.who)}</span>`).join("")}</div>
@@ -161,7 +162,7 @@ function show(files) {
     const from = +document.getElementById("from").value, to = +document.getElementById("to").value;
     const find = document.getElementById("find").value.toLowerCase();
     const samples = document.getElementById("samples").checked, debug = document.getElementById("debug").checked;
-    const onlyWarn = document.getElementById("onlywarn").checked;
+    const onlyWarn = document.getElementById("onlywarn").checked, units = document.getElementById("units").checked;
     const charts = document.getElementById("charts");
     charts.innerHTML = "";
     charts.append(chart("Round trip (worst connection)", "rtt", "ms", series, t0, from, to), chart("Packet loss", "loss", "%", series, t0, from, to),
@@ -174,6 +175,8 @@ function show(files) {
       const rel = l.t - t0;
       if (rel < from || rel > to) continue;
       if (!samples && l.text.startsWith("sample:")) continue;
+      // (a unit looked for by its name, "hum_1a2b", is shown without ticking the box)
+      if (!units && l.text.startsWith("unit ") && !/(hum|tec|squad)_/.test(find)) continue;
       if (!debug && l.level === "debug") continue;
       if (onlyWarn && l.level !== "WARN" && l.level !== "ERROR") continue;
       if (find && !l.text.toLowerCase().includes(find)) continue;
@@ -184,7 +187,7 @@ function show(files) {
     if (!marked) html += `<tr class="mark"><td class="t">0.000</td><td colspan="${cols.length}">reported: ${esc(rep.note || "")}</td></tr>`;
     document.getElementById("timeline").innerHTML = html + "</table>";
   }
-  for (const id of ["from", "to", "find", "samples", "debug", "onlywarn"]) document.getElementById(id).addEventListener("input", render);
+  for (const id of ["from", "to", "find", "samples", "debug", "units", "onlywarn"]) document.getElementById(id).addEventListener("input", render);
   render();
 }
 

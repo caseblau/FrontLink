@@ -1,7 +1,9 @@
 #include "report.h"
 #include "../core/hash.h"
+#include "../core/recorder.h"
 #include <cctype>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace fl {
@@ -94,6 +96,49 @@ std::string clean_log(const std::string &text)
         start = end + 1;
     }
     return out;
+}
+
+std::string take_whole_recording(double now, double seconds, size_t log_bytes, size_t unit_bytes)
+{
+    return recorder_take(now, seconds, log_bytes) + recorder_take(now, seconds, unit_bytes, Lane::Units);
+}
+
+static const char kKeptHead[] = "# FrontLink battle recording, clock ";
+
+std::string recording_to_keep(const std::string &text, double zero)
+{
+    char t[40];
+    snprintf(t, sizeof t, "%.3f\n", zero);
+    return kKeptHead + std::string(t) + text;
+}
+
+std::string recording_kept(const std::string &file, double zero, double now, double max_age)
+{
+    const size_t head = sizeof kKeptHead - 1;
+    size_t at = file.find('\n');
+    if (file.compare(0, head, kKeptHead) || at == std::string::npos) return "";
+    const double shift = strtod(file.c_str() + head, nullptr) - zero;
+    std::string out;
+    out.reserve(file.size());
+    double newest = -1e18;
+    for (at++; at < file.size();) {
+        size_t end = file.find('\n', at);
+        if (end == std::string::npos) end = file.size();
+        const char *line = file.c_str() + at;
+        char *rest = nullptr;
+        const double t = strtod(line, &rest);
+        // (a line without a time belongs to the one before)
+        if (rest > line && *rest == ' ' && rest < file.c_str() + end) {
+            char b[40];
+            snprintf(b, sizeof b, "%10.3f", t + shift);
+            out += b;
+            out.append(rest, (size_t)(file.c_str() + end - rest));
+            if (t + shift > newest) newest = t + shift;
+        } else out.append(line, end - at);
+        out += '\n';
+        at = end + 1;
+    }
+    return now - newest <= max_age && newest <= now + 60 ? out : std::string();
 }
 
 std::string json_text(const std::string &s)
