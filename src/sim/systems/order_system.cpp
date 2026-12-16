@@ -2,6 +2,8 @@
 #include "../session.h"
 #include "../../core/log.h"
 #include <cmath>
+#include <cstdio>
+#include <set>
 
 namespace fl {
 
@@ -211,7 +213,19 @@ void OrderSystem::handle(Session &s, int from, Order &o)
     r.units_refused = (u16)(o.units.size() > out.units_done ? o.units.size() - out.units_done : 0);
     stats_.carried_out++;
     s.send_msg(from, CH_EVENTS, MSG_ORDER_RESULT, r);
-    FL_DEBUG("orders: %s from player %d carried out for %u units (serial %u)", order_kind_name(o.kind), from, out.units_done, o.serial);
+    // (which squads: to tell, in a report, a man who left his gun by order from one who left it by himself)
+    std::set<u32> squads;
+    for (EntityKey k : allowed) squads.insert(key_id(k) & ~31u);
+    std::string list;
+    u32 n = 0;
+    for (u32 id : squads) {
+        if (n++ == 12) { list += " ..."; break; }
+        char t[16];
+        sprintf_s(t, " %x", id);
+        list += t;
+    }
+    FL_INFO("orders: %s%s%s from player %d carried out for %u units (serial %u), squads%s", order_kind_name(o.kind), o.kind == OrderKind::Issue ? " " : "",
+            o.kind == OrderKind::Issue ? issue_kind_name(o.issue.kind()) : "", from, out.units_done, o.serial, list.c_str());
 }
 
 }  // namespace fl

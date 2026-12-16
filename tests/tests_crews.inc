@@ -33,6 +33,35 @@ static void test_commander_mode()
     CHECK(!commander_leads(CommanderMode::OwnSide, 0, 0) && !commander_leads(CommanderMode::Off, kSideGermans, kSideGermans));
 }
 
+static void test_crews_hold()
+{
+    printf("gun crews: in versus they stay at their guns under heavy fire; as the game has it everywhere else\n");
+    Authority a;
+    a.role = Role::Offline;
+    a.versus = true;
+    CHECK(!crews_hold(a, CommanderMode::Off, true));
+    for (Role r : { Role::Host, Role::Client }) {                  // both games alike, with computer-led allies too
+        a.role = r;
+        a.versus = true;
+        CHECK(crews_hold(a, CommanderMode::Off, true) && crews_hold(a, CommanderMode::OwnSide, true));
+        CHECK(!crews_hold(a, CommanderMode::Off, false) && !crews_hold(a, CommanderMode::Engine, true));
+        a.versus = false;
+        CHECK(!crews_hold(a, CommanderMode::Off, true));
+    }
+    // the game's rule: he runs above 1.4, goes on until below 0.7, and lies down (stays suppressed) from 1.0
+    float fire = 1.2f;
+    u8 runs = 0;
+    CHECK(!keep_at_gun(fire, runs) && fire == 1.2f);               // under fire, but he stays by himself: nothing changed
+    fire = 1.4f;
+    CHECK(!keep_at_gun(fire, runs));
+    fire = 1.5f;
+    CHECK(keep_at_gun(fire, runs) && fire < 1.4f && fire > 1.0f && !runs);
+    CHECK(!keep_at_gun(fire, runs));                               // once is enough until the next shell
+    fire = 0.9f;
+    runs = 1;                                                      // already running (the rule came on later): he comes back
+    CHECK(keep_at_gun(fire, runs) && !runs && fire == 0.9f);
+}
+
 // A game's descriptions as the builds of late 2026 have them: a name and a few numbers, and around them values of this run
 // alone (two random ones, and the description's own number).
 static std::vector<DescWords> words_of_game(const DescGame &g, u32 seed)

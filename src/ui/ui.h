@@ -214,7 +214,7 @@ private:
     float panel_[4] = {}, truce_[4] = {};
     std::vector<SteamHost> shown_hosts_;
     LobbyMode host_mode_ = LobbyMode::Skirmish;
-    bool host_versus_ = false;
+    bool host_versus_ = false, hosting_seen_ = false, lobby_versus_ = false;
     std::string tip_;                // the tooltip of what the mouse is on, drawn last
     bool last_hot_ = false;          // the last value box drawn has the mouse
 };

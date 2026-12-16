@@ -316,6 +316,22 @@ static void test_overlay_ui()
     d.v.sk_hour.clear();
     d.idle();
     CHECK(!d.last.find("Battle size"));
+    {   // a host who leaves his versus lobby and hosts again hosts versus again
+        UiDriver h;
+        h.v.role = UiView::Host;
+        h.v.connected = h.v.versus = true;
+        h.idle();
+        CHECK(h.ui.host_versus());
+        h.v.versus = false;                             // changed in the lobby
+        h.idle();
+        CHECK(!h.ui.host_versus());
+        h.v.versus = true;
+        h.idle();
+        h.v.role = UiView::None;                        // left
+        h.v.connected = h.v.versus = false;
+        h.idle();
+        CHECK(h.ui.host_versus());
+    }
     {   // the player's lobby: his side, clicked through
         UiDriver p;
         p.v.role = UiView::Client;

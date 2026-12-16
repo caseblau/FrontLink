@@ -69,7 +69,9 @@ std::string option_label(const SkirmishChoice &c, SkirmishOption o)
 {
     switch (o) {
     case SkirmishOption::Side: if (c.own_side) return side_name(c.own_side); break;
-    case SkirmishOption::Size: if (c.size >= 0 && c.size <= 3) return std::to_string(c.size + 1) + " of 4"; break;
+    case SkirmishOption::Size:                 // (the squads the Skirmish screen lets a side pick: the game's own table)
+        if (c.size >= 0 && c.size <= 3) return std::to_string(c.size + 1) + " of 4: " + std::to_string(6 + 4 * c.size) + " squads";
+        break;
     case SkirmishOption::Hour:
         if (c.hour >= 0 && c.hour <= 23) {
             char t[16];

@@ -289,6 +289,7 @@ void Ui::run(Action a, u64 arg, const UiView &v, IUiActions &act, double now)
         if (port < 1 || port > 65535) { message_ = "The port is a number from 1 to 65535."; break; }
         act.host(host_mode_, (u16)port, fields_[Password]);
         if (host_versus_ != (host_mode_ == LobbyMode::Operation)) act.set_versus(host_versus_);
+        hosting_seen_ = false;
         screen_ = Lobby;
         lobby_at_ = now;
         focus_ = NoField;
@@ -534,6 +535,12 @@ void Ui::tip(IDraw &d, float W, float H, const std::string &s)
 void Ui::render(IDraw &d, float W, float H, const UiView &v, double now)
 {
     s_ = H / 1080.0f;
+    // a host who leaves his lobby and hosts again finds the sides as they were in it
+    if (v.role == UiView::Host && v.connected) {
+        if (!hosting_seen_ || v.versus != lobby_versus_) host_versus_ = v.versus;
+        hosting_seen_ = true;
+        lobby_versus_ = v.versus;
+    }
     panel_hot_ = entry_hot_ = truce_hot_ = banner_hot_ = false;
     tip_.clear();
     if (!v.battle_program && v.on_main_menu && screen_ == None) draw_entry(d, W, H);
@@ -720,7 +727,7 @@ void Ui::draw_lobby(IDraw &d, float W, float H, const UiView &v, double now)
         if (last_hot_) tip_ = "Click to choose your side: as on the game's Skirmish screen, the Germans or the Soviets";
         cell(d, t, 2, "Battle size");
         value(d, t, 2, v.sk_size, NextOption, 1);
-        if (last_hot_) tip_ = "Click to choose the battle size: as on the game's Skirmish screen, or 1 to 4";
+        if (last_hot_) tip_ = "Click to choose the battle size: as on the game's Skirmish screen, or for 6, 10, 14 or 18 squads";
         t.y += row;
         group(d, t, "");
         cell(d, t, 1, "Hour");

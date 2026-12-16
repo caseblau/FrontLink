@@ -2,6 +2,7 @@
 #include "../session.h"
 #include "../../core/log.h"
 #include <algorithm>
+#include <cstdio>
 
 namespace fl {
 
@@ -18,6 +19,7 @@ void SeatSystem::on_phase(Session &s, Phase p)
 {
     Phase was = phase_;
     phase_ = p;
+    seen_.clear();
     deployed_.clear();
     keep_until_ = -1;
     if (!s.is_host() || !access_ || was != Phase::Deployment || p == Phase::Deployment) return;
@@ -46,12 +48,28 @@ void SeatSystem::net_tick(Session &s, double now)
         std::vector<UnitInfo> units;
         w->list_units(units);
         std::map<int, SeatsMsg> out;
+        std::string moves;
+        u32 moved = 0;
         for (const UnitInfo &u : units) {
             if (key_kind(u.key) != ENTITY_SOLDIER) continue;
             int owner = auth.owner_of(u.key);
             if (s.is_client() && owner != auth.local_slot) continue;      // a joining game sends only its own
             Seat seat;
             if (!access_->read(u.key, seat) || seat.station >= (int)kMaxStations) continue;
+            if (s.is_host() && phase_ == Phase::Battle) {
+                auto was = seen_.emplace(u.key, seat);
+                if (!was.second && was.first->second != seat) {
+                    const Seat old = was.first->second;
+                    was.first->second = seat;
+                    if (moved++ < 8) {
+                        char t[96];
+                        sprintf_s(t, "%s%x (player %d) %s %x", moved > 1 ? ", " : "", key_id(u.key), auth.commander_of(u.key),
+                                  !seat.vehicle ? "out of" : old.vehicle == seat.vehicle ? "to another place in" : "into",
+                                  key_id(seat.vehicle ? seat.vehicle : old.vehicle));
+                        moves += t;
+                    }
+                }
+            }
             for (int slot : s.remote_slots()) {
                 if (slot == owner) continue;                               // never a player's own soldiers back to him
                 auto &sent = sent_[slot];
@@ -60,6 +78,7 @@ void SeatSystem::net_tick(Session &s, double now)
                 out[slot].entries.push_back({ u.key, seat });
             }
         }
+        if (moved) FL_INFO("seats: %u soldiers changed places: %s%s", moved, moves.c_str(), moved > 8 ? " ..." : "");
         for (auto &kv : out)
             for (size_t at = 0; at < kv.second.entries.size(); at += 1024) {
                 SeatsMsg m;

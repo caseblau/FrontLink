@@ -584,6 +584,7 @@ void Runtime::install_battle_hooks()
     sight_->update();
     session_->system<SightSystem>()->set_access(sight_.get());
     commander_.reset(new EngineCommander(db_, *world_, hooks_));
+    commander_->hold_crews = cfg_.get_bool("session", "crews_hold", true);
     commander_->install();
     endgame_.reset(new EngineEndgame(db_, *world_, hooks_));
     endgame_->bind(session_->system<EndgameSystem>());
@@ -693,7 +694,12 @@ std::string Runtime::on_program_start(const char *cl)
         BattleFile set;
         u32 want = lobby_->side_wish();
         bool versus = lobby_->state().versus;
-        if (set.parse(desc) && turn_for_side(versus, set.user_side, set.enemy_side, want)) {
+        const u32 picked = lobby_->state().mode == LobbyMode::Skirmish ? skirmish_.own_side : 0;     // YOUR SIDE in the lobby
+        const bool turn = set.parse(desc) && turn_for_side(versus, set.user_side, set.enemy_side, want);
+        if (turn && picked) {
+            FL_INFO("lobby: %s asked to play %s - the host picked its side in the lobby, so the battle stays as set up",
+                    session_->player_name(lobby_->side_asker()).c_str(), side_title(want));
+        } else if (turn) {
             std::vector<u8> turned = desc;
             if (BattleFile::mirror(turned) && write_file(std::string(root_) + "\\" + items[0], turned)) {
                 desc.swap(turned);
@@ -1210,8 +1216,9 @@ void Runtime::build_view(double now)
             } else if (lobby_->side_asker() != kNoSlot) {
                 u32 want = lobby_->side_wish();
                 v.side_note = s.player_name(lobby_->side_asker()) + " asks to play " + side_title(want) +
-                              (ls.versus ? ": you play the other side" : ": everyone plays it") +
-                              " (your battle is turned round as it starts, if need be)";
+                              (ls.mode == LobbyMode::Skirmish && skirmish_.own_side ? std::string(" - you picked your side, so yours counts")
+                               : std::string(ls.versus ? ": you play the other side" : ": everyone plays it") +
+                                     " (your battle is turned round as it starts, if need be)");
             }
         }
         if (!lobby_->error().empty()) v.error = lobby_->error();

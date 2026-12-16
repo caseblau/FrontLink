@@ -524,7 +524,7 @@ static void test_skirmish_choice()
     next_option(c, SkirmishOption::Side);
     CHECK(c.own_side == 0);                                           // round again
     for (int i = 0; i < 4; i++) next_option(c, SkirmishOption::Size);
-    CHECK(c.size == 3 && option_label(c, SkirmishOption::Size) == "4 of 4");
+    CHECK(c.size == 3 && option_label(c, SkirmishOption::Size) == "4 of 4: 18 squads");
     next_option(c, SkirmishOption::Size);
     CHECK(c.size == -1);
     next_option(c, SkirmishOption::Hour);

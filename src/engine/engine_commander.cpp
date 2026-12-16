@@ -4,6 +4,9 @@
 #include "../net/endpoint.h"
 #include "../sim/session.h"
 #include <atomic>
+#include <mutex>
+#include <set>
+#include <unordered_map>
 
 namespace fl {
 
@@ -24,6 +27,11 @@ struct Globals {
     std::atomic<u8> mode{ (u8)CommanderMode::Engine };
     std::atomic<u32> own_side{ 0 }, crews_left_alone{ 0 };
     size_t crew_squads = 0, crew_count = 0, crew_size = 0, crew_side = 0, crew_timer = 0;
+    StepFn soldier_ai = nullptr;
+    std::atomic<bool> hold{ false };
+    size_t man_vehicle = 0, man_suppression = 0, man_running = 0;
+    std::mutex held_lock;
+    std::unordered_map<const void *, const void *> held;       // since the last report: the man -> his gun
 };
 Globals g;
 }  // namespace
@@ -72,6 +80,19 @@ static void crew_watch_hook(char *divisions, float dt)
     g.crew_watch(divisions, dt);
 }
 
+// (man, dt): only called for one who is on foot or serves a gun in the open
+static void soldier_ai_hook(char *man, float dt)
+{
+    if (g.hold.load(std::memory_order_relaxed)) {
+        const void *gun = *(void **)(man + g.man_vehicle);
+        if (gun && keep_at_gun(*(float *)(man + g.man_suppression), *(u8 *)(man + g.man_running))) {
+            std::lock_guard<std::mutex> lock(g.held_lock);
+            if (g.held.size() < 4096) g.held[man] = gun;
+        }
+    }
+    g.soldier_ai(man, dt);
+}
+
 // ---------------------------------------------------------------- setup
 static size_t opt_field(const GameDb &db, const char *name) { return db.has_field(name) ? db.field(name) : 0; }
 
@@ -80,9 +101,14 @@ EngineCommander::EngineCommander(const GameDb &db, EngineWorld &world, HookManag
     g.mode = (u8)CommanderMode::Engine;
     g.own_side = 0;
     g.crews_left_alone = 0;
+    g.hold = false;
 }
 
-EngineCommander::~EngineCommander() { g.mode = (u8)CommanderMode::Engine; }
+EngineCommander::~EngineCommander()
+{
+    g.mode = (u8)CommanderMode::Engine;
+    g.hold = false;
+}
 
 void EngineCommander::install()
 {
@@ -112,6 +138,13 @@ void EngineCommander::install()
         FL_WARN("commander: not known in this build - in versus the computer goes on giving orders to the other player's units");
     else if (!crews)
         FL_INFO("commander: the crews' own return to their guns is not mapped in this build - after a minute away they go back by themselves");
+    g.man_vehicle = opt_field(db_, "human.vehicle");
+    g.man_suppression = opt_field(db_, "human.suppression");
+    g.man_running = opt_field(db_, "human.runs_from_gun");
+    CodeSite ai = db_.code("soldier_ai");
+    if (ai.address && g.man_vehicle && g.man_suppression && g.man_running)
+        crews_ok_ = Feature("crews stay at their guns", hooks_).detour("soldier_ai", ai, (void *)soldier_ai_hook, (void **)&g.soldier_ai).commit();
+    if (!crews_ok_) FL_INFO("gun crews: not mapped in this build - under heavy fire they run from their guns, as the game has it");
 }
 
 // Computer-led formations on this player's side.
@@ -130,9 +163,34 @@ u32 EngineCommander::own_groups()
     return mine;
 }
 
+// Which crews stayed where the game would have had them run.
+void EngineCommander::report_crews()
+{
+    std::unordered_map<const void *, const void *> held;
+    {
+        std::lock_guard<std::mutex> lock(g.held_lock);
+        held.swap(g.held);
+    }
+    if (held.empty()) return;
+    std::set<u32> guns;
+    for (auto &kv : held) {
+        EntityKey k;
+        if (world_.key_of(kv.second, k)) guns.insert(key_id(k));
+    }
+    std::string list;
+    u32 n = 0;
+    for (u32 id : guns) {
+        if (n++ == 8) { list += " ..."; break; }
+        char t[16];
+        sprintf_s(t, " %x", id);
+        list += t;
+    }
+    FL_INFO("gun crews: %zu men stayed at %zu guns under heavy fire (the game would have had them run):%s", held.size(), guns.size(), list.c_str());
+}
+
 void EngineCommander::update(Session &s, double now)
 {
-    if (!step_ok_ && !groups_ok_) return;
+    if (!step_ok_ && !groups_ok_ && !crews_ok_) return;
     if (now < next_) return;
     next_ = now + 0.5;
     size_t players = 1;
@@ -149,8 +207,15 @@ void EngineCommander::update(Session &s, double now)
         said_ = true;
         g.mode = (u8)want;
     }
+    const bool hold = crews_ok_ && crews_hold(s.authority(), want, hold_crews);
+    if (hold != g.hold.load(std::memory_order_relaxed)) {
+        g.hold = hold;
+        if (hold && !said_hold_) FL_INFO("gun crews: they stay at their guns under fire; only their player's orders, wounds or a lost gun take them off");
+        said_hold_ = said_hold_ || hold;
+    }
     if (now < next_report_) return;
     next_report_ = now + 10;
+    report_crews();
     const u32 squads = g.crews_left_alone;
     if (squads != reported_squads_)
         FL_INFO("commander: %u squads of the other side keep their player's orders when away from their gun or vehicle (%u allied formations led here)",

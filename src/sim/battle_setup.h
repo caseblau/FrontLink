@@ -43,7 +43,7 @@ struct SkirmishChoice {
 };
 enum class SkirmishOption { Side = 0, Size = 1, Hour = 2 };
 void next_option(SkirmishChoice &c, SkirmishOption o);           // a click: the next value, round to "as on the screen"
-std::string option_label(const SkirmishChoice &c, SkirmishOption o);   // "Germans", "3 of 4", "06:00", "As on the screen"
+std::string option_label(const SkirmishChoice &c, SkirmishOption o);   // "Germans", "3 of 4: 14 squads", "06:00", "As on the screen"
 // into the profile's setup; false (nothing changed) when it is not one. what: what was set, for the log
 bool apply_choice(std::vector<u8> &ccombat, const SkirmishChoice &c, std::string *what = nullptr);
 // [skirmish] side / size / hour as saved, and back

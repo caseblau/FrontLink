@@ -4033,6 +4033,7 @@ int main()
     test_numbers_late();
     test_number_words();
     test_commander_mode();
+    test_crews_hold();
     test_rate_recovers();
     test_ceasefire();
     test_soak();

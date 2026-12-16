@@ -383,6 +383,15 @@ Second part of this round:
     - To check in the next game's logs: `commander: the computer commander is off`, no `orders: 10 s: the game itself gave`
       line on the host, `numbers: by their contents ... recognised` in the thousands, few refused shots and hits, both sides'
       force at the end.
+35. **Written 2026-12-16, not tried in the game yet: gun crews running off, and the lobby (from the first 0.5.6 battle).**
+    - That battle's log had the above in order: 126 shots and 4,526 hits, none refused, no order from the computer.
+    - Gun crews still ran off. It's the game's own rule for a crew under heavy fire; in versus they now stay (ARCHITECTURE, "The
+      AI commander and the gun crews"). It changes the game's balance a little: a shelled crew lies at its gun, not away from it.
+    - Hosting again after leaving the lobby went back to co-op. Now the sides stay as they were in the lobby.
+    - A player's side request turned the battle round although the host had picked his side in the lobby. The host's counts now.
+    - BATTLE SIZE says how many squads a size allows (6, 10, 14, 18: the game's own table).
+    - To check in the next game's logs: `gun crews: they stay at their guns`, then `gun crews: N men stayed at M guns` while
+      guns are shelled. If a crew runs off anyway, `seats: ... changed places` and the squads of `orders:` say who and when.
 
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in

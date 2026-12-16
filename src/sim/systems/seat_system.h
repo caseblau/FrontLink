@@ -58,6 +58,7 @@ private:
 
     ISeats *access_ = nullptr;
     std::map<int, std::unordered_map<EntityKey, Seat>> sent_;      // per player: what he was last sent
+    std::unordered_map<EntityKey, Seat> seen_;                     // host, the battle: to log who leaves or takes a seat
     std::unordered_map<EntityKey, Want> want_;
     std::unordered_map<EntityKey, Attempt> attempts_;
     std::vector<EntityKey> watch_;
