@@ -384,13 +384,12 @@ Second part of this round:
       force at the end.
 35. **Written 2026-12-16, not tried in the game yet: gun crews running off, and the lobby (from the first 0.5.6 battle).**
     - That battle's log had the above in order: 126 shots and 4,526 hits, none refused, no order from the computer.
-    - Gun crews still ran off. It's the game's own rule for a crew under heavy fire; in versus they now stay (ARCHITECTURE, "The
-      AI commander and the gun crews"). It changes the game's balance a little: a shelled crew lies at its gun, not away from it.
+    - Gun crews still ran off. A rule was written that kept a shelled crew at its gun. **Removed after 0.5.7** (item 38): it
+      changed a rule of the stock game, and it was not the cause.
     - Hosting again after leaving the lobby went back to co-op. Now the sides stay as they were in the lobby.
     - A player's side request turned the battle round although the host had picked his side in the lobby. The host's counts now.
     - BATTLE SIZE says how many squads a size allows (6, 10, 14, 18: the game's own table).
-    - To check in the next game's logs: `gun crews: they stay at their guns`, then `gun crews: N men stayed at M guns` while
-      guns are shelled. If a crew runs off anyway, `seats: ... changed places` and the squads of `orders:` say who and when.
+    - If a crew runs off, `seats: ... changed places` and the squads of `orders:` say who and when.
 36. **Written 2026-12-16, not tried in the game yet: the joining player picks his own squads in a skirmish** (reported: his
     battle group was random). The game draws the other side's squads itself as the battle starts ("AI list" in
     `out\ccombat.log`); FrontLink left that alone.
@@ -420,12 +419,56 @@ Second part of this round:
       `commander: its deployment was kept off N parts`, and no `the game itself gave another player's units` line. In a report:
       `ai_maneuver` and `trips` of the guns that are named - both must stay 0 unless their player switched them on.
     - The rule that held crews near their guns (written the same day) is out again: it fought the result, not the cause.
-    - The rule of item 35 (crews stay under heavy fire) is still in: it changes a rule the stock game has too. `crews_hold = 0`
-      gives the game's rule back; whether to drop it is the players' call after a battle with this fix.
+    - The rule of item 35 (crews stay under heavy fire) went out in 0.5.7 by mistake and is removed after it (2026-12-17, the
+      player: "the gun crews stuff is just breaking the game"). It changed a rule the stock game has too. `crews_hold` is gone
+      from frontlink.ini; a line left in an installed one does nothing.
     - A player's picks were dropped when the host changed date or size afterwards, and his screen's list cleared. Kept now.
     - A skirmish is never turned round for a player's side (reported: the host picked Soviets, got Germans and random troops).
     - The lobby's side, size and hour counted only the first time the Skirmish screen was opened in a run.
     - A closed session left the picker half open.
+39. **Every report the players sent, and where it stands (list made 2026-12-17; none of the fixes is confirmed in a game).**
+    - 0.5.4, "the player cant click anything on the operational map": item 33, in 0.5.5. Not tried since.
+    - 0.5.4, "when player klicks undo changes the AI takes over temporary": item 34, in 0.5.6. No operation turn played since.
+    - 0.5.4, "the crew of the guns just move for no reason": item 34, in 0.5.6. Reported again on 0.5.6, so not enough.
+    - 0.5.4, "when clicking ceasefire my unit that attacked got rauted and the battlegroup is gone": the result's count, item
+      34, in 0.5.6. The lost battle group was put down to the operation's own rule from reading, and nothing was changed.
+    - 0.5.6, "in the lobby the battle size is numbered from 1 to 4": item 35, in 0.5.7.
+    - 0.5.6, "As host i picked soviets but it turned me to germans and randomized my troops...": items 36 and 38, in 0.5.7.
+    - 0.5.6, "the gun crews on the player side just run abandoned the guns...": item 38, in 0.5.7. Not proven to be every case.
+    - 0.5.6, "the problem with sync, the units are not there where host has them" (report 194953_2): item 40, written
+      2026-12-17, not compiled, not released. The joining game's own check found one unit off: it passed over every man with
+      a seat.
+    - **Open, not understood:** 0.5.6, "the game has finished, " (report 195035_3). The text is cut off; the player has not been
+      asked what happened.
+    - Two reports had no text (A Ghost on 0.5.4, case blau on 0.5.6).
+40. **Written 2026-12-17, not compiled, not tried in the game: a gun's crew stands where the host has it.** The report's logs
+    name no single unit, so the cause was looked for in what the two games cannot agree on. Found: a man with a seat was never
+    placed from the network and never compared. That is right for a man inside a vehicle and wrong for a gun's crew, whom the
+    game steps like men on foot (ARCHITECTURE, "What every unit did"). Each game walked those men about on its own - which is
+    also what "they run from the gun and it still counts as crewed" looks like in one game and not in the other.
+    - In the battle their places are the host's now. Switch: `[session] crew_places`. Not in deployment or the initial orders.
+    - **Not proven** that this is what the players saw. To check in the next battle: the log line `world: N soldiers have a
+      seat at an open place`, `drift:` lines that name crew men, and both screens side by side on one gun's crew.
+    - The joining game's log line `647 kept from leaving a vehicle they ride there`: read from the game's code 2026-12-17 (an
+      earlier note here guessed, and was wrong). A seated man's update asks his vehicle every step whether he must get out
+      (adv_physic 0x7bf73-0x7c022, the vehicle's routine 0x10d830; the values it looks at are the ones offsets/gtmf.ini calls
+      "gets out in the danger"). The manual has the rule: riders get out on a direct threat (3.2.1, fast move). Each game judges
+      the danger itself. The number counts the steps in which the joining game said "out" for a man the host's game still had
+      seated, and the mod wiped it. It is about men who ride, on the joining PC only; it is not the gun crews.
+    - **What the crew report itself says, against the manual (2026-12-17).** The host's note at 19:47: "the infantry squads got
+      ordered to move but the gun run away for no reason". The logs of that battle: the joining player gave one order in the
+      battle, a move for 54 units at 193 s, and the note was written 90 s later. The manual, 3.2.9 and Table 3.6: with AI
+      maneuver on, a heavy weapon's crew "leaves the weapon to look for its commander when the link is lost"; with it off the
+      crew does not leave its position. The host's log at 73 s has the host's game giving the joining player's units two orders
+      from inside the commander's deployment, the routine that switches AI maneuver on (item 38). So: his infantry and their
+      commanders walked off as ordered, the crews left behind lost the link, and with AI maneuver switched on by the host's game
+      they went after their commander. The gun stays and the men keep their seats. That is the fault 0.5.7 stops. **Not proven**:
+      that AI maneuver was on for those very crews - 0.5.6 did not record a unit's settings; 0.5.7 does (`ai_maneuver`).
+    - Heavy weapons in the manual are guns, heavy machine guns and mortars alike (crews, crates, the same rules): the joining
+      side's MG-34, grenade launchers and 2.8 cm s.PzB.41 are "guns" here as much as the host's two ZIS-3.
+    - **The manual**: `docs\support\gtmf_manual (eng).pdf` in the game's folder (version 2026.11.11). Read it before saying what
+      the game does: 3.2.1 orders, 3.2.2 what units do by themselves (Table 3.6, AI control), 3.2.3 leaving vehicles and heavy
+      weapons, 3.2.9 crates.
 
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in

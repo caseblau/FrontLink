@@ -26,6 +26,7 @@ public:
     void list_units(std::vector<UnitInfo> &out) override;
     bool read_transform(EntityKey key, Transform &out) override;
     bool write_transform(EntityKey key, const Transform &t) override;
+    void set_crews_by_place(bool on) override { crews_by_place_ = on; }
     bool place_unit(EntityKey key, const Transform &t) override;
     bool rides(EntityKey key) override;
     void turn_running_gear(EntityKey key, float dt) override;
@@ -84,7 +85,9 @@ public:
 
 private:
     engine::Object **objects(u32 &count) const;
+    bool has_seat(const char *soldier) const;
     bool seated(const char *soldier) const;
+    void check_own_step();
     float wheel_ground_speed(const char *wheel) const;
     void turn_wheel(char *wheel, float speed, float dt) const;
 
@@ -96,7 +99,8 @@ private:
     int slot_desc_id_ = -1, slot_desc_ptr_ = -1;
     size_t off_desc_rows_ = 0, off_desc_count_ = 0, off_ammo_code_ = 0;
     size_t off_life_ = 0, off_parts_ = 0, off_parts_count_ = 0, off_places_ = 0, off_places_count_ = 0;
-    size_t off_vehicle_ = 0, off_station_ = 0, off_steer_ = 0;
+    size_t off_vehicle_ = 0, off_station_ = 0, off_steer_ = 0, off_own_step_ = 0;
+    bool own_step_ok_ = false, crews_by_place_ = false;    // (seat_places: the byte fits this battle; the battle is on)
     // wheels and tracks (all or none: gear_)
     size_t off_wheels_ = 0, wheel_size_ = 0, wheel_links_ = 0, wheel_ground_ = 0, wheel_gone_ = 0;
     size_t off_tracks_ = 0, track_size_ = 0, track_wheels_ = 0, track_thrown_ = 0, track_run_ = 0, track_total_ = 0;

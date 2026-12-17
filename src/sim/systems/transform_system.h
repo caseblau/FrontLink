@@ -74,6 +74,9 @@ public:
     // is kept".)
     double keep_deploy_seconds = 8.0;
     bool hold_back_unseen = true;         // versus: see shown_to
+    // The battle: a man with a seat at an open place (a gun's crew) goes by the place his deciding game has him at, as a man
+    // on foot does (world.h, seat_places). Off, and always in deployment and the initial orders: each game moves him itself.
+    bool crews_by_place = true;
     float keep_deploy_distance = 2.0f;    // metres; or turned more than ~6 degrees
     float carry_distance = 1.0f;          // metres: a vehicle put further than this in one step takes its wheels along
     int keep_deploy_tries = 3;            // a unit moved again and again here is left where it is

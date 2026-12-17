@@ -343,16 +343,13 @@ for 60 s, a crew its own player does not lead has its orders cancelled and walks
 player's crews. That time is kept at zero for the other side's squads, so they are treated as a player's. Known only in
 `public_beta-26834468` so far.
 
-The third is a rule of the game, for both sides, that FrontLink changes in versus. A soldier who serves a gun on foot runs from
-it when fire has suppressed him past 1.4 (of 1.5). The game's trace calls it "runs from the enemy", and it's the movement mode
-"panic". He comes back below 0.7. His player has no say in it, and he keeps his seat, so the seats' log never showed it.
-`code.soldier_ai` is where a soldier decides what he does next. Just before it, a crew member's suppression is held at 1.39 and
-his running mark is cleared (`keep_at_gun`), so he lies down at the gun, as the game has him do from 1.0. This goes for both
-players' crews in both games, and the host's game decides. `[session] crews_hold = 0` gives the game's rule back. Co-op has it
-always. Orders, wounds, a broken or burning gun and getting out of vehicles are unchanged. The log says `gun crews: N men stayed
-at their guns under heavy fire: M guns: ...`. Known only in `public_beta-26834468`.
+The third was a rule of the game that FrontLink changed in versus, and it is out again (2026-12-17). A soldier who serves a gun
+on foot runs from it when fire has suppressed him past 1.4 (of 1.5) and comes back below 0.7: the game's trace calls it "runs
+from the enemy". 0.5.7 kept him at the gun (`[session] crews_hold`). That is the game's own rule, the same in a stock game, and
+the players want the game's rules left alone: the mod only has to stop what a battle with two players does differently.
+`code.soldier_ai` is still hooked, but only watched: the unit log notes the moment a crew member's mode changes.
 
-The fourth is the commander's own deployment, and it is the one that was missing. When deployment ends the commander places
+The fourth is the commander's own deployment, and it is the one that was missing (0.5.7). When deployment ends the commander places
 every formation of its side (`code.aicol_deploy`, once for each part of a formation; not from its step, so switching the step
 off did not stop it). It orders some squads to conceal and switches two unit settings on for the units of many squads, picked
 by chance by the squad's class: "AI control" and "AI maneuver". A player has both for his own units, and they are off unless he
@@ -400,9 +397,21 @@ for them. Who is such a man is `CrewSeats`: one that routine ran for in the last
 `x2fda` 0 is the other.) Where FrontLink itself held him at the gun in that step, the line says so, with his suppression and
 flight as they were before. Their lines have the mode, the distance from their place (`place`), where they are going (`to_x`, `to_z`: every mode has
 a point of its own, and the game copies the one of the mode) and the values the mode is chosen by. Both games note their own.
-That matters for these men: **a joining game is never told where the men at guns stand**. `EngineWorld::write_transform` leaves
-out everybody with a seat, a loaded state keeps the place it found, and the drift check passes over them. So each game moves
-them by itself, and they can stand in different places in the two without a line about it.
+That mattered for these men: **up to 0.5.7 a joining game was never shown where the men at guns stand**. Their places were sent
+like everyone's, but `EngineWorld::write_transform` refused everybody with a seat, a loaded state keeps the place it found, and the
+drift check passed over them. So each game moved them by itself, and they could stand in different places in the two without a line
+about it (reported 2026-12-16: "the units are not there where host has them"; the joining game's own check saw one unit off).
+
+A man with a seat is one of two things (`game/world.h`, `seat_places`). Inside a vehicle the game does not step him: adv_physic's
+step of a soldier (0x7d5f0 in 26834468) leaves at once when his byte `human.own_step` is 0, his seat places him, and his own place
+is parked off the map. At an open place - a gun's crew, the seat's flag 4 - the byte is 1 and the game steps him like a man on
+foot: `code.soldier_ai`, then his movement. Now only the first kind is left to his seat. In the battle a gun's crew is written
+where the deciding game has it, and the drift check counts it. Deployment and the initial orders are as before (the two games
+do not agree there on who sits where, and MiusPlayer's crash came from writing such men). A place off the map is never written
+into a man with a seat. The byte is used only when it reads as it must on the battle's own soldiers (`own_step_fits`: nothing but
+0 and 1, and 1 for nine in ten men on foot); the log says which: `world: N soldiers have a seat at an open place ...` or
+`world: the mark of a man the game steps does not read as it must here`. `[session] crew_places = 0` turns it off.
+Not tried in a game. Not proven that this is what the players saw: the 0.5.6 logs have no place of any one man.
 
 The game's values are the fields listed in `offsets\gtmf.ini`, `[record.man.<build>]`, `.vehicle` and `.squad`: one more is a line
 there, not a new build. A value of 0 is left out of a whole line. Only read. Names with an x are offsets whose meaning is not known yet. Listed for
@@ -635,6 +644,11 @@ What changes from MiusPlayer:
 - **Bounds-checked saves.** A save from the other PC can no longer make the merge read or write past its end.
 - **"Undo changes" goes back to the same turn.** The game takes it from `<operation>.opsave_`, which a reload left as it was -
   another turn's, or the player's own older operation, his side then led by the computer. Both files are written now.
+  Read in `adv_opgame.codelib` of 26834468: `do_og_revert` (0x37530) closes the operation and loads it again in the same
+  program (0x31f10 with its fifth argument set; the loader 0xffaa0 then takes `.opsave_`). The game writes that file in two
+  places only (0x10dbd0): when its own turn machine (0x88000) comes back to phase 0, and at the end of a new operation's
+  start. Loading a save does not write it, and a joining player's game never runs a turn of its own. What his old file
+  held in the 0.5.4 report is not known (that version logged nothing about it). Not tried in a game since 0.5.6.
 - **The tags go back when the turn is done**, not after a fixed 6 s. Done means the save has a new turn, or its turn
   phase has changed. It is checked every 2 s, for at most 90 s.
 - **A battle may start before that.** Its description then has both sides under `USER`: the host's game takes the other

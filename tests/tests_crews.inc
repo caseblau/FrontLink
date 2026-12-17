@@ -38,33 +38,71 @@ static void test_commander_mode()
     CHECK(std::string(issue_kind_name(39)) == "noai_maneuver" && std::string(issue_kind_name(40)) == "?");
 }
 
-static void test_crews_hold()
+// Reported 2026-12-16: "the units are not there where host has them". A man with a seat was never placed from the network,
+// and never compared: right for one inside a vehicle, wrong for a gun's crew, whom the game steps like men on foot.
+static void test_crew_places()
 {
-    printf("gun crews: in versus they stay at their guns under heavy fire; as the game has it everywhere else\n");
-    Authority a;
-    a.role = Role::Offline;
-    a.versus = true;
-    CHECK(!crews_hold(a, CommanderMode::Off, true));
-    for (Role r : { Role::Host, Role::Client }) {                  // both games alike, with computer-led allies too
-        a.role = r;
-        a.versus = true;
-        CHECK(crews_hold(a, CommanderMode::Off, true) && crews_hold(a, CommanderMode::OwnSide, true));
-        CHECK(!crews_hold(a, CommanderMode::Off, false) && !crews_hold(a, CommanderMode::Engine, true));
-        a.versus = false;
-        CHECK(!crews_hold(a, CommanderMode::Off, true));
+    printf("crew places: in the battle a gun's crew stands where the host has it; a man inside a vehicle is his seat's\n");
+    // the rule
+    CHECK(!seat_places(false, 1, true) && !seat_places(false, 0, false));       // on foot: never his seat's
+    CHECK(seat_places(true, 0, true) && seat_places(true, 0, false));           // inside a vehicle: always
+    CHECK(!seat_places(true, 1, true));                                         // a gun's crew in the battle: by place
+    CHECK(seat_places(true, 1, false));                                         // ...not in deployment, or switched off
+    CHECK(seat_places(true, -1, true) && seat_places(true, 7, true));           // the mark not known, or not one: as before
+    CHECK(parked_place({ 20000, 0, 0 }) && parked_place({ 0, 0, -30000 }) && !parked_place({ 14000, 900, -14000 }));
+    CHECK(parked_place({ std::nanf(""), 0, 0 }));
+    // the mark is trusted only where it reads as it must: every man on foot is stepped
+    CHECK(own_step_fits(40, 40, 0) && own_step_fits(40, 37, 0));
+    CHECK(!own_step_fits(40, 20, 0) && !own_step_fits(40, 40, 1) && !own_step_fits(3, 3, 0) && !own_step_fits(0, 0, 0));
+
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.04;
+    Game host = make_game(net, 1, Role::Host, lc, 60, 0);
+    Game c1 = make_game(net, 2, Role::Client, lc, 60, 701);
+    Game c2 = make_game(net, 3, Role::Client, lc, 60, 702);
+    c2.session->system<TransformSystem>()->crews_by_place = false;              // ([session] crew_places = 0)
+    std::vector<Game *> all = { &host, &c1, &c2 };
+    // three soldiers who move in the host's game: a gun's crew member, a rider, and one on foot
+    EntityKey crew = 0, rider = 0, walker = 0;
+    for (auto &u : host.world->units) {
+        const u32 i = key_id(u.first) - 1;
+        if (key_kind(u.first) != ENTITY_SOLDIER || i % 4 == 0) continue;
+        if (!crew) crew = u.first;
+        else if (!rider) rider = u.first;
+        else if (!walker) walker = u.first;
     }
-    // the game's rule: he runs above 1.4, goes on until below 0.7, and lies down (stays suppressed) from 1.0
-    float fire = 1.2f;
-    u8 runs = 0;
-    CHECK(!keep_at_gun(fire, runs) && fire == 1.2f);               // under fire, but he stays by himself: nothing changed
-    fire = 1.4f;
-    CHECK(!keep_at_gun(fire, runs));
-    fire = 1.5f;
-    CHECK(keep_at_gun(fire, runs) && fire < 1.4f && fire > 1.0f && !runs);
-    CHECK(!keep_at_gun(fire, runs));                               // once is enough until the next shell
-    fire = 0.9f;
-    runs = 1;                                                      // already running (the rule came on later): he comes back
-    CHECK(keep_at_gun(fire, runs) && !runs && fire == 0.9f);
+    CHECK(crew && rider && walker);
+    if (!crew || !rider || !walker) return;
+    for (Game *g : { &c1, &c2 }) {
+        g->world->open_crew.insert(crew);
+        g->world->inside.insert(rider);
+    }
+    host.session->set_phase(Phase::InitialOrders);
+    run(all, 3);
+    const Vec3 crew_before = c1.world->units[crew].pos, rider_before = c1.world->units[rider].pos;
+    CHECK(!c1.world->crews_by_place && !host.world->crews_by_place);            // not before the battle
+    run(all, 3);
+    CHECK((c1.world->units[crew].pos - crew_before).length() == 0);             // his own game moves him (here: not at all)
+    host.session->set_phase(Phase::Battle);
+    run(all, 8);
+    CHECK(c1.world->crews_by_place && host.world->crews_by_place && !c2.world->crews_by_place);
+    const double shown = c1.session->system<TransformSystem>()->shown_time();
+    const float crew_off = (c1.world->units[crew].pos - MockWorld::at(crew, shown).pos).length();
+    const float walker_off = (c1.world->units[walker].pos - MockWorld::at(walker, shown).pos).length();
+    printf("  in the battle: the crew member is %.2f m from the host's place, a man on foot %.2f m; the rider was not moved\n",
+           crew_off, walker_off);
+    CHECK(crew_off < 1.0f && walker_off < 1.0f);                                // where the host has him, like the man on foot
+    CHECK((c1.world->units[rider].pos - rider_before).length() == 0);          // the rider is his seat's
+    CHECK((c2.world->units[crew].pos - crew_before).length() == 0);            // switched off: as up to 0.5.7
+    CHECK((crew_before - MockWorld::at(crew, shown).pos).length() > 2.0f);      // (and the host's man has walked on)
+    // a place off the map (he rides in the host's game, and has an open place here) is never written
+    Transform far_off = c1.world->units[crew];
+    const Vec3 crew_now = far_off.pos;
+    far_off.pos = { 50000, 0, 50000 };
+    CHECK(!c1.world->write_transform(crew, far_off) && (c1.world->units[crew].pos - crew_now).length() == 0);
+    CHECK(c1.world->write_transform(walker, far_off));                          // (a man on foot: as it always was)
 }
 
 // A game's descriptions as the builds of late 2026 have them: a name and a few numbers, and around them values of this run

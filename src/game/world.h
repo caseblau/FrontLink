@@ -17,6 +17,29 @@ struct UnitInfo {
     bool seated = false;      // a soldier riding in a vehicle: moves with it, has no transform of its own to send
 };
 
+// A soldier with a seat is one of two things. Inside a vehicle the game does not step him at all: his seat places him and
+// his own place is parked far off the map. At an open place (a gun's crew) the game steps him like any man on foot, seat or
+// not - it works out what he does, moves him and may walk him far from the gun while the seat stays his. That man's place is
+// his own, and two games work it out differently unless the deciding game's is written.
+//   own_step: the game's byte that says he is stepped (1) or not (0); -1 where it is not known or does not fit this build.
+//   crews_by_place: such men go by the deciding game's place (the battle; [session] crew_places).
+// True: his seat places him here - his place is never written, and never compared.
+inline bool seat_places(bool has_seat, int own_step, bool crews_by_place)
+{
+    return has_seat && !(crews_by_place && own_step == 1);
+}
+// Where a game parks a man while he rides: nowhere on the map. Written into a game that has him on his feet he would be gone.
+inline bool parked_place(const Vec3 &p)
+{
+    return !(std::fabs(p.x) <= 15000 && std::fabs(p.z) <= 15000);
+}
+// The byte is trusted in a battle only when it reads as it must on that battle's own soldiers: nothing but 0 and 1, and 1
+// for (nearly) every man on foot - a man the game does not step could not walk.
+inline bool own_step_fits(u32 on_foot, u32 on_foot_stepped, u32 other_values)
+{
+    return on_foot >= 8 && !other_values && (u64)on_foot_stepped * 10 >= (u64)on_foot * 9;
+}
+
 // A description (ammunition, weapon, equipment ...) as the object manager numbered it, and a fingerprint of what it is.
 // The numbers differ between two games of one operation battle; the fingerprints say which is which (numbers.h).
 struct DescEntry {
@@ -37,11 +60,12 @@ public:
     virtual bool in_battle() const = 0;
     virtual void list_units(std::vector<UnitInfo> &out) = 0;
     virtual bool read_transform(EntityKey key, Transform &out) = 0;
-    // false: not there, or a soldier seated on a vehicle here (his seat places him - written over, the game crashed)
+    // false: not there, a soldier his seat places here (written over, the game crashed), or a parked place for a man with a seat
     virtual bool write_transform(EntityKey key, const Transform &t) = 0;
     // the same for a unit put somewhere else at once (deployment): a vehicle's wheels go with it
     virtual bool place_unit(EntityKey key, const Transform &t) { return write_transform(key, t); }
-    virtual bool rides(EntityKey) { return false; }          // a soldier seated on a vehicle in this game
+    virtual bool rides(EntityKey) { return false; }          // a soldier his seat places in this game (seat_places)
+    virtual void set_crews_by_place(bool) {}                 // men at open places go by the deciding game's place
     // a vehicle another game drives: its wheels and tracks turned for dt battle seconds by the speed it has
     virtual void turn_running_gear(EntityKey, float /*dt*/) {}
     virtual double sim_time() const = 0;          // battle seconds so far

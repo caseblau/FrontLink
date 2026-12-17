@@ -116,6 +116,14 @@ public:
     }
     std::set<EntityKey> held;                   // units this game's own simulation leaves where they are
     std::set<EntityKey> stuck;                  // units whose places from the network do not take here
+    std::set<EntityKey> inside;                 // soldiers who ride inside a vehicle here: their seat places them
+    std::set<EntityKey> open_crew;              // soldiers with a seat at an open place (a gun's crew): stepped like men on foot
+    bool crews_by_place = false;
+    void set_crews_by_place(bool on) override { crews_by_place = on; }
+    bool rides(EntityKey k) override
+    {
+        return seat_places(inside.count(k) || open_crew.count(k), open_crew.count(k) ? 1 : 0, crews_by_place);
+    }
     EntityKey truck = 0;                        // goes by its place alone
     bool position_only(EntityKey k) const override { return truck && k == truck; }
     bool in_battle() const override { return battle; }
@@ -134,7 +142,8 @@ public:
     bool write_transform(EntityKey key, const Transform &tr) override
     {
         auto it = units.find(key);
-        if (it == units.end()) return false;
+        if (it == units.end() || rides(key)) return false;
+        if (key_kind(key) == ENTITY_SOLDIER && parked_place(tr.pos) && (inside.count(key) || open_crew.count(key))) return false;
         writes++;
         if (stuck.count(key)) return true;      // this game's own simulation keeps it where it is
         it->second = tr;
@@ -4040,7 +4049,7 @@ int main()
     test_numbers_late();
     test_number_words();
     test_commander_mode();
-    test_crews_hold();
+    test_crew_places();
     test_unit_log();
     test_rate_recovers();
     test_ceasefire();

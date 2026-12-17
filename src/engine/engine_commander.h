@@ -1,5 +1,5 @@
 // The AI commander on the real engine (sim/commander.h says when it leads whom; addresses from MiusPlayer session.cpp,
-// 0BSD, VampyrCat), and the gun crews' own minds.
+// 0BSD, VampyrCat), and what the game does with gun crews nobody leads.
 //
 // i_aicolonel:aicolonel (adv_game). Its step leads its formations one by one - records at aicol.groups, the side at +4 -
 // with one of two routines, then looks after the "enemy" side's formations and after the squads (which retreat, which tow
@@ -10,8 +10,8 @@
 // lead. In versus those are the other player's: his crews dropped what he had told them to do. The time each such squad has
 // been without a man (crew.timer) is kept at zero, so they are treated as a player's squads are.
 //
-// code.soldier_ai (found by us too): what a soldier on foot does next, every step. A gun's crew under heavy fire runs from
-// the gun in it; in versus they stay (keep_at_gun) - their suppression is held just under that before it runs.
+// code.soldier_ai (found by us too): what a soldier on foot does next, every step. Only watched, for reports (the unit
+// log): what he decides is the game's, a crew that runs from its gun under heavy fire and comes back included.
 //
 // code.aicol_deploy (found by us): the commander's deployment of one part of a formation, called for every part when
 // deployment ends - not from its step. It places the squads, orders some to conceal, and switches "AI control" and "AI
@@ -22,8 +22,6 @@
 #include "../game/engine_world.h"
 #include "../hook/hooks.h"
 #include "../sim/commander.h"
-#include <string>
-#include <unordered_map>
 
 namespace fl {
 
@@ -35,18 +33,15 @@ public:
     ~EngineCommander();
     void install();
     void update(Session &s, double now);
-    bool hold_crews = true;                        // [session] crews_hold
 
 private:
     u32 own_groups();
-    void report_crews();
-    std::string guns_text(const std::unordered_map<const void *, const void *> &men);
     const GameDb &db_;
     EngineWorld &world_;
     HookManager &hooks_;
     size_t groups_ = 0, groups_count_ = 0, group_size_ = 0;
     engine::Object *colonel_ = nullptr;
-    bool step_ok_ = false, groups_ok_ = false, deploy_ok_ = false, said_ = false, crews_ok_ = false, said_hold_ = false;
+    bool step_ok_ = false, groups_ok_ = false, deploy_ok_ = false, said_ = false;
     double next_ = 0, next_report_ = 0;
     u32 reported_squads_ = 0, reported_deploys_ = 0;
 };

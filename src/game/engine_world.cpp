@@ -41,6 +41,7 @@ bool EngineWorld::attach(engine::ObjMan *om)
     auto opt = [this](const char *name) { return db_.has_field(name) ? db_.field(name) : (size_t)0; };
     off_vehicle_ = opt("human.vehicle");
     off_station_ = opt("human.station");
+    off_own_step_ = opt("human.own_step");
     off_steer_ = opt("techn.steer");
     off_wheels_ = opt("techn.wheels");
     wheel_size_ = opt("wheel.size");
@@ -416,9 +417,46 @@ bool EngineWorld::read_transform(EntityKey key, Transform &out)
 // A soldier who sits on a vehicle here is placed by that vehicle, every step. Whether a soldier rides is not the same in two
 // games during deployment and the initial orders: written over, he was pulled 44-91 m to and fro, and the host's game crashed
 // as the game seated and unseated soldiers (MiusPlayer, adv_physic finding a seat's point).
-bool EngineWorld::seated(const char *soldier) const
+// That is for a man inside a vehicle. A gun's crew at its open places is stepped by the game like men on foot (world.h,
+// seat_places): in the battle their places are the deciding game's, or each game walks them about on its own.
+bool EngineWorld::has_seat(const char *soldier) const
 {
     return off_vehicle_ && off_station_ && *(void *const *)(soldier + off_vehicle_) && *(const int *)(soldier + off_station_) != -1;
+}
+
+bool EngineWorld::seated(const char *soldier) const
+{
+    if (!has_seat(soldier)) return false;
+    return seat_places(true, own_step_ok_ ? (int)*(const u8 *)(soldier + off_own_step_) : -1, crews_by_place_);
+}
+
+// human.own_step on this battle's soldiers, once (with the layout check): see own_step_fits
+void EngineWorld::check_own_step()
+{
+    own_step_ok_ = false;
+    if (!off_own_step_ || !off_vehicle_ || !off_station_) {
+        FL_INFO("world: whether the game steps a man with a seat is not in this layout - a gun's crew is moved by each game on its own");
+        return;
+    }
+    const size_t need = (std::max)((std::max)(off_vehicle_ + sizeof(void *), off_station_ + 4), off_own_step_ + 1);
+    u32 on_foot = 0, on_foot_stepped = 0, other = 0, at_open = 0, riding = 0;
+    for (auto &u : units_) {
+        if (key_kind(u.first) != ENTITY_SOLDIER) continue;
+        const char *b = (const char *)u.second;
+        if (!engine::readable(b, need)) continue;
+        const u8 v = *(const u8 *)(b + off_own_step_);
+        if (v > 1) other++;
+        else if (!has_seat(b)) { on_foot++; on_foot_stepped += v; }
+        else if (v) at_open++;
+        else riding++;
+    }
+    own_step_ok_ = own_step_fits(on_foot, on_foot_stepped, other);
+    if (own_step_ok_)
+        FL_INFO("world: %u soldiers have a seat at an open place (a gun's crew) and %u ride inside; in the battle the first go by the "
+                "place their deciding game has them at, like the %u on foot", at_open, riding, on_foot);
+    else
+        FL_WARN("world: the mark of a man the game steps does not read as it must here (%u of %u on foot have it, %u other values) - "
+                "a gun's crew is moved by each game on its own", on_foot_stepped, on_foot, other);
 }
 
 bool EngineWorld::rides(EntityKey key)
@@ -433,6 +471,8 @@ bool EngineWorld::write_transform(EntityKey key, const Transform &t)
     if (writes_stopped_) return false;
     Object *o = object_of(key);
     if (!o || (key_kind(key) == ENTITY_SOLDIER && seated((const char *)o))) return false;
+    // (he rides in the game that sent this and has an open place here: the seats put that right, not a place off the map)
+    if (key_kind(key) == ENTITY_SOLDIER && parked_place(t.pos) && has_seat((const char *)o)) return false;
     char *b = (char *)o;
     float rows[3][4], inv[3][4];
     rows_from_quat(t.rot, rows);
@@ -590,6 +630,7 @@ bool EngineWorld::check_layout_now(bool guard)
     if (!v.checked) return false;                 // (not enough units yet)
     layout_ = v;
     layout_checked_ = true;
+    check_own_step();
     if (v.ok) FL_INFO("world: the layout fits this build (%s)", v.text.c_str());
     else if (guard) {
         writes_stopped_ = true;

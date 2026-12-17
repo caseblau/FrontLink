@@ -494,7 +494,7 @@ bool Runtime::open_session()
     error_.clear();
     session_.reset(new Session(t, world_.get(), sc));
     session_->add_system<ClockSystem>()->wait_for_lost = cfg_.get_float("session", "wait_for_lost", 60);
-    session_->add_system<TransformSystem>();
+    session_->add_system<TransformSystem>()->crews_by_place = cfg_.get_bool("session", "crew_places", true);
     session_->add_system<ChatSystem>();
     session_->add_system<FileTransferSystem>();
     lobby_ = session_->add_system<LobbySystem>();
@@ -625,7 +625,6 @@ void Runtime::install_battle_hooks()
     sight_->update();
     session_->system<SightSystem>()->set_access(sight_.get());
     commander_.reset(new EngineCommander(db_, *world_, hooks_));
-    commander_->hold_crews = cfg_.get_bool("session", "crews_hold", true);
     commander_->install();
     if (cfg_.get_bool("report", "record", true) && cfg_.get_bool("report", "units", true)) unit_log_.reset(new EngineUnitLog(db_, *world_));
     endgame_.reset(new EngineEndgame(db_, *world_, hooks_));

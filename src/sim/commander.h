@@ -16,11 +16,6 @@
 // routine). With AI maneuver on a squad goes back to its commander by itself, its soldiers move as they see fit, and a
 // gun's crew walks off for far ammunition crates whatever happens around it (the trips "by the AI maneuver") - the gun
 // stays behind and still counts as crewed. So the deployment follows commander_leads as well.
-//
-// And whether a gun's crew may run from it. The game has a soldier who serves a gun on foot run away from it ("runs from
-// the enemy", the mode "panic") once fire has suppressed him past 1.4 of 1.5, and come back below 0.7 - whatever his
-// player ordered. In versus every crew has a player who decides that: the men lie down at the gun, as the game has them
-// do from 1.0 on, and stay. Getting out of vehicles, a broken or burning gun, wounds and orders are as the game has them.
 #pragma once
 #include "authority.h"
 
@@ -42,23 +37,6 @@ inline CommanderMode commander_mode(const Authority &a, size_t players, u32 own_
 inline bool commander_leads(CommanderMode m, u32 side, u32 own_side)
 {
     return m == CommanderMode::Engine || (m == CommanderMode::OwnSide && side && side == own_side);
-}
-
-static const float kCrewRunsAbove = 1.4f, kCrewHeldAt = 1.39f;
-
-// on: [session] crews_hold
-inline bool crews_hold(const Authority &a, CommanderMode m, bool on)
-{
-    return on && a.role != Role::Offline && a.versus && m != CommanderMode::Engine;
-}
-
-// A gun's crew member just before the game decides what he does: true when he would have run (or was running) and stays.
-inline bool keep_at_gun(float &suppression, u8 &running)
-{
-    if (!running && !(suppression > kCrewRunsAbove)) return false;
-    if (suppression > kCrewHeldAt) suppression = kCrewHeldAt;
-    running = 0;
-    return true;
 }
 
 inline const char *commander_text(CommanderMode m)

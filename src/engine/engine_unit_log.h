@@ -18,8 +18,7 @@ public:
     void update(double now);
 
     static void man_before(const char *man);
-    // held: FrontLink kept him at his gun this step (commander.h keep_at_gun), and his suppression and flight before that
-    static void man_after(const char *man, bool held, float suppression, u8 runs);
+    static void man_after(const char *man);
     static void squads(const char *divisions);
 
 private:

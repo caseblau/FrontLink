@@ -21,9 +21,6 @@ struct Change {
     const void *man = nullptr, *gun = nullptr;
     int station = -1;
     i32 from = 0, to = 0;
-    bool held = false;
-    float suppression = 0;
-    u8 runs = 0;
     std::vector<u64> raw;
 };
 struct SquadCopy {
@@ -69,7 +66,7 @@ void EngineUnitLog::man_before(const char *man)
     if (g.on.load(std::memory_order_acquire) && g.mode) t_mode = *(const i32 *)(man + g.mode);
 }
 
-void EngineUnitLog::man_after(const char *man, bool held, float suppression, u8 runs)
+void EngineUnitLog::man_after(const char *man)
 {
     if (!g.on.load(std::memory_order_acquire) || !g.mode) return;
     const void *gun = *(void *const *)(man + g.vehicle);
@@ -87,9 +84,6 @@ void EngineUnitLog::man_after(const char *man, bool held, float suppression, u8 
     c.station = *(const int *)(man + g.station);
     c.from = t_mode;
     c.to = mode;
-    c.held = held;
-    c.suppression = suppression;
-    c.runs = runs;
     copy_raw(man, g.man, c.raw);
     g.changes.push_back(std::move(c));
 }
@@ -219,8 +213,7 @@ void EngineUnitLog::tell_changes(double now)
         s.station = c.station;
         resolve(log_.fields(ENTITY_SOLDIER), c.raw, s.values);
         char t[128];
-        int n = snprintf(t, sizeof t, "the game changes his mode %d>%d", c.from, c.to);
-        if (c.held) snprintf(t + n, sizeof t - n, " (held at his gun: supp was %.2f, runs %d)", c.suppression, (int)c.runs);
+        snprintf(t, sizeof t, "the game changes his mode %d>%d", c.from, c.to);
         log_.note(c.t, s, t);
     }
     if (lost) log_.out(now, "unit log: " + std::to_string(lost) + " more mode changes not listed");

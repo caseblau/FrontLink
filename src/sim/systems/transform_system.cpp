@@ -14,6 +14,7 @@ void TransformSystem::on_start(Session &s)
 {
     clock_ = s.system<ClockSystem>();
     phase_ = s.authority().phase;
+    if (s.world()) s.world()->set_crews_by_place(crews_by_place && phase_ == Phase::Battle);
     if (s.is_host() && s.world() && s.world()->in_battle()) build_manifest(s);
 }
 
@@ -21,6 +22,7 @@ void TransformSystem::on_phase(Session &s, Phase p)
 {
     Phase was = phase_;
     phase_ = p;
+    if (s.world()) s.world()->set_crews_by_place(crews_by_place && p == Phase::Battle);
     if (p != Phase::Deployment) {
         if (!placed_.empty()) FL_INFO("transforms: deployment over - %zu units placed here go to the host's game", placed_.size());
         placed_.clear();
