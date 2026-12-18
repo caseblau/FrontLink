@@ -58,7 +58,7 @@ bool recorder_try_take(double now, double seconds, size_t max_bytes, Lane lane, 
     std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
     for (unsigned waited = 0; !lock.owns_lock() && waited < wait_ms; waited += 10) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        lock.try_lock();
+        if (lock.try_lock()) break;
     }
     if (!lock.owns_lock()) return false;
     out = take_locked(now, seconds, max_bytes, lane);

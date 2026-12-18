@@ -491,7 +491,7 @@ Second part of this round:
     - **Checked 2026-12-18 in two battles with 0.5.9 (reports 212030_1 and 212434_1):** both games had every gun's crew 4-5 m
       from its gun through deployment and when the battle began; no such line. Some 15-20 s into the second battle the crews
       of all 11 guns, the host's own eight too, stood 9-22 m from their guns. Not compared with a battle without the mod.
-42. **Written 2026-12-18, not compiled, not tried in the game: a crashed game's data reaches the host.** The joining
+42. **Released in 0.5.10 (2026-12-18, tests pass), not tried in the game: a crashed game's data reaches the host.** The joining
     player's game crashed twice in the second 0.5.9 battle (report 212434_1 has the host's side alone: a crashed game
     cannot answer).
     - **Measured, from his two dumps:** both are access violations in the game's own spotting code (adv_game.codelib).
