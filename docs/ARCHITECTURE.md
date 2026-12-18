@@ -44,7 +44,7 @@ engine/plugin.cpp        GetFactory3, the i_network object, pipeline callbacks -
 engine/gamedb.*          build detection, layout fields, code sites (rva / pattern), from offsets/gtmf.ini
 engine/patterns.*        byte patterns: scanning, making (rel32 / RIP-relative wildcarded), and finding data by the code
                          that points at it; tools/make_patterns makes them and checks a build
-engine/crash_dump.*      small minidumps in out\ when the game crashes in or under FrontLink code
+engine/crash_dump.*      small minidumps in out\ when the game crashes with FrontLink in it, the game's recording beside each
 engine/update_check.*    "a newer FrontLink is out": GitHub's latest release, at most once a day
 hook/hooks.*             Feature transactions: detour, vtable slot, import; report; restore
 game/world.h             IWorld - all a system may ask of the game
@@ -614,7 +614,7 @@ What changes from MiusPlayer:
 | Piece | File | Does |
 |---|---|---|
 | Messages | `sim/lobby.h` | `LobbyMsg` (mode, sides, who is ready, a battle running), `LobbyWishMsg`, `LaunchMsg` / `LaunchAckMsg`, `HelloMsg` / `VersionsMsg` (every player's FrontLink version); `ExtrasPack` (an operation battle's ground files); safe names; the battle's identity from the game's command line |
-| Problem reports | `core/recorder.*`, `core/zip.*`, `sim/report.*`, `sim/systems/report_system.*` | Every log line (the detail level too) kept in memory for the last minutes; once a second a sample of the line (net detail, drift checks, clock, frame rate, messages by type, packets lost and resent). A report (F8, REPORT, or a player's `MSG_REPORT_REQUEST`) makes the host take its own recording and ask every player (`MSG_REPORT_ASK`); each answers (`MSG_REPORT_ANSWER`, with its clock offset to the host's) and sends its cleaned recording as a file. One stored zip: `report.json`, `summary.txt`, one log per game. `tools/report_view.html` lines them up on the host's clock; `tools/report_server/` (a Cloudflare Worker) receives uploads |
+| Problem reports | `core/recorder.*`, `core/zip.*`, `sim/report.*`, `sim/systems/report_system.*` | Every log line (the detail level too) kept in memory for the last minutes; once a second a sample of the line (net detail, drift checks, clock, frame rate, messages by type, packets lost and resent). A report (F8, REPORT, or a player's `MSG_REPORT_REQUEST`) makes the host take its own recording and ask every player (`MSG_REPORT_ASK`); each answers (`MSG_REPORT_ANSWER`, with its clock offset to the host's) and sends its cleaned recording as a file. One stored zip: `report.json`, `summary.txt`, one log per game. `tools/report_view.html` lines them up on the host's clock; `tools/report_server/` (a Cloudflare Worker) receives uploads. A game that crashed cannot answer: see "A crashed game's data" below |
 | Finding games | `net/probe.*`, `net/endpoint.*` | `HostProbe` asks hosts (an address, or broadcast on the LAN) with `PK_INFO_REQUEST`; `NetServer` answers `PK_INFO` (`HostInfo`: version, build, players, game type, password, closed), never bigger than the question, at most 64 a second. `NetServer` also bans (player id and address) and closes the game to new players (`RejectReason::Locked`; a dropped player still resumes) |
 | System | `sim/systems/lobby_system.*` | Host: the lobby's state to every player; a battle started in its menu goes to every player in the menu (description and ground files on the bulk channel) and is acknowledged; a player who joins while it runs gets it too. Joining game: turns the description round for versus, starts the battle through `ILauncher` |
 | Setting the battle up | `sim/battle_setup.*`, `engine/engine_menu.*` | The lobby as the hub: CHOOSE THE BATTLE opens the game's Skirmish (its entry `menu_skirmish`), Missions or Operations screen (the screen switch `menu_screen_switch`, screens 3 / 2) from the main menu. `SetupHub` (pure, tested) turns the menu's screen and the Skirmish screen's setup (sides, size, hour: `opmenu.skirmish_setup` / `skirmish_spec`) into the lobby's game type and `place` line every player sees, and brings the lobby back when the host leaves a setup screen for the main menu, and in every game at the main menu after a battle (`FL_FROM_BATTLE`). Both code sites are `optional`: an unknown build without them still runs, and the host opens the screen himself. A player's side in a mission (`turn_for_side`; in a skirmish the host only reads the wish: he picks the sides, lobby.h): his YOUR SIDE goes to the host (`MSG_LOBBY_SIDE`), and when the host's mission does not give it him, the host turns its battle file round at its program start (`on_program_start`) before its battle program reads it. The host's skirmish options (`SkirmishChoice`: side, size, hour) go into the profile's Skirmish setup (`ccombat.cfgpack`, `i_opgame:opgame`, numbers only, `BattleFile::set_number`) as CHOOSE THE BATTLE opens the screen. The screen reads that only the first time in a run of the game, so they are also put on it directly once it is up (`EngineForce::apply`) |
@@ -641,6 +641,35 @@ What changes from MiusPlayer:
 - **The battle reaches everyone.** Every player in the menu, not one, and a player who joins later still gets it.
 - **Overlay logic without the game.** Every screen, click and key of the overlay is tested headless.
 - **Withdraw** in the ESC menu goes through the shared end of battle (the missing piece of that port).
+
+### A crashed game's data (`engine/crash_dump.*`, `sim/systems/report_system.*`)
+
+A report gathers the recordings of the games that are running. A game that crashed is not: its recording went with it, and
+its dump stayed on its player's PC. On 2026-12-18 the joining player's game crashed twice in one battle, and the report
+made afterwards had the host's side alone.
+
+- **The dump** (`out\frontlink_crash_<program>_<date>_<time>_<pid>.dmp`): the threads' stacks, the modules, and the memory
+  the crash's registers and its fault address point at - four pages before and eight after each, as far as that is one
+  piece of readable memory (`MiniDumpWriteDump`'s memory callback; should that fail, the dump is written again without).
+  Stacks alone named the place of those two crashes - the game's spotting code reading (1.0, 0.0) where a pointer belongs,
+  in a list of 0x68-byte records and in one of 0x30-byte contacts - and not what else was written there.
+- **The recording** (`<the dump's name>.log`): the recorder's last minutes (`[report] minutes`), cleaned as a report's
+  part is, written by the crash handler after the dump. The recorder is taken with a try-lock (the crash may be in the
+  thread that holds it) and the whole step runs under a structured exception handler: a second fault ends it and nothing
+  else. `[report] record = 0`: none. The newest 5 dumps are kept, each with its recording.
+- **To the host.** Five seconds after joining, a game looks in `out\` for the dumps of its two newest crashes of the last
+  two weeks and their recordings, less what `out\frontlink_crash_sent.txt` names. By `[report] share`: sent at once
+  (yes), left where they are (no), or the player is asked in the box a report's question uses (SEND / ALWAYS / NO; not
+  answered for three times the report's wait: asked again in the next game; NO: not asked about these again). They go as
+  files (`crash_file_id`, 0x53 in the id's top byte), a recording before its dump. The host checks the name - nothing but
+  `frontlink_crash_` + letters, digits, `_` + `.dmp` or `.log` passes, since it names a file on the host's PC - cleans a
+  recording once more and keeps each as `out\frontlink_reports\frontlink_crash_from_<player>_<rest of the name>` (24 MB a
+  file at most, the newest 20 crashes). A host up to 0.5.9 takes the file and drops it.
+- **The unit list.** `EngineWorld` reads the game's object list into its own table of units when the list's length
+  changes. A list of the same length is not always the same list; a place written through the pointer of an object the
+  game has let go lands in whatever has that memory now. So `object_of` looks whether the list still has the object at
+  the index it had it, and reads the list again if not (at most 20 times a second; the log counts them). This is a guard
+  put in on the two crashes above without knowing that it is their cause.
 
 ### Operations (ported)
 

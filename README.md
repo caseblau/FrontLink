@@ -62,6 +62,12 @@ ids). A report also has what every soldier, gun, vehicle and squad did in those 
 (`[report] units = 0`: without). Made in the lobby within 30 minutes after a battle, it has that battle. With a report server (`[report] upload_url`, see `tools/report_server/`) the report goes straight to the developer;
 otherwise attach the zip to an issue. `tools/report_view.html` shows a report: every game side by side on the host's clock.
 
+**After a crash:** the game leaves a small dump and its FrontLink log of the last minutes in `out\`
+(`frontlink_crash_...dmp` and `.log`). The next time that player joins a game he is asked whether they may go to the host
+(SEND / ALWAYS / NO, `[report] share`); they arrive in the host's `out\frontlink_reports\` as
+`frontlink_crash_from_<player>_...`. The log is cleaned first; the dump holds a small part of the game's memory at the
+crash. Attach both to an issue.
+
 **Reporting a problem with the install:** in FrontLinkSetup, **Collect logs** (or `FrontLinkSetup.exe --collect-logs`) puts a zip on
 the desktop with FrontLink's newest logs, the newest crash dump and crash line, `frontlink.ini` and a summary of the
 versions and game build. Passwords and public IP addresses are blanked out; nothing is sent anywhere. Attach the zip

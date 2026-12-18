@@ -1,6 +1,9 @@
 #include "crash_dump.h"
+#include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/recorder.h"
 #include "../core/types.h"
+#include "../sim/report.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dbghelp.h>
@@ -15,6 +18,72 @@ typedef BOOL(WINAPI *MiniDumpWriteDumpFn)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, 
 static std::string g_dir, g_program;
 static LPTOP_LEVEL_EXCEPTION_FILTER g_previous = nullptr;
 static volatile LONG g_in_crash = 0;
+static double g_recording_seconds = 0;
+
+// ---- the memory the crash's registers point at
+namespace {
+struct Region { ULONG64 base; ULONG size; };
+struct Regions { Region r[20]; int n, next; };
+}  // namespace
+static const ULONG64 kPage = 0x1000, kPagesBefore = 4, kPagesAfter = 8;
+
+// some pages round v, as far as they are one piece of readable memory (a page that cannot be read fails the whole dump)
+static void add_region(Regions &rs, ULONG64 v)
+{
+    if (rs.n >= (int)(sizeof rs.r / sizeof rs.r[0]) || v < 0x10000) return;
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery((LPCVOID)v, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT || !mbi.Protect) return;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD | PAGE_EXECUTE | PAGE_EXECUTE_READ)) return;       // (code: in the game's files)
+    const ULONG64 lo = (ULONG64)mbi.BaseAddress, hi = lo + mbi.RegionSize, page = v & ~(kPage - 1);
+    const ULONG64 from = page - lo > kPagesBefore * kPage ? page - kPagesBefore * kPage : lo;
+    const ULONG64 to = hi - page > kPagesAfter * kPage ? page + kPagesAfter * kPage : hi;
+    for (int i = 0; i < rs.n; i++)
+        if (page >= rs.r[i].base && page < rs.r[i].base + rs.r[i].size) return;        // in the dump already
+    rs.r[rs.n].base = from;
+    rs.r[rs.n].size = (ULONG)(to - from);
+    rs.n++;
+}
+
+static void crash_regions(Regions &rs, _EXCEPTION_POINTERS *ep)
+{
+    rs.n = rs.next = 0;
+    if (!ep || !ep->ContextRecord) return;
+    const CONTEXT &c = *ep->ContextRecord;
+    // what the fault itself was reading first (an access violation: its address), then every register
+    if (ep->ExceptionRecord && ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
+        add_region(rs, ep->ExceptionRecord->ExceptionInformation[1]);
+    const DWORD64 regs[] = { c.Rax, c.Rcx, c.Rdx, c.Rbx, c.Rsi, c.Rdi, c.Rbp, c.R8, c.R9, c.R10, c.R11, c.R12, c.R13, c.R14, c.R15 };
+    for (DWORD64 v : regs) add_region(rs, v);
+}
+
+static BOOL CALLBACK dump_callback(PVOID param, PMINIDUMP_CALLBACK_INPUT in, PMINIDUMP_CALLBACK_OUTPUT out)
+{
+    Regions *rs = (Regions *)param;
+    if (!in || !out) return FALSE;
+    switch (in->CallbackType) {
+    case MemoryCallback:                               // asked again until it says no
+        if (!rs || rs->next >= rs->n) return FALSE;
+        out->MemoryBase = rs->r[rs->next].base;
+        out->MemorySize = rs->r[rs->next].size;
+        rs->next++;
+        return TRUE;
+    case CancelCallback:
+        out->CheckCancel = FALSE;
+        out->Cancel = FALSE;
+        return TRUE;
+    case IncludeModuleCallback:
+    case ModuleCallback:
+    case IncludeThreadCallback:
+    case ThreadCallback:
+    case ThreadExCallback:
+        return TRUE;                                   // every module and thread, as without a callback
+    case ReadMemoryFailureCallback:                    // a piece that went away meanwhile: the dump goes on without it
+        out->Status = S_OK;
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
 
 static void where(DWORD64 pc, char *out, size_t cap)
 {
@@ -114,8 +183,17 @@ int prune_crash_dumps(const std::string &dir, int keep)
     while (FindNextFileA(h, &fd));
     FindClose(h);
     std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return CompareFileTime(&a.t, &b.t) > 0; });
-    for (size_t i = (size_t)(std::max)(keep, 0); i < found.size(); i++) DeleteFileA((dir + "\\" + found[i].name).c_str());
+    for (size_t i = (size_t)(std::max)(keep, 0); i < found.size(); i++) {
+        DeleteFileA((dir + "\\" + found[i].name).c_str());
+        DeleteFileA(crash_log_path(dir + "\\" + found[i].name).c_str());
+    }
     return (int)(std::min)(found.size(), (size_t)(std::max)(keep, 0));
+}
+
+std::string crash_log_path(const std::string &dump_path)
+{
+    const size_t dot = dump_path.rfind('.');
+    return (dot == std::string::npos || dump_path.find_first_of("\\/", dot) != std::string::npos ? dump_path : dump_path.substr(0, dot)) + ".log";
 }
 
 bool write_crash_dump(const std::string &dir, const char *program, _EXCEPTION_POINTERS *ep, std::string *file)
@@ -135,13 +213,53 @@ bool write_crash_dump(const std::string &dir, const char *program, _EXCEPTION_PO
     mei.ThreadId = GetCurrentThreadId();
     mei.ExceptionPointers = (PEXCEPTION_POINTERS)ep;
     mei.ClientPointers = FALSE;
-    // stacks, the modules and the threads' state: what a bug needs, at a few hundred KB
+    // stacks, the modules and the threads' state, and the memory the crash's registers point at: what a bug needs, at a
+    // few hundred KB. Should that memory not be written, the dump is made again without it.
     MINIDUMP_TYPE type = (MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
-    BOOL ok = write(GetCurrentProcess(), GetCurrentProcessId(), f, type, ep ? &mei : nullptr, nullptr, nullptr);
+    Regions regions;
+    crash_regions(regions, ep);
+    MINIDUMP_CALLBACK_INFORMATION mci;
+    mci.CallbackRoutine = dump_callback;
+    mci.CallbackParam = &regions;
+    BOOL ok = write(GetCurrentProcess(), GetCurrentProcessId(), f, type, ep ? &mei : nullptr, nullptr, &mci);
+    if (!ok) {
+        SetFilePointer(f, 0, nullptr, FILE_BEGIN);
+        SetEndOfFile(f);
+        ok = write(GetCurrentProcess(), GetCurrentProcessId(), f, type, ep ? &mei : nullptr, nullptr, nullptr);
+    }
     CloseHandle(f);
     if (!ok) { DeleteFileA(path); return false; }
     if (file) *file = path;
     return true;
+}
+
+bool write_crash_recording(const std::string &dump_path, double seconds)
+{
+    const double now = now_seconds();
+    std::string lines, units;
+    if (seconds <= 0 || !recorder_try_take(now, seconds, 1536u << 10, Lane::Log, lines)) return false;
+    recorder_try_take(now, seconds, 3u << 20, Lane::Units, units);
+    const std::string text = clean_log(lines + units);
+    if (text.empty()) return false;
+    HANDLE h = CreateFileA(crash_log_path(dump_path).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD w = 0;
+    const BOOL ok = WriteFile(h, text.data(), (DWORD)text.size(), &w, nullptr);
+    CloseHandle(h);
+    return ok && w == text.size();
+}
+
+__declspec(noinline) static bool recording_of(const char *dump_path) { return write_crash_recording(dump_path, g_recording_seconds); }
+
+// in a program that has just crashed: a fault in it must not take the handler with it
+// (no C++ objects here: structured exception handling needs a frame without unwinding)
+static bool recording_guarded(const char *dump_path)
+{
+    __try {
+        return recording_of(dump_path);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep)
@@ -176,6 +294,8 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep)
         std::string file;
         if (write_crash_dump(g_dir, g_program.c_str(), ep, &file)) {
             FL_ERROR("crash: dump written to %s - attach it (and this log) to a bug report", file.c_str());
+            // (after the line above: it is in the recording too)
+            if (g_recording_seconds > 0 && !recording_guarded(file.c_str())) FL_ERROR("crash: this game's recording could not be kept beside the dump");
             prune_crash_dumps(g_dir);
         } else {
             FL_ERROR("crash: no dump could be written");
@@ -184,10 +304,11 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS *ep)
     return g_previous ? g_previous(ep) : EXCEPTION_CONTINUE_SEARCH;
 }
 
-void crash_dump_install(const std::string &dir, const char *program)
+void crash_dump_install(const std::string &dir, const char *program, double recording_seconds)
 {
     g_dir = dir;
     g_program = program ? program : "";
+    g_recording_seconds = recording_seconds;
     LPTOP_LEVEL_EXCEPTION_FILTER prev = SetUnhandledExceptionFilter(on_crash);
     if (prev != on_crash) g_previous = prev;
 }
@@ -208,6 +329,7 @@ void crash_dump_remove()
     LPTOP_LEVEL_EXCEPTION_FILTER cur = SetUnhandledExceptionFilter(g_previous);
     if (cur != on_crash) SetUnhandledExceptionFilter(cur);       // not ours any more: leave the newer one in place
     g_dir.clear();
+    g_recording_seconds = 0;
 }
 
 }  // namespace fl

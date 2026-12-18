@@ -78,8 +78,11 @@
 #include "../ui/input.h"
 #include "../ui/overlay_d3d.h"
 #include "../ui/ui.h"
+#include <algorithm>
 #include <cstdio>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace fl {
 
@@ -131,6 +134,7 @@ private:
     std::string battle_before();              // the last battle's recording, when this is the menus' program after it
     void keep_battle_recording();             // the battle's program ends: its recording goes to a file
     void save_report(Report &r);              // out\frontlink_reports\, and to the report server when there is one
+    std::vector<std::string> crash_unsent();  // the newest crashes' dumps and recordings in out\ that no host has had
     ReportSystem::Share report_share() const;
     void remember_host(const std::string &address);
     void find_games(double now);              // JOIN GAME's list: this network's games and recent hosts, asked
@@ -317,7 +321,9 @@ bool Runtime::prepare(ObjMan *om)
         }
         return false;
     }
-    if (cfg_.get_bool("log", "crash_dumps", true)) crash_dump_install(std::string(root_) + "\\out", program_);
+    if (cfg_.get_bool("log", "crash_dumps", true))
+        crash_dump_install(std::string(root_) + "\\out", program_,
+                           cfg_.get_bool("report", "record", true) ? cfg_.get_float("report", "minutes", 10) * 60 : 0);
     {   // a crash last time: its line once more in this log (then kept as "reported", for "Collect logs")
         std::string last = std::string(root_) + "\\out\\frontlink_last_crash.txt";
         std::vector<u8> text;
@@ -890,6 +896,8 @@ void Runtime::steam_invite() { if (steam_) steam_->invite(); }
 
 // ---------------------------------------------------------------- problem reports
 
+static const char kCrashSent[] = "\\out\\frontlink_crash_sent.txt";     // the crash files a host has had, or the player kept: a name a line
+
 ReportSystem::Share Runtime::report_share() const
 {
     std::vector<u8> text;
@@ -907,6 +915,57 @@ void Runtime::setup_reporter()
     reporter_->seconds = cfg_.get_float("report", "minutes", 10) * 60;
     reporter_->on_report = [this](Report &r) { save_report(r); };
     reporter_->battle_before = [this] { return battle_before(); };
+    // an earlier crash of this game: its dump and recording go to the host of the game joined now (the player is asked)
+    reporter_->crash_files = [this] { return crash_unsent(); };
+    reporter_->crash_read = [this](const std::string &name, std::vector<u8> &data) {
+        return read_file(std::string(root_) + "\\out\\" + name, data, ReportSystem::kMaxCrashFile);
+    };
+    reporter_->crash_done = [this](const std::string &name) {
+        HANDLE h = CreateFileA((std::string(root_) + kCrashSent).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return;
+        const std::string line = name + "\n";
+        DWORD w;
+        WriteFile(h, line.data(), (DWORD)line.size(), &w, nullptr);
+        CloseHandle(h);
+    };
+    reporter_->on_crash_file = [this](int, const std::string &name, std::vector<u8> &data) {
+        const std::string dir = std::string(root_) + "\\out\\frontlink_reports";
+        CreateDirectoryA(dir.c_str(), nullptr);
+        if (!write_file(dir + "\\" + name, data)) FL_WARN("report: %s could not be written to out\\frontlink_reports", name.c_str());
+        prune_crash_dumps(dir, 20);
+    };
+}
+
+// The dumps in out\ are the newest 5 (crash_dump.h); of those, the two newest crashes of the last two weeks, each file
+// that is not named in the list of what went already. A recording goes before its dump: it is the smaller one.
+std::vector<std::string> Runtime::crash_unsent()
+{
+    const std::string out = std::string(root_) + "\\out";
+    std::vector<u8> text;
+    read_file(std::string(root_) + kCrashSent, text, 1u << 20);
+    const std::string sent = "\n" + std::string(text.begin(), text.end());
+    struct Found { u64 t; std::string name; };
+    std::vector<Found> found;
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    const u64 now = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime, two_weeks = 14ull * 24 * 3600 * 10000000ull;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA((out + "\\frontlink_crash_*.dmp").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    do {
+        const u64 t = (u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
+        if (t + two_weeks >= now) found.push_back({ t, fd.cFileName });
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.t > b.t; });
+    std::vector<std::string> names;
+    for (size_t i = 0; i < found.size() && i < 2; i++) {
+        const std::string beside = crash_log_path(found[i].name);
+        if (sent.find("\n" + beside + "\n") == std::string::npos && GetFileAttributesA((out + "\\" + beside).c_str()) != INVALID_FILE_ATTRIBUTES)
+            names.push_back(beside);
+        if (sent.find("\n" + found[i].name + "\n") == std::string::npos) names.push_back(found[i].name);
+    }
+    return names;
 }
 
 static const char kBattleRecording[] = "\\out\\frontlink_last_battle.log";
@@ -1347,6 +1406,7 @@ void Runtime::build_view(double now)
     if (reporter_) {
         reporter_->fps = (float)fps_;
         v.report_ask = reporter_->pending_from();
+        v.report_crash = reporter_->crash_pending();
         v.report_status = reporter_->status(now);
     }
     if (now - report_status_at_ < 15) v.report_status = report_status_;
@@ -1605,7 +1665,7 @@ void Runtime::render()
 {
     if (!enabled_ || !menu_) return;
     bool visible = ui_.screen() != Ui::None || view_.role != UiView::None || view_.on_main_menu || ui_.report_open() ||
-                   !view_.report_status.empty() || !view_.report_ask.empty();
+                   !view_.report_status.empty() || !view_.report_ask.empty() || view_.report_crash;
     if (!visible) {
         if (++hidden_frames_ == 600) overlay_.release();        // nothing shown for a while: no D3D objects held
         return;

@@ -91,6 +91,7 @@ struct UiView {
     std::vector<std::string> net_detail;   // the line in numbers (net_detail_lines): shown while the panel is hovered
     // problem reports (sim/report.h)
     std::string report_ask;          // a player reported a problem and the host asks for this game's log: who reported
+    bool report_crash = false;       // this game crashed in an earlier session: may its crash data go to the host? (the same buttons)
     std::string report_status;       // what became of a report ("Report saved ...", "Your log went to the host")
     // setting the battle up (sim/battle_setup.h)
     bool can_choose = false;         // host: CHOOSE THE BATTLE can open the game's screen for the game type

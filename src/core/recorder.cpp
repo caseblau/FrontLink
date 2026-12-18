@@ -1,6 +1,8 @@
 #include "recorder.h"
+#include <chrono>
 #include <deque>
 #include <mutex>
+#include <thread>
 
 namespace fl {
 
@@ -28,9 +30,8 @@ void recorder_add(double t, const std::string &line, Lane lane)
     }
 }
 
-std::string recorder_take(double now, double seconds, size_t max_bytes, Lane lane)
+static std::string take_locked(double now, double seconds, size_t max_bytes, Lane lane)
 {
-    std::lock_guard<std::mutex> lock(g_mutex);
     const std::deque<Line> &lines = of(lane).lines;
     size_t first = lines.size(), bytes = 0;
     while (first > 0 && now - lines[first - 1].t <= seconds && bytes + lines[first - 1].text.size() + 1 <= max_bytes) {
@@ -44,6 +45,24 @@ std::string recorder_take(double now, double seconds, size_t max_bytes, Lane lan
         out += '\n';
     }
     return out;
+}
+
+std::string recorder_take(double now, double seconds, size_t max_bytes, Lane lane)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return take_locked(now, seconds, max_bytes, lane);
+}
+
+bool recorder_try_take(double now, double seconds, size_t max_bytes, Lane lane, std::string &out, unsigned wait_ms)
+{
+    std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+    for (unsigned waited = 0; !lock.owns_lock() && waited < wait_ms; waited += 10) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        lock.try_lock();
+    }
+    if (!lock.owns_lock()) return false;
+    out = take_locked(now, seconds, max_bytes, lane);
+    return true;
 }
 
 void recorder_clear()

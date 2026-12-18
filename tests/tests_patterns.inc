@@ -204,6 +204,21 @@ static std::string crash_in_test()
     crash_caught();
     return g_sig;
 }
+static std::string file_bytes(const std::string &path)
+{
+    std::string bytes;
+    FILE *f = fopen(path.c_str(), "rb");
+    if (!f) return bytes;
+    char buf[65536];
+    for (;;) {
+        const size_t n = fread(buf, 1, sizeof buf, f);
+        if (!n) break;
+        bytes.append(buf, n);
+    }
+    fclose(f);
+    return bytes;
+}
+
 static void test_crash_dumps()
 {
     printf("crash dumps: a small dump beside the log, the newest 5 kept\n");
@@ -216,6 +231,38 @@ static void test_crash_dumps()
     CHECK(GetFileAttributesExA(file.c_str(), GetFileExInfoStandard, &fa) && fa.nFileSizeLow > 1000);
     printf("  one dump: %lu KB\n", fa.nFileSizeLow / 1024);
     CHECK(fa.nFileSizeHigh == 0 && fa.nFileSizeLow < (16u << 20));        // stacks, not the whole memory
+    // a crash's own registers: the memory they point at is in the dump (the list the crashing code was reading). The
+    // mark is made by a loop: nowhere else in this program, nor on the stack the dump holds anyway.
+    {
+        std::vector<char> heap(64 << 10, 0);
+        char *mid = heap.data() + (32 << 10);
+        for (int i = 0; i < 64; i++) mid[i] = (char)(0xa5 ^ (i * 7));
+        CONTEXT c;
+        RtlCaptureContext(&c);
+        c.Rbx = (DWORD64)mid;
+        EXCEPTION_RECORD er = {};
+        er.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
+        er.ExceptionAddress = (PVOID)c.Rip;
+        er.NumberParameters = 2;
+        er.ExceptionInformation[1] = 0x3f800000;              // (a number where a pointer belongs: nothing to read there)
+        EXCEPTION_POINTERS ep = { &er, &c };
+        std::string with;
+        CHECK(write_crash_dump(dir, "regs", &ep, &with));
+        const std::string bytes = file_bytes(with);
+        std::string mark;
+        for (int i = 0; i < 64; i++) mark += (char)(0xa5 ^ (i * 7));
+        printf("  a crash's dump: %u KB\n", (unsigned)(bytes.size() / 1024));
+        CHECK(bytes.size() > 1000 && bytes.size() < (16u << 20) && bytes.find(mark) != std::string::npos);
+    }
+    // the game's recording goes beside the dump, cleaned as a report's is
+    recorder_add(now_seconds(), "     1.000 info  the crashed game's last line, peer 81.2.69.160");
+    const std::string beside = crash_log_path(file);
+    CHECK(beside == file.substr(0, file.size() - 4) + ".log" && crash_log_path("a.b\\c") == "a.b\\c.log");
+    CHECK(write_crash_recording(file, 600) && !write_crash_recording(file, 0));
+    {
+        const std::string text = file_bytes(beside);
+        CHECK(text.find("the crashed game's last line, peer x.x.x.160") != std::string::npos && text.find("81.2.69.160") == std::string::npos);
+    }
     for (int i = 0; i < 7; i++) {
         char name[MAX_PATH];
         sprintf_s(name, "%s\\frontlink_crash_old_%d.dmp", dir.c_str(), i);
@@ -226,8 +273,10 @@ static void test_crash_dumps()
     }
     CHECK(prune_crash_dumps(dir, 5) == 5);
     CHECK(GetFileAttributesA(file.c_str()) != INVALID_FILE_ATTRIBUTES);    // the real (newest) one stays
+    CHECK(GetFileAttributesA(beside.c_str()) != INVALID_FILE_ATTRIBUTES);  // with its recording
     prune_crash_dumps(dir, 0);
-    RemoveDirectoryA(dir.c_str());
+    CHECK(GetFileAttributesA(beside.c_str()) == INVALID_FILE_ATTRIBUTES);  // which goes with it
+    CHECK(RemoveDirectoryA(dir.c_str()));                                  // (nothing left behind)
 
     // the crash's one-line name: the same crash, the same line (module offsets, not addresses), its callers after it
     std::string sig[2];

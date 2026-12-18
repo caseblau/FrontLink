@@ -111,7 +111,11 @@ private:
     u64 ammo_found_ = 0;
     std::unordered_map<EntityKey, engine::Object *> units_;
     std::unordered_map<const void *, EntityKey> keys_;
+    std::unordered_map<EntityKey, u32> at_;                // where the game's list had each unit when it was read
     u32 indexed_count_ = 0;
+    u32 relisted_ = 0, relisted_tick_ = 0;
+    bool listed(EntityKey key, const engine::Object *o) const;
+    bool relist();
     BattleFile battle_;
     std::unordered_set<EntityKey> by_position_;
     LayoutVerdict layout_;

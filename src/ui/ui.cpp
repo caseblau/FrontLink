@@ -957,15 +957,18 @@ void Ui::draw_report(IDraw &d, float W, float H, const UiView &v, double now)
         d.text(x, y - row + 5 * s_, px, false, 0xffffd88a, head);
         d.text(x, y + 4 * s_, px, false, 0xfff2e6c8, line);
     }
-    if (!v.report_ask.empty()) {
-        // the host's question: near the top, in the middle, over whatever is on screen
+    if (!v.report_ask.empty() || v.report_crash) {
+        // the host's question, or the one about an earlier crash: near the top, in the middle, over whatever is on screen
         float w = 760 * s_, h = 104 * s_, bx = (W - w) / 2, by = H * 0.08f, bw = 150 * s_, bh = 34 * s_;
         ask_hot_ = over(bx, by, w, h);
         d.rect(bx, by, w, h, 0xf0242620);
         d.rect(bx, by, w, 2 * s_, kBoxEdgeHot);
-        std::string q = v.report_ask + " reports a problem and asks for your FrontLink log of the last minutes";
+        std::string q = v.report_crash ? "Your game crashed last time. Send its crash data to the host of this game?"
+                                       : v.report_ask + " reports a problem and asks for your FrontLink log of the last minutes";
         d.text(bx + 16 * s_, by + 12 * s_, px, false, kText, q);
-        d.text(bx + 16 * s_, by + 34 * s_, 14 * s_, false, kGroup, "Cleaned first: no passwords, IP addresses or Steam ids. It helps the developer fix it.");
+        d.text(bx + 16 * s_, by + 34 * s_, 14 * s_, false, kGroup,
+               v.report_crash ? "A small dump of the game's memory at the crash and your cleaned FrontLink log. It helps fix the crash."
+                              : "Cleaned first: no passwords, IP addresses or Steam ids. It helps the developer fix it.");
         float y2 = by + h - bh - 12 * s_;
         button(d, bx + 16 * s_, y2, bw, bh, "SEND", AskSend, 0, 18);
         button(d, bx + 28 * s_ + bw, y2, bw, bh, "ALWAYS", AskAlways, 0, 18);

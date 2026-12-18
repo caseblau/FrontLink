@@ -15,6 +15,9 @@ enum class Lane { Log, Units };
 void recorder_add(double t, const std::string &line, Lane lane = Lane::Log);
 // the lines of the last `seconds`, oldest first, at most max_bytes (the newest kept when it is more)
 std::string recorder_take(double now, double seconds, size_t max_bytes, Lane lane = Lane::Log);
+// the same for a program that has just crashed: false when the recorder is in use and stays so for wait_ms (the crash
+// may be in the thread that holds it)
+bool recorder_try_take(double now, double seconds, size_t max_bytes, Lane lane, std::string &out, unsigned wait_ms = 300);
 void recorder_clear();                                      // both lanes
 // how long lines are kept, and how much at most (the oldest go first)
 void recorder_limits(double keep_seconds, size_t max_bytes, Lane lane = Lane::Log);

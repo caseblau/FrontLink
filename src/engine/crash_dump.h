@@ -1,6 +1,13 @@
-// Crash dumps: when the game crashes while FrontLink is in it, a small minidump (the threads' stacks, no heap: full-memory
-// dumps run to gigabytes) goes to out\frontlink_crash_<date>_<pid>.dmp beside FrontLink's log, and the log says where
-// the crash was. Nothing is sent anywhere: a player attaches the file to a bug report himself. The newest 5 are kept.
+// Crash dumps: when the game crashes while FrontLink is in it, a small minidump goes to
+// out\frontlink_crash_<program>_<date>_<time>_<pid>.dmp beside FrontLink's log, and the log says where the crash was. It
+// holds the threads' stacks and the memory the crash's own registers point at (some tens of KB each: the lists and
+// records the crashing code was reading), not the heap: full-memory dumps run to gigabytes. Stacks alone named the place
+// of the two crashes of 2026-12-18 (the game's spotting code reading a pair of numbers where a pointer belongs) and not
+// what had been written there. The game's recording of its last minutes (core/recorder.h, cleaned as a report's is)
+// goes beside the dump, as <the same name>.log: a crashed game cannot answer when a report is gathered, and its side of
+// those minutes was lost. The newest 5 crashes are kept.
+// A player attaches the files to a bug report himself, or his game hands them to the host of the next game he joins
+// (sim/systems/report_system.h: he is asked first).
 //
 // The game, or a program it loads, may put its own crash handler in later: keep() puts FrontLink's back in front of it
 // (and still hands the crash on to it after writing the dump).
@@ -11,7 +18,8 @@ struct _EXCEPTION_POINTERS;
 
 namespace fl {
 
-void crash_dump_install(const std::string &dir, const char *program);
+// recording_seconds: how much of the recorder goes beside a dump (0: none)
+void crash_dump_install(const std::string &dir, const char *program, double recording_seconds = 0);
 void crash_dump_keep();              // now and then from the game's frame
 void crash_dump_remove();
 
@@ -29,7 +37,12 @@ std::string crash_signature(_EXCEPTION_POINTERS *ep, int frames = 5);
 int note_crash_streak(const std::string &dir, const std::string &signature, bool ours);
 int crash_streak(const std::string &dir, std::string *signature = nullptr);
 void end_crash_streak(const std::string &dir);
-// Deletes all but the newest `keep` frontlink_crash_*.dmp in dir; returns how many are left.
+// Deletes all but the newest `keep` frontlink_crash_*.dmp in dir, each with its .log; returns how many are left.
 int prune_crash_dumps(const std::string &dir, int keep = 5);
+// the recording kept beside a dump: "x.dmp" -> "x.log"
+std::string crash_log_path(const std::string &dump_path);
+// Writes it: the recorder's last `seconds`, cleaned (sim/report.h). False when there is nothing to write, the recorder
+// is in use by a thread that does not let go (the crash may be in it), or the file cannot be written.
+bool write_crash_recording(const std::string &dump_path, double seconds);
 
 }  // namespace fl

@@ -59,6 +59,15 @@ struct ReportAnswerMsg {             // MSG_REPORT_ANSWER: joining game -> host;
 inline u32 report_file_id(u32 report) { return 0x52000000u | (report & 0xffffff); }
 inline bool is_report_file(u32 id) { return (id >> 24) == 0x52; }
 
+// A game that crashed keeps a dump and its recording (engine/crash_dump.h); they go to the host of the next game its
+// player joins, as files with these ids (older hosts take the file and drop it).
+inline u32 crash_file_id(u32 n) { return 0x53000000u | (n & 0xffffff); }
+inline bool is_crash_file(u32 id) { return (id >> 24) == 0x53; }
+// The name the host keeps a player's crash file under: "frontlink_crash_from_<player>_<the rest of its name>". "" for a
+// name that is not a crash file's ("frontlink_crash_" + letters, digits and _ + ".dmp" or ".log"): it comes from
+// another PC and names a file on this one.
+std::string crash_file_name(const std::string &name, const std::string &player);
+
 // passwords, keys and tokens ("password = x" keeps its key), public IPv4 addresses (x.x.x.<last>; LAN and loopback
 // addresses stay: they tell about LAN problems) and Steam ids (steam-<hash>, the same one for the same id in a report)
 std::string clean_log(const std::string &text);

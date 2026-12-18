@@ -26,6 +26,123 @@ static Session *report_session(ITransport *t, IWorld *w, Role role, u64 player, 
     return s;
 }
 
+// A game that crashed keeps a dump and its recording; they go to the host of the next game its player joins.
+static void test_crash_data()
+{
+    printf("crash data: a crashed game's dump and recording go to the host of the game its player joins next\n");
+    CHECK(is_crash_file(crash_file_id(7)) && !is_report_file(crash_file_id(7)) && !is_crash_file(report_file_id(7)));
+    CHECK(crash_file_name("frontlink_crash_tacgame_20261218_152415_17892.dmp", "A Ghost") ==
+          "frontlink_crash_from_A_Ghost_tacgame_20261218_152415_17892.dmp");
+    CHECK(crash_file_name("frontlink_crash_x.log", "") == "frontlink_crash_from_player_x.log");
+    // the name comes from another PC and names a file on this one: nothing but a crash file's passes, and no path
+    CHECK(crash_file_name("frontlink_crash_..\\x.dmp", "a").empty() && crash_file_name("frontlink_crash_x.exe", "a").empty());
+    CHECK(crash_file_name("..\\frontlink_crash_x.dmp", "a").empty() && crash_file_name("frontlink_crash_.dmp", "a").empty());
+    CHECK(crash_file_name("frontlink_crash_x.dmp", "..\\evil") == "frontlink_crash_from____evil_x.dmp");
+
+    struct Disk {                                // a game's out\ folder
+        std::map<std::string, std::string> files;
+        std::vector<std::string> done;
+    };
+    auto crashed = [](Session &c, Disk &d) {
+        ReportSystem *r = c.system<ReportSystem>();
+        r->crash_after = 0.5;
+        r->crash_files = [&d] {
+            std::vector<std::string> names;
+            for (auto &f : d.files) names.push_back(f.first);
+            return names;
+        };
+        r->crash_read = [&d](const std::string &name, std::vector<u8> &data) {
+            auto it = d.files.find(name);
+            if (it == d.files.end()) return false;
+            data.assign(it->second.begin(), it->second.end());
+            return true;
+        };
+        r->crash_done = [&d](const std::string &name) { d.done.push_back(name); };
+    };
+    // the host and four games that crashed before: p1 sends without asking, p2 is asked and sends, p3 is asked and says
+    // no, p4 does not answer
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.04;
+    lc.loss = 0.02;
+    MockWorld hw(true), w1(false), w2(false), w3(false), w4(false);
+    std::unique_ptr<Session> host(report_session(net.make(1, lc), &hw, Role::Host, 0, ReportSystem::Share::Ask, "h\n"));
+    std::unique_ptr<Session> c1(report_session(net.make(2, lc), &w1, Role::Client, 801, ReportSystem::Share::Yes, "a\n"));
+    std::unique_ptr<Session> c2(report_session(net.make(3, lc), &w2, Role::Client, 802, ReportSystem::Share::Ask, "b\n"));
+    std::unique_ptr<Session> c3(report_session(net.make(4, lc), &w3, Role::Client, 803, ReportSystem::Share::Ask, "c\n"));
+    std::unique_ptr<Session> c4(report_session(net.make(5, lc), &w4, Role::Client, 804, ReportSystem::Share::Ask, "d\n"));
+    Disk d0, d1, d2, d3, d4;
+    std::string dump(60000, 'M');
+    for (size_t i = 0; i < dump.size(); i++) dump[i] = (char)(i * 31 + (i >> 8));
+    d1.files["frontlink_crash_tacgame_1.dmp"] = dump;
+    d1.files["frontlink_crash_tacgame_1.log"] = "    10.000 info  p1's last line, peer 81.2.69.160\n";
+    d2.files["frontlink_crash_tacgame_2.dmp"] = "MDMP2";
+    d3.files["frontlink_crash_tacgame_3.dmp"] = "MDMP3";
+    d4.files["frontlink_crash_tacgame_4.dmp"] = "MDMP4";
+    d0.files["frontlink_crash_opgame_0.dmp"] = "MDMP0";             // the host's own crash goes to nobody
+    crashed(*host, d0);
+    crashed(*c1, d1);
+    crashed(*c2, d2);
+    crashed(*c3, d3);
+    crashed(*c4, d4);
+    std::map<std::string, std::string> kept;
+    ReportSystem *hr = host->system<ReportSystem>();
+    hr->on_crash_file = [&](int, const std::string &name, std::vector<u8> &data) { kept[name] = std::string(data.begin(), data.end()); };
+    auto run = [&](double seconds) {
+        for (double t = 0; t < seconds; t += 1.0 / 60) {
+            g_now += 1.0 / 60;
+            host->update(g_now);
+            c1->update(g_now);
+            c2->update(g_now);
+            c3->update(g_now);
+            c4->update(g_now);
+        }
+    };
+    run(3);
+    ReportSystem *r1 = c1->system<ReportSystem>(), *r2 = c2->system<ReportSystem>(), *r3 = c3->system<ReportSystem>(),
+                 *r4 = c4->system<ReportSystem>();
+    CHECK(host->remote_slots().size() == 4);
+    CHECK(!r1->crash_pending() && d0.done.empty() && !hr->crash_pending());      // p1 is not asked; a host has nobody to send to
+    // the others are asked; nothing of theirs has gone
+    CHECK(r2->crash_pending() && r3->crash_pending() && r4->crash_pending() && d2.done.empty() && d3.done.empty());
+    r2->answer(*c2, true);
+    r3->answer(*c3, false);
+    CHECK(!r3->crash_pending() && d3.done.size() == 1);                           // said no: kept there, and not asked again
+    run(9);
+    // p1: both files went without a question, and are not sent again
+    CHECK(d1.done.size() == 2 && r1->status(g_now).find("went to the host") != std::string::npos);
+    // at the host: p1's two files, whole, the recording cleaned once more, and p2's dump
+    CHECK(kept.size() == 3 && kept["frontlink_crash_from_p801_tacgame_1.dmp"] == dump);
+    CHECK(kept["frontlink_crash_from_p801_tacgame_1.log"].find("peer x.x.x.160") != std::string::npos);
+    CHECK(!r2->crash_pending() && d2.done.size() == 1 && kept["frontlink_crash_from_p802_tacgame_2.dmp"] == "MDMP2");
+    CHECK(hr->status(g_now).find("crashed earlier") != std::string::npos && kept.size() == 3);
+    CHECK(r4->crash_pending());
+    // a file under a crash's id that is not a crash file's name is not kept
+    c1->system<FileTransferSystem>()->send_file(*c1, kHostSlot, crash_file_id(99), "..\\evil.dmp", std::vector<u8>(100, 1));
+    run(18);
+    CHECK(kept.size() == 3);
+    CHECK(!r4->crash_pending() && d4.done.empty());                               // not answered: asked again in the next game
+    // [report] share = no: it stays where it is, without a question
+    {
+        Net n2;
+        MockWorld a(true), b(false);
+        std::unique_ptr<Session> h2(report_session(n2.make(1, lc), &a, Role::Host, 0, ReportSystem::Share::Ask, "h\n"));
+        std::unique_ptr<Session> never(report_session(n2.make(2, lc), &b, Role::Client, 805, ReportSystem::Share::No, "e\n"));
+        Disk d5;
+        d5.files["frontlink_crash_tacgame_5.dmp"] = "MDMP5";
+        crashed(*never, d5);
+        int came = 0;
+        h2->system<ReportSystem>()->on_crash_file = [&](int, const std::string &, std::vector<u8> &) { came++; };
+        for (int i = 0; i < 360; i++) {
+            g_now += 1.0 / 60;
+            h2->update(g_now);
+            never->update(g_now);
+        }
+        CHECK(h2->remote_slots().size() == 1 && came == 0 && d5.done.empty() && !never->system<ReportSystem>()->crash_pending());
+    }
+}
+
 static void test_reports()
 {
     printf("reports: the recorder, cleaning, the zip, every game's log gathered at the host, the overlay\n");
@@ -239,6 +356,11 @@ static void test_reports()
     CHECK(d.click("ALWAYS") && d.act.last() == "answer always");
     CHECK(d.click("NO") && d.act.last() == "answer no");
     d.v.report_ask.clear();
+    d.v.report_crash = true;                                   // an earlier crash: the same box, its own question
+    d.idle();
+    CHECK(d.last.has("Your game crashed last time") && !d.last.has("reports a problem"));
+    CHECK(d.click("SEND") && d.act.last() == "answer send");
+    d.v.report_crash = false;
     d.v.report_status = "Report saved: out\\frontlink_reports\\x.zip";
     d.idle();
     CHECK(d.last.has("Report saved"));

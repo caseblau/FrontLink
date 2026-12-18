@@ -6,6 +6,7 @@
 #include "clock_system.h"
 #include "drift_system.h"
 #include "file_transfer.h"
+#include <cstddef>
 #include <cstdio>
 #include <ctime>
 
@@ -34,7 +35,92 @@ void ReportSystem::on_start(Session &s)
             p.status = "sent";
             FL_INFO("report %u: %s's recording is here (%u KB)", report_.id, p.who.c_str(), (unsigned)(data.size() / 1024));
         });
+    if (auto *ft = s.system<FileTransferSystem>())
+        ft->listen([this, &s](int from, u32 id, const std::string &name, std::vector<u8> &data) {
+            if (!s.is_host() || !is_crash_file(id)) return;
+            const std::string who = s.player_name(from), keep = crash_file_name(name, who);
+            if (keep.empty() || data.empty() || data.size() > kMaxCrashFile) {
+                FL_WARN("report: %s's game sent a crash file that is not one (%u KB) - not kept", who.c_str(), (unsigned)(data.size() / 1024));
+                return;
+            }
+            if (!keep.compare(keep.size() - 4, 4, ".log")) {
+                const std::string clean = clean_log(std::string(data.begin(), data.end()));
+                data.assign(clean.begin(), clean.end());
+            }
+            FL_WARN("report: %s's game crashed in an earlier session - its crash data is here: %s (%u KB)", who.c_str(), keep.c_str(),
+                    (unsigned)(data.size() / 1024));
+            if (on_crash_file) on_crash_file(from, keep, data);
+            say(who + "'s game crashed earlier - its crash data is in out\\frontlink_reports", s.now());
+        });
     next_sample_ = 0;
+}
+
+static bool is_log_name(const std::string &name) { return name.size() > 4 && !name.compare(name.size() - 4, 4, ".log"); }
+
+void ReportSystem::send_crash(Session &s)
+{
+    auto *ft = s.system<FileTransferSystem>();
+    size_t bytes = 0;
+    for (const std::string &name : crash_names_) {
+        std::vector<u8> data;
+        if (!ft || !crash_read || !crash_read(name, data) || data.empty() || data.size() > kMaxCrashFile) continue;
+        if (is_log_name(name)) {
+            const std::string clean = clean_log(std::string(data.begin(), data.end()));
+            data.assign(clean.begin(), clean.end());
+        }
+        const u32 id = crash_file_id(crash_next_++);
+        bytes += data.size();
+        ft->send_file(s, kHostSlot, id, name, std::move(data));
+        crash_going_.push_back({ id, name });
+    }
+    crash_names_.clear();
+    if (crash_going_.empty()) return;
+    FL_INFO("report: this game crashed in an earlier session - %u crash files go to the host (%u KB)", (unsigned)crash_going_.size(),
+            (unsigned)(bytes / 1024));
+    say("Your game's crash data goes to the host...", s.now());
+}
+
+void ReportSystem::crash_tick(Session &s, double now)
+{
+    if (!s.is_client()) return;
+    if (!s.connected()) {                       // what was on its way, or asked about, comes up again once joined
+        crash_going_.clear();
+        crash_names_.clear();
+        crash_looked_ = crash_ask_ = false;
+        crash_at_ = -1;
+        return;
+    }
+    if (!crash_looked_) {
+        if (crash_at_ < 0) crash_at_ = now + crash_after;
+        if (now < crash_at_) return;
+        crash_looked_ = true;
+        crash_names_ = crash_files ? crash_files() : std::vector<std::string>();
+        if (crash_names_.empty()) return;
+        if (share == Share::Yes) send_crash(s);
+        else if (share == Share::No) {
+            FL_INFO("report: this game crashed in an earlier session - its crash data stays here ([report] share = no)");
+            crash_names_.clear();
+        } else {
+            crash_ask_ = true;
+            crash_ask_at_ = now;
+            FL_INFO("report: this game crashed in an earlier session - the player is asked whether its crash data goes to the host");
+        }
+    }
+    if (crash_ask_ && now - crash_ask_at_ > wait * 3) {
+        FL_INFO("report: the question about the earlier crash was not answered - asked again in the next game");
+        crash_ask_ = false;
+        crash_names_.clear();
+    }
+    auto *ft = s.system<FileTransferSystem>();
+    for (size_t i = 0; i < crash_going_.size();) {
+        if (ft && ft->sending(kHostSlot, crash_going_[i].first)) { i++; continue; }
+        if (crash_done) crash_done(crash_going_[i].second);
+        crash_going_.erase(crash_going_.begin() + (std::ptrdiff_t)i);
+        if (crash_going_.empty()) {
+            FL_INFO("report: this game's crash data went to the host");
+            say("The crash data went to the host - thank you", now);
+        }
+    }
 }
 
 void ReportSystem::on_player_left(Session &s, int slot)
@@ -130,6 +216,15 @@ void ReportSystem::send_part(Session &s, const ReportAskMsg &ask)
 
 void ReportSystem::answer(Session &s, bool send)
 {
+    if (crash_ask_) {                           // the question about an earlier crash is the one on the screen
+        crash_ask_ = false;
+        if (send) { send_crash(s); return; }
+        for (const std::string &name : crash_names_)
+            if (crash_done) crash_done(name);
+        crash_names_.clear();
+        FL_INFO("report: the player keeps the earlier crash's data here");
+        return;
+    }
     if (pending_from_.empty()) return;
     pending_from_.clear();
     if (send) { send_part(s, pending_); return; }
@@ -237,6 +332,7 @@ void ReportSystem::net_tick(Session &s, double now)
         next_sample_ = now + sample_every;
         if (s.connected()) sample(s);
     }
+    crash_tick(s, now);
     if (!pending_from_.empty() && now - pending_at_ > wait) {
         FL_INFO("report %u: not answered in time - not sent", pending_.id);
         answer(s, false);

@@ -4027,6 +4027,7 @@ int main()
     test_update_notice();
     test_join_features();
     test_reports();
+    test_crash_data();
     test_battle_setup();
     test_skirmish_choice();
     test_force_table();

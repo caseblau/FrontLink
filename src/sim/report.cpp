@@ -103,6 +103,21 @@ std::string take_whole_recording(double now, double seconds, size_t log_bytes, s
     return recorder_take(now, seconds, log_bytes) + recorder_take(now, seconds, unit_bytes, Lane::Units);
 }
 
+std::string crash_file_name(const std::string &name, const std::string &player)
+{
+    static const char kHead[] = "frontlink_crash_";
+    const size_t head = sizeof kHead - 1;
+    if (name.size() < head + 5 || name.size() > 100 || name.compare(0, head, kHead)) return "";
+    const std::string ext = name.substr(name.size() - 4);
+    if (ext != ".dmp" && ext != ".log") return "";
+    for (size_t i = head; i + 4 < name.size(); i++)
+        if (!isalnum((unsigned char)name[i]) && name[i] != '_') return "";
+    std::string who;
+    for (size_t i = 0; i < player.size() && i < 24; i++) who += isalnum((unsigned char)player[i]) ? player[i] : '_';
+    if (who.empty()) who = "player";
+    return std::string(kHead) + "from_" + who + "_" + name.substr(head);
+}
+
 static const char kKeptHead[] = "# FrontLink battle recording, clock ";
 
 std::string recording_to_keep(const std::string &text, double zero)

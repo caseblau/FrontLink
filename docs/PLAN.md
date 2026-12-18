@@ -100,8 +100,9 @@ State of these (10 Dec 2026): all six are written and tested, except what needs 
 1. `src/engine/patterns.cpp` (scanner, pattern maker, references), `tools/make_patterns.cpp` (make, `--check`),
    `GameDb::try_patterns`; all 78 sites have patterns.
 2. `LICENSE` (0BSD) and the SignPath step in `.github/workflows/release.yml`; needs the SignPath sign-up.
-3. `src/engine/crash_dump.cpp`: `out\frontlink_crash_<program>_<date>_<pid>.dmp` (about 40 KB), the last 5 kept;
-   `[log] crash_dumps = 0` turns it off.
+3. `src/engine/crash_dump.cpp`: `out\frontlink_crash_<program>_<date>_<time>_<pid>.dmp` (some hundred KB), the last 5
+   kept; `[log] crash_dumps = 0` turns it off. Since item 42 with the memory round the crash's registers, and the game's
+   recording beside it.
 4. `src/sim/systems/drift_system.cpp`: every 10 s the host sends hashes of standing units' places per group of 32;
    a joining game that differs asks for the group and logs each unit more than 1 m off (`drift:` lines). Places
    only; health and crew could go the same way.
@@ -471,8 +472,8 @@ Second part of this round:
       the game does: 3.2.1 orders, 3.2.2 what units do by themselves (Table 3.6, AI control), 3.2.3 leaving vehicles and heavy
       weapons, 3.2.9 crates.
 
-41. **Written 2026-12-18, not compiled, not tried in the game: the joining player's gun crews stand at their guns in the
-    host's game from deployment on.** Report 205542_1 of 2026-12-18, the first with 0.5.8 in both games and every unit's
+41. **Released in 0.5.9 (2026-12-18, tests pass) and seen in two battles: the joining player's gun crews stand at their
+    guns in the host's game from deployment on.** Report 205542_1 of 2026-12-18, the first with 0.5.8 in both games and every unit's
     places in it: "the player guns crews still run".
     - **Measured:** when the battle began the host's game had all 23 men of his three Pak 40 at the map's parking corner
       (16384, 16384), 22.2 km from the guns; his 255 men on foot and his vehicles were where he had put them. The crews set
@@ -487,6 +488,34 @@ Second part of this round:
       crews in the battle); that the 0.5.6 reports were this (no places in them). Not looked up: which message carried the
       run into the joining game.
     - To check in the next battle, host's log: no `gun crews: ... is 22... m away from the gun he serves` after the start.
+    - **Checked 2026-12-18 in two battles with 0.5.9 (reports 212030_1 and 212434_1):** both games had every gun's crew 4-5 m
+      from its gun through deployment and when the battle began; no such line. Some 15-20 s into the second battle the crews
+      of all 11 guns, the host's own eight too, stood 9-22 m from their guns. Not compared with a battle without the mod.
+42. **Written 2026-12-18, not compiled, not tried in the game: a crashed game's data reaches the host.** The joining
+    player's game crashed twice in the second 0.5.9 battle (report 212434_1 has the host's side alone: a crashed game
+    cannot answer).
+    - **Measured, from his two dumps:** both are access violations in the game's own spotting code (adv_game.codelib).
+      The first, in the main thread 191 s into the program: `+0x115752` reads a unit pointer from a list of 0x68-byte
+      records (unit 1119 of 1608) and finds `0x3f7fec96`. The second, in a worker thread 18 s into the next program:
+      `+0x65d24` reads a pointer at +0x18 of a 0x30-byte contact record and finds `0x3f800000`. As two floats that is
+      (0.9997, 0.0) and (1.0, 0.0): numbers where a pointer belongs. The second program had not simulated 12 s of battle,
+      so no unit states or seats had been made in it. Both crashes came within seconds of a seat change in the same gun's
+      crew at the host (188.3 s and 267.9 s, gun 12fe4c1).
+    - **Not known: who wrote those numbers.** The dumps hold the threads' stacks and not the lists. A unit's turn begins
+      "cos, 0.0" where the mod writes a unit's place (`EngineWorld::write_transform`), and the entries the mod puts into
+      the game's spotting list end in two floats (1.0 for "seen"); either would do it only through a pointer or a list
+      that is no longer the game's. Checked and ruled out: the list is grown with the game's own memory routines
+      (`_aligned_malloc`, `_aligned_free`, adv_game 0xc8290).
+    - **Change, so that the next crash says it:**
+      - a dump also holds the memory the crash's registers point at (48 KB round each: the records being read);
+      - the crashed game's recording of its last minutes is written beside the dump (`<dump's name>.log`, cleaned);
+      - the next game that player joins hands both to the host, into `out\frontlink_reports\frontlink_crash_from_<player>_...`
+        (the player is asked: SEND / ALWAYS / NO, `[report] share`; the two newest crashes of the last two weeks, once).
+    - **Change, on a guess:** the mod read the game's unit list again only when its length changed. Now each use looks
+      whether the list still has the unit's object where it had it, and reads the list again if not; the log says so
+      (`world: the game's list of objects changed without its length changing`). Not known to happen: if that line never
+      shows, this was not the cause.
+    - An older host (up to 0.5.9) takes the files and drops them; the joining game counts them as handed over.
 
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in

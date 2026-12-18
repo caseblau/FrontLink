@@ -331,14 +331,44 @@ void EngineWorld::refresh()
     if (count != indexed_count_) engine::readable_forget();
     units_.clear();
     keys_.clear();
+    at_.clear();
     for (u32 i = 0; i < count; i++) {
         EntityKey k;
         if (all[i] && unit_key(all[i], k)) {
             units_[k] = all[i];
             keys_[all[i]] = k;
+            at_[k] = i;
         }
     }
     indexed_count_ = count;
+}
+
+// The units are read from the game's list when its length changes. A list of the same length is not always the same
+// list: should the game let one object go and take another in, the unit's pointer here is that of memory the game has
+// given to something else, and a place written through it (48 bytes of turn, 48 of its inverse, the place and speeds)
+// lands there. So each use looks whether the list still has the object where it had it, and reads the list again if not.
+// (Not known to happen. The two crashes of 2026-12-18 were the game's spotting code reading "1.0, 0.0" - how a unit's
+// turn begins - where a pointer belongs; their dumps do not say who wrote it. The line below says so if it does.)
+bool EngineWorld::listed(EntityKey key, const Object *o) const
+{
+    u32 count;
+    Object **all = objects(count);
+    auto it = at_.find(key);
+    return it != at_.end() && it->second < count && all[it->second] == o;
+}
+
+bool EngineWorld::relist()
+{
+    const u32 tick = (u32)GetTickCount();
+    if (relisted_ && tick - relisted_tick_ < 50) return false;         // (a list that keeps changing: not read over and over)
+    relisted_tick_ = tick;
+    relisted_++;
+    if (relisted_ == 1 || relisted_ == 10 || relisted_ == 100 || relisted_ == 1000)
+        FL_WARN("world: the game's list of objects changed without its length changing - every unit was looked up again (%u times so far)",
+                relisted_);
+    indexed_count_ = ~0u;
+    refresh();
+    return true;
 }
 
 void EngineWorld::list_units(std::vector<UnitInfo> &out)
@@ -388,6 +418,10 @@ Object *EngineWorld::object_of(EntityKey key)
     auto it = units_.find(key);
     if (it == units_.end()) {
         refresh();
+        it = units_.find(key);
+        if (it == units_.end()) return nullptr;
+    }
+    if (!listed(key, it->second) && relist()) {
         it = units_.find(key);
         if (it == units_.end()) return nullptr;
     }
