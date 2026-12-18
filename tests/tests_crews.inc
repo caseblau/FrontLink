@@ -42,12 +42,12 @@ static void test_commander_mode()
 // and never compared: right for one inside a vehicle, wrong for a gun's crew, whom the game steps like men on foot.
 static void test_crew_places()
 {
-    printf("crew places: in the battle a gun's crew stands where the host has it; a man inside a vehicle is his seat's\n");
+    printf("crew places: a gun's crew stands where the host has it; a man inside a vehicle is his seat's\n");
     // the rule
     CHECK(!seat_places(false, 1, true) && !seat_places(false, 0, false));       // on foot: never his seat's
     CHECK(seat_places(true, 0, true) && seat_places(true, 0, false));           // inside a vehicle: always
-    CHECK(!seat_places(true, 1, true));                                         // a gun's crew in the battle: by place
-    CHECK(seat_places(true, 1, false));                                         // ...not in deployment, or switched off
+    CHECK(!seat_places(true, 1, true));                                         // a gun's crew: by place
+    CHECK(seat_places(true, 1, false));                                         // ...not when switched off
     CHECK(seat_places(true, -1, true) && seat_places(true, 7, true));           // the mark not known, or not one: as before
     CHECK(parked_place({ 20000, 0, 0 }) && parked_place({ 0, 0, -30000 }) && !parked_place({ 14000, 900, -14000 }));
     CHECK(parked_place({ std::nanf(""), 0, 0 }));
@@ -63,6 +63,7 @@ static void test_crew_places()
     Game c1 = make_game(net, 2, Role::Client, lc, 60, 701);
     Game c2 = make_game(net, 3, Role::Client, lc, 60, 702);
     c2.session->system<TransformSystem>()->crews_by_place = false;              // ([session] crew_places = 0)
+    c2.world->set_crews_by_place(false);                                        // (the setting is there before the session starts)
     std::vector<Game *> all = { &host, &c1, &c2 };
     // three soldiers who move in the host's game: a gun's crew member, a rider, and one on foot
     EntityKey crew = 0, rider = 0, walker = 0;
@@ -79,12 +80,14 @@ static void test_crew_places()
         g->world->open_crew.insert(crew);
         g->world->inside.insert(rider);
     }
+    const Vec3 crew_before = c2.world->units[crew].pos, rider_before = c1.world->units[rider].pos;
     host.session->set_phase(Phase::InitialOrders);
-    run(all, 3);
-    const Vec3 crew_before = c1.world->units[crew].pos, rider_before = c1.world->units[rider].pos;
-    CHECK(!c1.world->crews_by_place && !host.world->crews_by_place);            // not before the battle
-    run(all, 3);
-    CHECK((c1.world->units[crew].pos - crew_before).length() == 0);             // his own game moves him (here: not at all)
+    run(all, 6);
+    // before the battle too (0.5.8: in the battle alone)
+    CHECK(c1.world->crews_by_place && host.world->crews_by_place && !c2.world->crews_by_place);
+    const float early_off = (c1.world->units[crew].pos - host.world->units[crew].pos).length();
+    printf("  in the initial orders: the crew member is %.2f m from the host's place\n", early_off);
+    CHECK(early_off < 2.0f);
     host.session->set_phase(Phase::Battle);
     run(all, 8);
     CHECK(c1.world->crews_by_place && host.world->crews_by_place && !c2.world->crews_by_place);
@@ -103,6 +106,71 @@ static void test_crew_places()
     far_off.pos = { 50000, 0, 50000 };
     CHECK(!c1.world->write_transform(crew, far_off) && (c1.world->units[crew].pos - crew_now).length() == 0);
     CHECK(c1.world->write_transform(walker, far_off));                          // (a man on foot: as it always was)
+}
+
+// The report of 2026-12-18 (0.5.8, both games): when the battle began the host's game had the joining player's gun crews in
+// the map's far corner, 22 km from their guns - his deployment had moved the guns there and not the men, who have a seat -
+// and they ran for the guns; in his own game the same men ran off from the guns they stood at.
+static float crew_after_deployment(bool crew_places, float *rider_moved, float *in_battle)
+{
+    g_now = 0;
+    Net net;
+    LinkConditions lc;
+    lc.latency = 0.04;
+    Game host = make_game(net, 1, Role::Host, lc, 90, 0, true);
+    Game c1 = make_game(net, 2, Role::Client, lc, 90, 961, true);
+    host.session->system<TransformSystem>()->crews_by_place = crew_places;      // ([session] crew_places)
+    c1.session->system<TransformSystem>()->crews_by_place = crew_places;
+    host.world->set_crews_by_place(crew_places);                                // (the setting is there before the session starts)
+    c1.world->set_crews_by_place(crew_places);
+    std::vector<Game *> all = { &host, &c1 };
+    // two of the joining player's soldiers: one of a gun's crew, one who rides inside a vehicle
+    EntityKey crew = 0, rider = 0;
+    for (auto &u : host.world->units) {
+        if (key_kind(u.first) != ENTITY_SOLDIER || host.world->unit_side(u.first) != kSideSoviets) continue;
+        if (!crew) crew = u.first;
+        else if (!rider) rider = u.first;
+    }
+    CHECK(crew && rider);
+    if (!crew || !rider) return -1;
+    const Vec3 corner = { 16384, 0, 16384 }, at_gun = { 1810.25f, 72, -371.75f }, at_vehicle = { 1263.25f, 60, 208.5f };
+    for (Game *g : all) {
+        g->world->open_crew.insert(crew);
+        g->world->inside.insert(rider);
+        g->world->held.insert(crew);                 // (no game walks them about in this test)
+        g->world->held.insert(rider);
+    }
+    host.world->units[crew].pos = host.world->units[rider].pos = corner;        // the host's game: not placed yet
+    c1.world->units[crew].pos = at_gun;                                         // their player's game: where he put them
+    c1.world->units[rider].pos = at_vehicle;
+    host.session->set_phase(Phase::Deployment);
+    run(all, 4);
+    const float off = (host.world->units[crew].pos - at_gun).length();
+    *rider_moved = (host.world->units[rider].pos - corner).length();
+    host.session->set_phase(Phase::InitialOrders);
+    run(all, 3);
+    host.session->set_phase(Phase::Battle);
+    run(all, 3);
+    // the battle: the host's game decides him, and the joining game shows him there
+    *in_battle = (c1.world->units[crew].pos - host.world->units[crew].pos).length();
+    CHECK((c1.world->units[crew].pos - at_gun).length() < 0.5f);                // never moved from his gun in his own game
+    return off;
+}
+
+static void test_crew_deployment()
+{
+    printf("crew places: versus deployment - the joining player's gun crew stands at its gun in the host's game too\n");
+    float rider_moved = -1, in_battle = -1;
+    const float off = crew_after_deployment(true, &rider_moved, &in_battle);
+    printf("  after deployment the host has the crew member %.2f m from where his player put him; the rider was moved %.2f m; "
+           "in the battle the two games have him %.2f m apart\n", off, rider_moved, in_battle);
+    CHECK(off >= 0 && off < 0.5f);                 // at his gun
+    CHECK(rider_moved == 0);                       // the man inside a vehicle is his seat's
+    CHECK(in_battle >= 0 && in_battle < 0.5f);     // nobody has anywhere to run to
+    // switched off, as up to 0.5.7 - and what 0.5.8 did before the battle: left in the corner
+    const float off_before = crew_after_deployment(false, &rider_moved, &in_battle);
+    printf("  with crew_places = 0 the host has him %.0f m from his gun when the battle begins\n", off_before);
+    CHECK(off_before > 20000 && rider_moved == 0);
 }
 
 // A game's descriptions as the builds of late 2026 have them: a name and a few numbers, and around them values of this run

@@ -418,7 +418,9 @@ bool EngineWorld::read_transform(EntityKey key, Transform &out)
 // games during deployment and the initial orders: written over, he was pulled 44-91 m to and fro, and the host's game crashed
 // as the game seated and unseated soldiers (MiusPlayer, adv_physic finding a seat's point).
 // That is for a man inside a vehicle. A gun's crew at its open places is stepped by the game like men on foot (world.h,
-// seat_places): in the battle their places are the deciding game's, or each game walks them about on its own.
+// seat_places): their places are the deciding game's, or each game walks them about on its own. In deployment too: a game
+// keeps the other side's units in the map's far corner until their player's places come, and a crew left there runs for
+// its gun when the battle begins (the men inside a vehicle are put right by their seats then).
 bool EngineWorld::has_seat(const char *soldier) const
 {
     return off_vehicle_ && off_station_ && *(void *const *)(soldier + off_vehicle_) && *(const int *)(soldier + off_station_) != -1;
@@ -452,8 +454,8 @@ void EngineWorld::check_own_step()
     }
     own_step_ok_ = own_step_fits(on_foot, on_foot_stepped, other);
     if (own_step_ok_)
-        FL_INFO("world: %u soldiers have a seat at an open place (a gun's crew) and %u ride inside; in the battle the first go by the "
-                "place their deciding game has them at, like the %u on foot", at_open, riding, on_foot);
+        FL_INFO("world: %u soldiers have a seat at an open place (a gun's crew) and %u ride inside; the first go by the place "
+                "their deciding game has them at, like the %u on foot", at_open, riding, on_foot);
     else
         FL_WARN("world: the mark of a man the game steps does not read as it must here (%u of %u on foot have it, %u other values) - "
                 "a gun's crew is moved by each game on its own", on_foot_stepped, on_foot, other);

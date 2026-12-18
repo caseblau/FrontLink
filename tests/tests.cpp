@@ -4050,6 +4050,7 @@ int main()
     test_number_words();
     test_commander_mode();
     test_crew_places();
+    test_crew_deployment();
     test_unit_log();
     test_rate_recovers();
     test_ceasefire();

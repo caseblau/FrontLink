@@ -441,12 +441,13 @@ Second part of this round:
     - **Open, not understood:** 0.5.6, "the game has finished, " (report 195035_3). The text is cut off; the player has not been
       asked what happened.
     - Two reports had no text (A Ghost on 0.5.4, case blau on 0.5.6).
-40. **Written 2026-12-17, not compiled, not tried in the game: a gun's crew stands where the host has it.** The report's logs
+40. **Released in 0.5.8 (2026-12-17, tests pass), and not enough - see 41: a gun's crew stands where the host has it.** The report's logs
     name no single unit, so the cause was looked for in what the two games cannot agree on. Found: a man with a seat was never
     placed from the network and never compared. That is right for a man inside a vehicle and wrong for a gun's crew, whom the
     game steps like men on foot (ARCHITECTURE, "What every unit did"). Each game walked those men about on its own - which is
     also what "they run from the gun and it still counts as crewed" looks like in one game and not in the other.
-    - In the battle their places are the host's now. Switch: `[session] crew_places`. Not in deployment or the initial orders.
+    - In the battle their places are the host's now. Switch: `[session] crew_places`. Not in deployment or the initial orders
+      (0.5.8; that was the gap, item 41).
     - **Not proven** that this is what the players saw. To check in the next battle: the log line `world: N soldiers have a
       seat at an open place`, `drift:` lines that name crew men, and both screens side by side on one gun's crew.
     - The joining game's log line `647 kept from leaving a vehicle they ride there`: read from the game's code 2026-12-17 (an
@@ -469,6 +470,23 @@ Second part of this round:
     - **The manual**: `docs\support\gtmf_manual (eng).pdf` in the game's folder (version 2026.11.11). Read it before saying what
       the game does: 3.2.1 orders, 3.2.2 what units do by themselves (Table 3.6, AI control), 3.2.3 leaving vehicles and heavy
       weapons, 3.2.9 crates.
+
+41. **Written 2026-12-18, not compiled, not tried in the game: the joining player's gun crews stand at their guns in the
+    host's game from deployment on.** Report 205542_1 of 2026-12-18, the first with 0.5.8 in both games and every unit's
+    places in it: "the player guns crews still run".
+    - **Measured:** when the battle began the host's game had all 23 men of his three Pak 40 at the map's parking corner
+      (16384, 16384), 22.2 km from the guns; his 255 men on foot and his vehicles were where he had put them. The crews set
+      off for the guns at a run. In his own game 20 of the 23 left their guns 0.6 s later on the very same heading
+      (-0.66, -0.75) at the same speed. In the joining game the host's 34 gun crew men were in the corner too until the
+      battle began; there 0.5.8 put them at their guns at once, and they stayed (4 m from the gun at the report).
+    - **Cause:** in deployment a place for a man with a seat was refused (0.5.8 took them in the battle alone). In the battle
+      the host decides, so nothing ever told the host's game where the joining player's crews stand.
+    - **Change:** `crew_places` counts in every phase. Men inside vehicles stay their seats' (their game puts them right
+      itself when the battle begins: seen in the same report). `crew_places = 0` is as up to 0.5.7.
+    - **Not proven:** that the game keeps a crew man where he is written during deployment (it does for men on foot, and for
+      crews in the battle); that the 0.5.6 reports were this (no places in them). Not looked up: which message carried the
+      run into the joining game.
+    - To check in the next battle, host's log: no `gun crews: ... is 22... m away from the gun he serves` after the start.
 
 Still to do from the review:
 - **A layout check on the menu's objects** too (the battle's units are checked, item 24). The vtable pointers in

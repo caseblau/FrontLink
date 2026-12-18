@@ -22,7 +22,7 @@ struct UnitInfo {
 // not - it works out what he does, moves him and may walk him far from the gun while the seat stays his. That man's place is
 // his own, and two games work it out differently unless the deciding game's is written.
 //   own_step: the game's byte that says he is stepped (1) or not (0); -1 where it is not known or does not fit this build.
-//   crews_by_place: such men go by the deciding game's place (the battle; [session] crew_places).
+//   crews_by_place: such men go by the deciding game's place ([session] crew_places; in every phase since 0.5.9).
 // True: his seat places him here - his place is never written, and never compared.
 inline bool seat_places(bool has_seat, int own_step, bool crews_by_place)
 {

@@ -405,13 +405,25 @@ about it (reported 2026-12-16: "the units are not there where host has them"; th
 A man with a seat is one of two things (`game/world.h`, `seat_places`). Inside a vehicle the game does not step him: adv_physic's
 step of a soldier (0x7d5f0 in 26834468) leaves at once when his byte `human.own_step` is 0, his seat places him, and his own place
 is parked off the map. At an open place - a gun's crew, the seat's flag 4 - the byte is 1 and the game steps him like a man on
-foot: `code.soldier_ai`, then his movement. Now only the first kind is left to his seat. In the battle a gun's crew is written
-where the deciding game has it, and the drift check counts it. Deployment and the initial orders are as before (the two games
-do not agree there on who sits where, and MiusPlayer's crash came from writing such men). A place off the map is never written
-into a man with a seat. The byte is used only when it reads as it must on the battle's own soldiers (`own_step_fits`: nothing but
+foot: `code.soldier_ai`, then his movement. Now only the first kind is left to his seat. A gun's crew is written where the
+deciding game has it, and the drift check counts it - in every phase since 0.5.9 (0.5.8: the battle alone, see below). A place
+off the map is never written into a man with a seat. The byte is used only when it reads as it must on the battle's own soldiers (`own_step_fits`: nothing but
 0 and 1, and 1 for nine in ten men on foot); the log says which: `world: N soldiers have a seat at an open place ...` or
 `world: the mark of a man the game steps does not read as it must here`. `[session] crew_places = 0` turns it off.
-Not tried in a game. Not proven that this is what the players saw: the 0.5.6 logs have no place of any one man.
+**What 0.5.8 left, measured in the report of 2026-12-18 (0.5.8 in both games, operation, versus).** A game keeps the other
+side's units at one place off the map (16384, 16384) until their player's deployment comes in. Men on foot and vehicles were then
+written to his places (255 of 255 men on foot were on the map when the battle began). Men with a seat were refused, as always
+before the battle. For the men inside vehicles that does not matter: their seats put them right as the battle starts. The gun
+crews stayed in the corner: all 23 men of the joining player's three Pak 40 were 22.2 km from their guns in the host's game when
+the battle began, and the 34 men of the host's guns likewise in the joining game. In the joining game 0.5.8 put the host's crews
+at their guns 0.03 s into the battle (the host decides them, and has them there). In the host's game nobody did: its own copies
+of the joining player's crews set off for their guns at a run (2.6-2.9 m/s, heading -0.66, -0.75), and their places, being off
+the map, were refused in the joining game. There, 20 of the same 23 men left the guns they stood at 0.6 s later, on the same
+heading at the same speed: his crews "run", the guns stay and count as crewed. (Which message carries the run over is not
+looked up: a loaded state or the animation. With the host's men at their guns there is none to carry.)
+So crew places count from deployment on now (`TransformSystem::on_start`, `on_phase`). The men inside vehicles are left to
+their seats as before - that, not the gun crews, is where the two games disagree in deployment and where the crash came from.
+0.5.9 is not tried in a game. Not proven that the reports on 0.5.6 were this too: its logs have no place of any one man.
 
 The game's values are the fields listed in `offsets\gtmf.ini`, `[record.man.<build>]`, `.vehicle` and `.squad`: one more is a line
 there, not a new build. A value of 0 is left out of a whole line. Only read. Names with an x are offsets whose meaning is not known yet. Listed for

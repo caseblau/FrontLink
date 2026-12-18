@@ -74,8 +74,10 @@ public:
     // is kept".)
     double keep_deploy_seconds = 8.0;
     bool hold_back_unseen = true;         // versus: see shown_to
-    // The battle: a man with a seat at an open place (a gun's crew) goes by the place his deciding game has him at, as a man
-    // on foot does (world.h, seat_places). Off, and always in deployment and the initial orders: each game moves him itself.
+    // A man with a seat at an open place (a gun's crew) goes by the place his deciding game has him at, as a man on foot
+    // does (world.h, seat_places) - from deployment on: 0.5.8 did it in the battle alone, and the host's game still had the
+    // joining player's crews in the map's far corner when the battle began (his deployment moved the guns and not the men;
+    // they ran for the guns, report of 2026-12-18). Off: each game moves him itself.
     bool crews_by_place = true;
     float keep_deploy_distance = 2.0f;    // metres; or turned more than ~6 degrees
     float carry_distance = 1.0f;          // metres: a vehicle put further than this in one step takes its wheels along
